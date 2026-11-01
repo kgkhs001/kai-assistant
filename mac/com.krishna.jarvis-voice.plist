@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.krishna.jarvis-voice</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__APPBIN__</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>JARVIS_PORT</key>
+		<string>__PORT__</string>
+		<key>JARVIS_HOME</key>
+		<string>__JHOME__</string>
+		<key>JARVIS_CONTROL_PORT</key>
+		<string>4142</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>__JHOME__/logs/voice.log</string>
+	<key>StandardErrorPath</key>
+	<string>__JHOME__/logs/voice.err.log</string>
+</dict>
+</plist>

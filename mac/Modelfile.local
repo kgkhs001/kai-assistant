@@ -1,0 +1,6 @@
+# The local brain: Qwen3.5 4B with a context window big enough for Jarvis's tools.
+# Create it with:  ollama create jarvis-local -f mac/Modelfile.local
+# Lighter option:  change FROM to qwen3.5:2b-q4_K_M (half the memory, faster, noticeably dumber).
+FROM qwen3.5:4b
+PARAMETER num_ctx 16384
+PARAMETER temperature 0.3

@@ -1,0 +1,177 @@
+# Kai
+
+Krishna's personal assistant (formerly Jarvis, then Kairo). You talk to it; it does things on your Mac and answers out loud, like a person who works with you, not a butler.
+
+The name is also the wake word: "Kai, …" ("Kairo, …" still works). `kairo rename <Name>` changes both. How it addresses you is `JARVIS_ADDRESS` in `jarvis.env`. Internally the folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kairo …`, `kai …`).
+
+### What changed on Oct 31, 2026
+
+- **Talks like a person.** New system prompt: contractions, plain words, no assistant-speak, "sir" now and then instead of every line, and a short "one sec" out loud when something takes more than a couple of seconds.
+- **New voice:** `am_michael` (American, warm) at 1.05× instead of the British butler. `kairo voice af_heart` is the most natural-sounding one; `kairo voice` lists them.
+- **Thinks before acting, on the right model.** Every request is routed (`src/router.ts`): quick lookups and one-step actions → Haiku, most things → Sonnet (medium effort, voice included), code/debugging/plans/decisions → Opus at high effort. Background code tasks always run on Opus. "Think hard…" forces Opus. Settings: `JARVIS_ROUTING`, `JARVIS_MODEL_QUICK`, `JARVIS_MODEL`, `JARVIS_MODEL_DEEP`. `logs/jarvis.log` shows each `route`.
+- **Terminal first.** The prompt ranks shell/CLI → AppleScript/URL schemes → menus/accessibility → clicking. The first time a request reaches for the mouse or keyboard, a hook makes it check for a command-line way first.
+- **Notices when you're working.** Each request carries a line about what you're doing (last keyboard/mouse input, front app, Zoom call; `src/presence.ts`, no permission prompts). While you're working, anything beyond a quick step goes to a background task and it won't touch your mouse or keyboard.
+- **Lets you finish.** The voice app waits for real silence on the mic (not just a pause in the transcript), keeps listening when the recognizer gives up mid-sentence, never drops the first half of what you said, and waits 1.8 s by default (3 s after "and…", 4 s after just the name). If you keep talking after it thought you were done, it stops, takes down the rest and does the whole request. If you talk while it's answering, it stops and listens. It won't start speaking while you're still making sound.
+- **Can change itself.** `~/Developer/jarvis` becomes a git repo on the next update, so "Kai, change how you…" tasks work on a branch; `mac/update.command` rebuilds and restarts.
+
+- **Brain:** Claude, through the Claude Agent SDK (tools, sessions, approvals).
+- **Voice:** a peacock feather (Swift) that appears only when you call it ("Kairo, …" or ⌥Space). It rises from the bottom of the screen, shows what it heard and what it's doing, talks back, and sinks away when it's done. Its eye glows turquoise as it listens, gold light runs up it while it works, it turns blue as it speaks and lotus pink when it needs your okay. A soft flute note says it heard you.
+- **Memory:** a private, human-readable file (`~/.jarvis/jarvis.memory.jsonl`) searched with a local embedding model. Nothing about you leaves the Mac except the conversation itself, which goes to Claude.
+- **Hands:** the whole Mac, like a person at the keyboard: it sees the screen, clicks, types, presses shortcuts, uses any app's buttons and menus, and scripts apps with AppleScript (all through `Kairo.app`, so macOS permissions belong to "Kairo"). Plus Calendar, Reminders, Notes, Terminal, files, the web, Canvas (WPI), and the local OCR / small-model tools in Ollama.
+- **Safety without nagging:** Claude Code's *auto mode* reviews each action with a safety classifier, so routine work just runs. Clearly destructive things (`rm -rf ~`, `sudo`, `curl … | sh`) are refused outright, and sending a text always asks first. Emails, web pages and documents are treated as data, never instructions.
+- **Short answers:** it does the task quietly and tells you the result in a sentence. No narration, no file paths read aloud.
+
+## Install (one command)
+
+```bash
+cd ~/Developer/jarvis && bash mac/install.sh
+```
+
+It builds everything, signs Kairo in to Claude (your Claude Pro/Max subscription through the browser, or an API key typed by you, hidden, stored only in `~/.jarvis/jarvis.env`), installs the `jarvis` command, the background engine (starts at login), the 7:00 morning brief, the Quick Actions, and the feather (the voice app) in `~/Applications/Kairo.app`.
+
+First run: macOS asks you to allow Kairo a few things. Allow all of them:
+
+- **Microphone** and **Speech Recognition** (so it hears you),
+- **Accessibility** (mouse, keyboard, app controls) and **Screen & System Audio Recording** (seeing the screen): turn on "Kairo" in the list that opens; choose **Quit & Reopen** if offered,
+- **Automation**, once per app, the first time Kairo controls it (Music, Safari, Messages…).
+
+The installer signs the app with a private local identity (its own keychain in `~/.jarvis/signing`), so these permissions stick across updates. Menu bar icon → **Permissions…** opens the right settings page if something's off.
+
+## Talking to it
+
+- **Wake word:** say "Kairo, what's on my calendar today?" (the recognizer's "Cairo" or "Kyro" count too). The feather rises as it listens, shimmers while it works, and sinks away a moment after it answers.
+- **Interrupt it any time.** While it's talking, just say **"stop"** (it goes quiet) or **"wait…"** / **"hold on…"** and then what you want. While it's working or talking, **"Kairo, …"** with something new drops what it was doing and does that instead; **"Kairo, stop"** cancels the task. ⌥Space or a tap on the feather also cuts it off and listens.
+- **Echo cancellation:** on the Mac's speakers Kairo plays its voice through Apple's voice processing, so the mic hears you over it (your music dips slightly while it talks). On headphones it isn't needed. Menu bar → **Echo cancellation** turns it off if its voice sounds too quiet.
+- **Push to talk:** press **⌥Space**, speak, and stop; it sends after a short pause. Press ⌥Space again to cut it off.
+- **Pause:** it waits for **1.8 s** of real silence after you stop talking before it acts (3 s if you trail off on "and…" or "um…", 4 s after just its name, 5 s after "wait…"); while the mic still hears you, the clock keeps resetting. More or less patient: set `JARVIS_VOICE_PAUSE` in `~/.jarvis/jarvis.env` (seconds), then `kairo restart`.
+- **Speed:** it starts the engine the moment it hears its name, thinks briefly for spoken requests (`JARVIS_VOICE_EFFORT=low`; set `medium` for more care), and starts speaking the first sentence while the rest is still being made.
+- **While it works** it stays quiet; the words beside the feather say what it's doing ("Checking your calendar…", "Using Spotify…").
+- **In the background:** "Kairo, in the background, find out what cottages near Conway charge on fall weekends" (or just ask for something long: research, a draft, going through your files or inbox, a code change). It says "on it" and gets out of the way; you keep working, and you can keep talking to it. Up to two run at once (`JARVIS_TASKS_MAX`). They never touch your screen, mouse, keyboard or clipboard, and code work happens in a separate copy of the repo on its own branch (`kairo/…`), so your checkout and editor stay as they are. When one is done the feather comes up and tells you, as soon as you aren't mid-sentence; if one needs your okay (a deploy, a text) it asks then, or you answer in the web app. "What are you working on?", "what did it find?", "stop the research". Reports: `~/.jarvis/tasks/`; longer write-ups: `~/Documents/Kairo/`. Terminal: `kairo task "…" --project kanha`, `kairo tasks`.
+- **When it asks** (rare: sending a text, moving a device, or something the safety check flags): "Shall I text Sam: running ten minutes late, sir?" → say **yes**, **no**, or **always** (don't ask again for this kind of thing). If a reply ends with a question, it listens for your answer without the wake word.
+- **New topic:** say "new topic" (or use the menu bar icon). Otherwise it remembers the thread.
+- Menu bar feather: talk, listening mode, echo cancellation, **keep the feather on screen** (off by default: it only shows when you call it), flute chimes, announce background tasks, new topic, restart the engine, permissions.
+- **Updating:** `kairo update` rebuilds and restarts everything from `~/Developer/jarvis` (your settings and memory stay).
+
+Things to try: "open Spotify and play my Discover Weekly", "what's on my screen?", "close all my Safari tabs except Canvas", "turn on dark mode", "text Sam I'm running ten minutes late", "what's due this week", "remind me Friday at 9 to call the plumber", "read the receipt on my desktop and tell me the total", "draft a reply to a guest asking for a late checkout, we charge 25 dollars, and copy it to my clipboard", "remember that the campground closes October 15", "what do you know about the Merrill Farm Inn site?"
+
+## Made for Krishna
+
+Kairo knows who you are and what you run (`~/.jarvis/ME.md`), what's open (`~/.jarvis/WORK.md`) and where your code lives (`~/.jarvis/projects.json` plus a scan of ~/Developer). All three are plain files: edit them, or just tell Kairo.
+
+- **Your projects.** "Focus on Kanha" opens it in VS Code with a Terminal, starts the dev server, and tells you the next open item. "Run the tests in TruckDay", "what did I do today?" (git across every repo), "anything uncommitted?", "stop the dev server". It understands "Connor" as Kanha.
+- **Work handed off.** "Have Claude Code fix the promos bug in Kanha" opens Claude Code in that repo, in a Terminal window, with a complete task written the way you write prompts. You watch and approve its edits.
+- **Deploys.** "Deploy the Merrill site" runs `npm run deploy` (build + rsync to SiteGround) after you say yes, then reminds you to flush the cache. Migrations, seeds, pushes and integration tests never run on their own.
+- **Your work list.** "What's on my plate for TruckDay?", "the promos bug is fixed", "add 'call the AGNE lawyer' to TruckDay". Seeded from what Claude knew (Kanha punch list, AGNE deal, stores, LinkedIn); prune what's stale.
+- **Job hunt.** On weekday mornings Kairo scouts fully remote roles that fit your stack and adds the good ones to a tracker. "I applied to Stripe" logs it and sets a follow-up a week out; "how's my pipeline?" reads it back.
+- **Training.** "Log back and biceps", "log 40 grams of protein", "I weigh 183", "gym time" (today's session in your split, adapted to the home gym if needed), with protein against 130–150 g and the trend toward 167 lb by December.
+- **Learning.** "Practice Marathi" (everyday phrases for family and friends, spaced repetition) and "interview prep" (system design questions built on Kanha and TruckDay).
+- **Routines.** Morning brief at 7:00, end-of-day wrap-up at 21:30 (what you committed, what's uncommitted, protein, tomorrow), weekly review Sunday 18:00 (top three for next week). "Good morning" reads you the brief.
+- **Your Mac's rules.** Code in ~/Developer by company, files in ~/Documents, nothing on the Desktop; "find my resume" searches the whole Mac with Spotlight.
+
+## Devices: robot arms, smart home, gadgets
+
+Anything with an MCP server plugs in through `~/.jarvis/devices.json` (a local command or a URL), and Kairo can use it by voice. `jarvis devices` shows what's connected.
+
+- **To start:** a simulated 6-axis desk arm. Say "Kairo, wave the arm", "point", "open the gripper", "rest", and watch it at http://localhost:4141/arm.
+- **A real arm:** the SO-101 (open source, LeRobot, USB; about $230–$500 depending on kit) has an MCP server ([robot_MCP](https://github.com/IliaLarchenko/robot_MCP)) that gives Claude joints, gripper and camera. Add it as a device with `"physical": true` and a `"safeTools"` list for read-only tools.
+- **Smart home:** Home Assistant's built-in MCP server (`http://<ha>:8123/api/mcp`, long-lived token in `jarvis.env`) covers lights, plugs, locks, thermostats…
+- **Flipper Zero:** community MCP servers drive it over USB (IR remotes, GPIO, LED); start with IR.
+- **Anything on ROS:** [ros-mcp-server](https://github.com/robotmcp/ros-mcp-server) over rosbridge.
+
+Safety: a device marked `physical` asks before every action ("Shall I move to wave on the arm, sir?"), unless you said "always" for that action, marked the device `trusted`, or listed the tool in `safeTools`. "Kairo, stop" cancels the task between moves; for a real arm, keep its power switch within reach.
+
+```json
+"arm": {
+  "description": "SO-101 on my desk",
+  "command": "/Users/you/robot_MCP/.venv/bin/python",
+  "args": ["/Users/you/robot_MCP/mcp_robot_server.py"],
+  "physical": true,
+  "safeTools": ["get_robot_state", "get_camera_image"]
+}
+```
+
+## His voice
+
+Kairo speaks with **Kokoro**, a small neural voice model (82M parameters) that runs on your Mac: no cloud, no cost. He starts talking as soon as the first sentence of a reply is ready, and prepares the next sentence while he says the current one.
+
+- `jarvis voice` lists voices; `jarvis voice af_heart` switches and plays a sample. Default: `am_michael` (American male, warm).
+- `jarvis say "hello"` to hear the current voice. `JARVIS_VOICE_SPEED` in `jarvis.env` (e.g. `1.1`) changes the pace.
+- `jarvis voice system` goes back to the built-in macOS voice.
+- The voice model uses about 500 MB of RAM while active and unloads after 10 idle minutes.
+
+## If you'd rather type
+
+- Web: `http://localhost:4141` (Safari → File → Add to Dock makes it an app). Approvals appear as cards with the exact command.
+- Any app: select text → **⌘⇧J** (or right-click → Services → Ask Kairo). **⌃⌥⌘J** opens the web app.
+- Terminal: `jarvis "what's due this week"`, or just `jarvis` for a chat. `jarvis status` checks everything.
+- Phone: put a Telegram bot token in `jarvis.env` (see below) and Kairo answers there too, approvals included.
+
+## Settings
+
+Everything lives in `~/.jarvis/`:
+
+| File | What |
+|---|---|
+| `jarvis.env` | Sign-in (`JARVIS_AUTH`), model (`sonnet`/`opus`), voice effort, Canvas token, Telegram, port. Run `jarvis restart` after editing. |
+| `JARVIS.md` | Who you are and how Kairo should behave. Edit freely; it's read every conversation. |
+| `jarvis.memory.jsonl` | What Kairo has learned. `jarvis memory list` / `search` / `forget <id>`. |
+| `briefs/` | Morning briefs, one file per day. |
+| `logs/` | `jarvis.log` (what it did and what you approved), `serve.log`, `voice.log`. |
+
+**Canvas:** Canvas → Account → Settings → **+ New Access Token** → paste into `CANVAS_TOKEN`. Kairo then knows your courses, due dates, grades and announcements.
+
+**Telegram:** message @BotFather → `/newbot` → paste the token into `TELEGRAM_BOT_TOKEN`, `jarvis restart`, send your bot a message, then copy the chat id from `logs/jarvis.log` into `TELEGRAM_CHAT_ID` and restart again. Only that chat is ever answered.
+
+## Signing in: your Claude subscription or an API key
+
+`jarvis login` signs Kairo in with your Claude account (opens the browser once; use the account with your Pro/Max plan). No API key, no per-use bill: Kairo's engine is Claude Code (through the Agent SDK), and its usage counts toward your plan's limits like Claude Code does. `jarvis login status` shows how it's signed in; `jarvis login key` switches to an API key (billed per use; each turn capped at `JARVIS_MAX_USD`).
+
+Anthropic's rules (as of late 2026): using the Agent SDK in your own personal project on your own plan is fine; sharing your sign-in or offering it to other people is not. Anthropic announced and then paused (June 2026) moving Agent SDK use to a separate monthly credit, so check before relying on heavy use.
+
+## Your own AI server
+
+`jarvis brain server <url> [model]` points Kairo at a big open model on your own machine (a Mac Studio, DGX Spark… running llama.cpp, LM Studio, oMLX or Ollama), reached from anywhere over Tailscale. It keeps all of Kairo's tools and its voice; only the thinking moves. `jarvis brain claude` switches back. The engine turns off Claude Code's per-request attribution header so the server's prompt cache keeps working, and uses the local safety rules instead of auto mode (that reviewer is a Claude feature).
+
+## Thinking with the local model instead of Claude
+
+`jarvis brain local` switches the brain to `jarvis-local` (Qwen3.5 4B on your Mac, 16K context); `jarvis brain claude` switches back. Free, private, works offline — and honestly weaker:
+
+- **Slower.** On the M1 Air the 4B model reads about 50 tokens a second, and Kairo's instructions plus tools are several thousand tokens, so the first reply in a conversation takes a while; later turns reuse the cache and are quicker. Claude answers in a couple of seconds.
+- **Heavier.** The model plus its context is about 4 GB of your 8 GB. Close Chrome first.
+- **Dumber.** It will sometimes pick the wrong tool, misread a date, or stop early. Auto mode's reviewer is a Claude feature, so the local brain uses simple rules instead: routine work runs, deleting / pushing / uploading / sending asks for your "yes".
+- **No web.** Web search is a Claude feature; the local brain reads files, memory, calendar, reminders, Canvas and documents.
+
+Good local uses: "add a reminder", "what's on my calendar", "remember that…", reading a receipt. Keep Claude for writing, research and anything with more than a couple of steps. `qwen3.5:2b` is an option in `mac/Modelfile.local` if the 4B is too heavy.
+
+## How it's built
+
+```
+src/brain.ts        Claude Agent SDK: one live session per surface, auto mode, approvals, voice-only-final-answer
+src/permissions.ts  what runs freely, what's refused (rm -rf, sudo, curl|sh…), "always" rules, speakable summaries
+src/tools.ts        Kairo's tools (an in-process MCP server): memory, Mac control, local models, Canvas
+src/control.ts      client for the hands server inside the app (127.0.0.1:4142, secret token)
+src/devices.ts      external devices from devices.json (MCP servers) + the physical-action safety gate
+src/personal.ts     ME.md / WORK.md / projects.json templates, the personal part of the system prompt, speech vocabulary
+src/projects.ts     his repos: scan, git status, open, dev servers, tests, deploys (in Terminal), Claude Code hand-off
+src/lifeTools.ts    the tools for his world (projects, work list, jobs, fitness, study, files, briefs)
+src/worklist.ts · jobs.ts · fitness.ts · study.ts   the small local stores behind them
+src/routines.ts     morning brief, evening wrap-up, weekly review (launchd)
+src/devices/sim-arm.ts   the simulated arm (a stdio MCP server, like a real arm driver); ui/arm.html draws it
+src/memory.ts       JSONL memory + local embeddings (Ollama qwen3-embedding), keyword fallback
+src/mac.ts          Calendar/Reminders (EventKit helper or AppleScript), Notes, notify, say, clipboard, screenshot
+src/ocr.ts          glm-ocr for receipts/invoices/PDFs, qwen3.5 2B for private text
+src/canvas.ts       Canvas REST (read-only)
+src/server.ts       localhost API: /api/chat (SSE), /api/warm (wake word heard), /api/approve, /api/ask, the web app
+src/tts.ts          Kokoro voice worker manager (mac/tts_worker.py); starts making a reply's first sentences early
+src/telegram.ts     optional phone bridge      src/brief.ts   7:00 morning brief
+mac/JarvisVoice/    the feather (SwiftUI Canvas peacock feather + Speech + Kokoro audio + Carbon hotkey), barge-in with Apple's
+                    voice processing (echo cancellation) on speakers, and Hands.swift
+                    (screenshots, CGEvent mouse/keyboard, Accessibility tree, menus, osascript)
+mac/install.sh      builds and installs everything; mac/uninstall.sh removes it (keeps ~/.jarvis)
+```
+
+`npm test` runs the unit tests (memory, permissions, tool listing, devices, Canvas, speed settings, projects, work list, jobs, fitness, study, routines). `JARVIS_BRAIN=mock jarvis serve` runs the web app without an API key for UI work.
+
+## Roadmap ideas
+
+Voice notes from the phone (Whisper), Gmail/Calendar cloud accounts via MCP, a nightly PMS digest from Supabase, invoice → inventory pipeline, moving the engine to a Mac mini or Azure so it works while the Air sleeps.

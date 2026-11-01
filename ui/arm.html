@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Arm</title>
+<style>
+  :root { --bg: #04070c; --accent: #3ddcff; --accent2: #8aeeff; --amber: #ffb03d; --muted: #7f97ab; --line: rgba(80,200,255,.16); --mono: "SF Mono", ui-monospace, Menlo, monospace; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    color: #e6f4ff; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; overflow: hidden;
+    background:
+      radial-gradient(900px 600px at 50% 0%, rgba(61,220,255,.10), transparent 65%),
+      linear-gradient(rgba(61,220,255,.035) 1px, transparent 1px) 0 0 / 100% 32px,
+      linear-gradient(90deg, rgba(61,220,255,.035) 1px, transparent 1px) 0 0 / 32px 100%, var(--bg);
+    display: grid; grid-template-columns: 1fr 300px;
+  }
+  .stage { position: relative; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .title { position: absolute; top: 22px; left: 26px; font: 700 12px var(--mono); letter-spacing: .3em; color: var(--accent); }
+  .title span { color: var(--muted); font-weight: 500; letter-spacing: .2em; }
+  .state { position: absolute; top: 44px; left: 26px; font: 11px var(--mono); letter-spacing: .2em; color: var(--muted); }
+  .state.moving { color: var(--amber); }
+  aside { border-left: 1px solid var(--line); background: rgba(12,22,34,.55); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); padding: 24px 22px; display: flex; flex-direction: column; gap: 16px; }
+  h2 { font: 700 11px var(--mono); letter-spacing: .3em; color: var(--accent); margin: 0 0 4px; }
+  .j { font: 11px var(--mono); letter-spacing: .12em; color: var(--muted); }
+  .j .row { display: flex; justify-content: space-between; margin-bottom: 5px; }
+  .j .row b { color: #e6f4ff; font-weight: 600; }
+  .bar { height: 4px; background: rgba(61,220,255,.1); border-radius: 2px; position: relative; overflow: hidden; }
+  .bar i { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); box-shadow: 0 0 8px var(--accent); border-radius: 2px; }
+  .bar u { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.15); }
+  .dial { display: block; width: 120px; height: 120px; margin: 8px auto 0; }
+  .note { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin-top: auto; }
+  .note code { font: 11.5px var(--mono); color: var(--accent2); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="c"></canvas>
+  <div class="title">ARM <span>· SIMULATED</span></div>
+  <div class="state" id="st">CONNECTING…</div>
+</div>
+<aside>
+  <div>
+    <h2>JOINTS</h2>
+    <div class="j" id="joints"></div>
+  </div>
+  <div>
+    <h2>BASE · TOP VIEW</h2>
+    <canvas class="dial" id="dial" width="240" height="240"></canvas>
+  </div>
+  <div class="note">
+    Say <code>“Kairo, wave the arm”</code>, <code>“point”</code>, <code>“open the gripper”</code> or <code>“rest”</code>.
+    The same plumbing drives a real arm (e.g. an SO-101 through its MCP server): see <code>~/.jarvis/devices.json</code>.
+  </div>
+</aside>
+<script>
+(() => {
+  const NAMES = ["base", "shoulder", "elbow", "wrist", "roll", "gripper"];
+  const LIMITS = { base: [-150, 150], shoulder: [-90, 90], elbow: [-135, 135], wrist: [-110, 110], roll: [-180, 180], gripper: [0, 100] };
+  const REST = { base: 0, shoulder: -10, elbow: 135, wrist: 45, roll: 0, gripper: 0 };
+  let state = null, offset = 0, assistant = "Kairo";
+
+  function jointsAt(s, now) {
+    const k = s && s.keyframes && s.keyframes.length ? s.keyframes : [{ t: 0, joints: REST }];
+    if (now <= k[0].t) return { ...k[0].joints };
+    for (let i = 1; i < k.length; i++) {
+      if (now < k[i].t) {
+        const a = k[i - 1], b = k[i], f = (now - a.t) / (b.t - a.t);
+        const e = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+        const o = {}; for (const n of NAMES) o[n] = a.joints[n] + (b.joints[n] - a.joints[n]) * e; return o;
+      }
+    }
+    return { ...k[k.length - 1].joints };
+  }
+
+  async function poll() {
+    try {
+      const r = await (await fetch("/api/devices/arm", { cache: "no-store" })).json();
+      offset = r.now - Date.now();
+      state = r.state;
+    } catch { document.getElementById("st").textContent = "ENGINE OFFLINE"; }
+  }
+  async function name() {
+    try { const s = await (await fetch("/api/status")).json(); if (s.name) { assistant = s.name; document.querySelector(".note code").textContent = `“${assistant}, wave the arm”`; } } catch {}
+  }
+
+  const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  const dial = document.getElementById("dial"), dctx = dial.getContext("2d");
+  function resize() { const r = cv.getBoundingClientRect(); cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio; }
+  addEventListener("resize", resize); resize();
+
+  const rad = (d) => (d * Math.PI) / 180;
+  function glowLine(x1, y1, x2, y2, w, color) {
+    ctx.save(); ctx.strokeStyle = color; ctx.lineCap = "round"; ctx.lineWidth = w; ctx.shadowColor = color; ctx.shadowBlur = 18 * devicePixelRatio;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore();
+  }
+  function joint(x, y, r) {
+    ctx.save(); ctx.fillStyle = "#04070c"; ctx.strokeStyle = "#8aeeff"; ctx.lineWidth = 2 * devicePixelRatio; ctx.shadowColor = "#3ddcff"; ctx.shadowBlur = 14 * devicePixelRatio;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#e6fbff"; ctx.beginPath(); ctx.arc(x, y, r * 0.35, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+
+  function draw() {
+    const now = Date.now() + offset;
+    const j = jointsAt(state, now);
+    const last = state && state.keyframes && state.keyframes[state.keyframes.length - 1];
+    const moving = Boolean(last && now < last.t);
+    const st = document.getElementById("st");
+    st.textContent = state ? (moving ? "MOVING" : "HOLDING") + (state.pose ? " · " + String(state.pose).toUpperCase() : "") : st.textContent;
+    st.className = "state" + (moving ? " moving" : "");
+
+    const W = cv.width, H = cv.height, s = Math.min(W, H) / 640;
+    ctx.clearRect(0, 0, W, H);
+    const gx = W / 2, gy = H * 0.82;
+    // floor + reach circle
+    ctx.save(); ctx.strokeStyle = "rgba(61,220,255,.18)"; ctx.lineWidth = 1 * devicePixelRatio;
+    ctx.beginPath(); ctx.moveTo(gx - 300 * s, gy); ctx.lineTo(gx + 300 * s, gy); ctx.stroke();
+    ctx.setLineDash([4 * devicePixelRatio, 6 * devicePixelRatio]); ctx.beginPath(); ctx.arc(gx, gy - 60 * s, 290 * s, Math.PI, 2 * Math.PI); ctx.stroke(); ctx.restore();
+    // base
+    ctx.save(); ctx.fillStyle = "rgba(61,220,255,.12)"; ctx.strokeStyle = "rgba(61,220,255,.6)"; ctx.lineWidth = 1.5 * devicePixelRatio;
+    ctx.beginPath(); ctx.roundRect(gx - 55 * s, gy - 22 * s, 110 * s, 22 * s, 6 * s); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(gx - 22 * s, gy - 60 * s, 44 * s, 40 * s, 6 * s); ctx.fill(); ctx.stroke(); ctx.restore();
+
+    const L1 = 130 * s, L2 = 115 * s, L3 = 46 * s;
+    const sx = gx, sy = gy - 60 * s;
+    const d1 = rad(j.shoulder), d2 = d1 + rad(j.elbow), d3 = d2 + rad(j.wrist);
+    const ex = sx + L1 * Math.sin(d1), ey = sy - L1 * Math.cos(d1);
+    const wx = ex + L2 * Math.sin(d2), wy = ey - L2 * Math.cos(d2);
+    const tx = wx + L3 * Math.sin(d3), ty = wy - L3 * Math.cos(d3);
+    glowLine(sx, sy, ex, ey, 16 * s, "rgba(61,220,255,.9)");
+    glowLine(ex, ey, wx, wy, 13 * s, "rgba(61,220,255,.85)");
+    glowLine(wx, wy, tx, ty, 10 * s, "rgba(138,238,255,.9)");
+    // gripper fingers
+    const open = rad(8 + (j.gripper / 100) * 28), F = 30 * s;
+    for (const sgn of [-1, 1]) {
+      const a = d3 + sgn * open;
+      glowLine(tx, ty, tx + F * Math.sin(a), ty - F * Math.cos(a), 5 * s, "rgba(255,176,61,.95)");
+    }
+    joint(sx, sy, 12 * s); joint(ex, ey, 10 * s); joint(wx, wy, 8 * s);
+
+    // readouts
+    document.getElementById("joints").innerHTML = NAMES.map((n) => {
+      const [lo, hi] = LIMITS[n], v = j[n], pct = ((v - lo) / (hi - lo)) * 100;
+      return `<div class="row"><span>${n.toUpperCase()}</span><b>${Math.round(v)}${n === "gripper" ? "%" : "°"}</b></div><div class="bar">${n === "gripper" ? "" : "<u></u>"}<i style="left:calc(${pct}% - 1.5px)"></i></div><div style="height:9px"></div>`;
+    }).join("");
+
+    // top view: base rotation
+    const D = dial.width, c = D / 2;
+    dctx.clearRect(0, 0, D, D);
+    dctx.strokeStyle = "rgba(61,220,255,.35)"; dctx.lineWidth = 2; dctx.beginPath(); dctx.arc(c, c, c - 10, 0, Math.PI * 2); dctx.stroke();
+    for (let i = 0; i < 36; i++) { const a = (i / 36) * Math.PI * 2; dctx.beginPath(); dctx.moveTo(c + (c - 14) * Math.cos(a), c + (c - 14) * Math.sin(a)); dctx.lineTo(c + (c - (i % 9 ? 20 : 28)) * Math.cos(a), c + (c - (i % 9 ? 20 : 28)) * Math.sin(a)); dctx.stroke(); }
+    const ba = rad(j.base) - Math.PI / 2;
+    dctx.save(); dctx.strokeStyle = "#3ddcff"; dctx.shadowColor = "#3ddcff"; dctx.shadowBlur = 12; dctx.lineWidth = 6; dctx.lineCap = "round";
+    dctx.beginPath(); dctx.moveTo(c, c); dctx.lineTo(c + (c - 30) * Math.cos(ba), c + (c - 30) * Math.sin(ba)); dctx.stroke(); dctx.restore();
+    dctx.fillStyle = "#e6fbff"; dctx.beginPath(); dctx.arc(c, c, 7, 0, Math.PI * 2); dctx.fill();
+
+    requestAnimationFrame(draw);
+  }
+  poll(); name(); setInterval(poll, 400); requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

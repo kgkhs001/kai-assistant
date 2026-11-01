@@ -1,0 +1,19 @@
+#!/bin/bash
+# Typecheck the engine and the voice app and run the unit tests; results go to .check.log.
+cd "$(dirname "$0")/.." || exit 1
+{
+  echo "== typecheck $(date)"
+  npx tsc -p tsconfig.json --noEmit 2>&1 | tail -60
+  echo "TSC_EXIT=${PIPESTATUS[0]}"
+  echo "== voice app"
+  if command -v swiftc >/dev/null 2>&1; then
+    swiftc -typecheck -swift-version 5 -parse-as-library mac/JarvisVoice/*.swift 2>&1 | grep -E "error|warning: (var|imm|unused)" | head -40
+    echo "SWIFT_EXIT=${PIPESTATUS[0]}"
+  else
+    echo "SWIFT_EXIT=noswiftc"
+  fi
+  echo "== tests"
+  npm test 2>&1 | grep -E "^(# |not ok|  ---|    (error|expected|actual))" | head -60
+  echo "TEST_EXIT=${PIPESTATUS[0]}"
+} > .check.log 2>&1
+cat .check.log

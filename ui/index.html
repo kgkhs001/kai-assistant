@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kairo">
+<meta name="theme-color" content="#070b1c">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Kairo</title>
+<style>
+  /* Krishna's colors: night blue, peacock teal and turquoise, gold; saffron while it works, lotus pink to ask. */
+  :root {
+    --bg: #070b1c; --bg2: #0b1430; --glass: rgba(13, 20, 48, .62); --glass2: rgba(17, 27, 62, .72);
+    --text: #f3eee2; --muted: #97a2bd; --line: rgba(232, 198, 112, .14); --line2: rgba(232, 198, 112, .3);
+    --accent: #3fd0c9; --accent2: #8fe3d9; --gold: #e8c670; --amber: #f2b33d; --pink: #ed6996; --ok: #4cc38a; --bad: #e5484d;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    --serif: ui-serif, "New York", "Iowan Old Style", Palatino, Georgia, serif;
+    --glow: 0 0 0 1px var(--line), 0 0 24px rgba(63, 208, 201, .07);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--text); -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(1100px 650px at 78% -12%, rgba(63, 208, 201, .10), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgba(79, 125, 255, .10), transparent 60%),
+      radial-gradient(700px 480px at 50% 125%, rgba(232, 198, 112, .06), transparent 60%),
+      var(--bg);
+    display: grid; grid-template-columns: 270px 1fr; grid-template-rows: 100vh;
+  }
+  ::selection { background: rgba(63, 208, 201, .3); }
+  aside {
+    border-right: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    display: flex; flex-direction: column; min-width: 0; padding-top: env(titlebar-area-height, 0);
+  }
+  .side-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 14px 10px; }
+  .brand { display: flex; align-items: center; gap: 9px; font: 600 18px var(--serif); letter-spacing: .01em; color: var(--gold); }
+  .mark { width: 22px; height: 35px; flex: none; overflow: visible; transform-origin: 50% 100%; filter: drop-shadow(0 0 5px rgba(63, 208, 201, .35)); transition: filter .3s; }
+  body.busy .mark { animation: sway 1.6s ease-in-out infinite; filter: drop-shadow(0 0 8px rgba(242, 179, 61, .6)); }
+  @keyframes sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+  button {
+    font: inherit; color: var(--text); background: rgba(232, 198, 112, .06); border: 1px solid var(--line); border-radius: 10px;
+    padding: 6px 12px; cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s;
+  }
+  button:hover { background: rgba(232, 198, 112, .12); border-color: var(--line2); box-shadow: 0 0 14px rgba(232, 198, 112, .12); }
+  button.primary { background: linear-gradient(180deg, rgba(63,208,201,.38), rgba(63,208,201,.2)); border-color: rgba(63,208,201,.6); color: #fff; }
+  button.ok { border-color: rgba(76,195,138,.6); background: rgba(76,195,138,.16); }
+  button.bad { border-color: rgba(229,72,77,.55); background: rgba(229,72,77,.12); }
+  button.always { border-color: rgba(63,208,201,.6); background: rgba(63,208,201,.16); }
+  button:disabled { opacity: .45; cursor: default; box-shadow: none; }
+  .threads { overflow: auto; padding: 4px 8px 12px; flex: 1; }
+  .thread {
+    padding: 8px 10px; border-radius: 10px; cursor: pointer; color: var(--muted); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; font-size: 13.5px; display: flex; align-items: center; gap: 6px; border: 1px solid transparent;
+  }
+  .thread:hover { background: rgba(232, 198, 112, .06); color: var(--text); }
+  .thread.active { background: rgba(232, 198, 112, .09); border-color: var(--line); color: var(--text); }
+  .thread .x { margin-left: auto; opacity: 0; color: var(--muted); font-size: 12px; padding: 0 4px; }
+  .thread:hover .x { opacity: 1; }
+  .tasks { border-top: 1px solid var(--line); padding: 10px 8px 8px; max-height: 44vh; overflow: auto; }
+  .tasks h3 { font: 600 13px var(--serif); letter-spacing: .01em; color: var(--gold); margin: 0 6px 6px; }
+  .task { padding: 7px 8px; border-radius: 10px; font-size: 13px; border: 1px solid transparent; }
+  .task + .task { margin-top: 3px; }
+  .task .row { display: flex; gap: 8px; align-items: center; }
+  .task .t { flex: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task .m { font-size: 11.5px; color: var(--muted); margin: 2px 0 0 15px; line-height: 1.4; }
+  .task .s { font-size: 12px; color: var(--muted); margin: 4px 0 0 15px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .task .b { display: flex; gap: 6px; margin: 7px 0 2px 15px; }
+  .task .b button { padding: 2px 10px; font-size: 12px; border-radius: 8px; }
+  .task.waiting { background: rgba(237, 105, 150, .08); border-color: rgba(237, 105, 150, .35); }
+  .task.done .t, .task.failed .t, .task.cancelled .t { color: var(--muted); }
+  .dot.run { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+  .dot.ask { background: var(--pink); box-shadow: 0 0 8px var(--pink); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .status { font: 11.5px -apple-system, BlinkMacSystemFont, sans-serif; color: var(--muted); padding: 12px 14px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: baseline; line-height: 1.6; }
+  .status .dot { flex: none; transform: translateY(-1px); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); } .dot.bad { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+  .status a { color: var(--accent); text-decoration: none; }
+  main { display: flex; flex-direction: column; min-width: 0; }
+  header { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: rgba(7, 11, 28, .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  header h1 { font: 600 16px var(--serif); letter-spacing: .01em; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .kbd { font: 10.5px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  #log { flex: 1; overflow: auto; padding: 26px 0; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 0 22px; }
+  .msg { margin: 0 0 18px; display: flex; flex-direction: column; animation: rise .25s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .msg.user { align-items: flex-end; }
+  .bubble { max-width: 92%; padding: 11px 15px; border-radius: 14px; background: var(--glass2); border: 1px solid var(--line); word-wrap: break-word; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .user .bubble { background: linear-gradient(180deg, rgba(63,208,201,.2), rgba(63,208,201,.1)); border-color: rgba(63,208,201,.42); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+  .assistant .bubble { border-left: 2px solid var(--gold); border-bottom-left-radius: 4px; box-shadow: var(--glow); }
+  .bubble p { margin: 0 0 .7em; } .bubble p:last-child { margin-bottom: 0; }
+  .bubble pre { background: rgba(0,0,0,.45); border: 1px solid var(--line); padding: 10px 12px; border-radius: 10px; overflow: auto; font-size: 13px; }
+  .bubble code { font-family: var(--mono); font-size: 12.5px; background: rgba(0,0,0,.4); padding: 1px 5px; border-radius: 5px; color: var(--accent2); }
+  .bubble pre code { background: none; padding: 0; color: var(--text); }
+  .bubble ul, .bubble ol { margin: .3em 0 .7em; padding-left: 1.4em; }
+  .bubble h1, .bubble h2, .bubble h3 { font-size: 1.05em; font-family: var(--serif); margin: .8em 0 .3em; color: var(--gold); }
+  .bubble a { color: var(--accent); }
+  .bubble blockquote { border-left: 2px solid var(--line2); margin: .5em 0; padding-left: 10px; color: var(--muted); }
+  .bubble table { border-collapse: collapse; margin: .5em 0; } .bubble td, .bubble th { border: 1px solid var(--line); padding: 4px 8px; font-size: 13.5px; }
+  .meta { font: 10.5px var(--mono); color: var(--muted); margin-top: 5px; display: flex; gap: 10px; align-items: center; }
+  .meta button { padding: 1px 8px; font-size: 10.5px; border-radius: 6px; }
+  .tool { font: 11.5px var(--mono); letter-spacing: .03em; color: var(--amber); margin: -8px 0 12px; display: flex; gap: 8px; align-items: center; opacity: .9; }
+  .tool::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .approval { margin: 0 0 18px; padding: 13px 15px; border-radius: 14px; background: rgba(48, 12, 32, .55); border: 1px solid rgba(237,105,150,.55); box-shadow: 0 0 24px rgba(237,105,150,.12); }
+  .approval .t { font-weight: 600; margin-bottom: 6px; }
+  .approval .s { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; color: var(--muted); background: rgba(0,0,0,.35); border-radius: 8px; padding: 8px 10px; }
+  .approval .b { display: flex; gap: 8px; margin-top: 11px; }
+  .approval.decided { border-color: var(--line); box-shadow: none; opacity: .7; }
+  .typing { display: inline-block; width: 8px; height: 15px; background: var(--accent); border-radius: 2px; animation: blink 1s infinite; vertical-align: text-bottom; margin-left: 2px; box-shadow: 0 0 8px var(--accent); }
+  @keyframes blink { 50% { opacity: 0; } }
+  footer { padding: 12px 20px 18px; border-top: 1px solid var(--line); background: rgba(7, 11, 28, .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .composer { max-width: 780px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  textarea {
+    flex: 1; resize: none; font: inherit; color: inherit; background: rgba(13, 20, 48, .8); border: 1px solid var(--line); border-radius: 14px; padding: 11px 15px;
+    max-height: 200px; outline: none; line-height: 1.45; transition: border-color .15s, box-shadow .15s;
+  }
+  textarea::placeholder { color: #6b7896; }
+  textarea:focus { border-color: rgba(63,208,201,.6); box-shadow: 0 0 0 3px rgba(63,208,201,.12), 0 0 22px rgba(63,208,201,.12); }
+  .hint { max-width: 780px; margin: 7px auto 0; font: 11.5px -apple-system, BlinkMacSystemFont, sans-serif; color: var(--muted); display: flex; gap: 14px; align-items: center; }
+  .hint label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .empty { text-align: center; color: var(--muted); margin-top: 12vh; }
+  .empty .mark.big { display: block; width: 84px; height: 132px; margin: 0 auto 20px; filter: drop-shadow(0 0 18px rgba(63, 208, 201, .35)); animation: rise .6s ease-out; }
+  .empty h2 { font: 600 27px var(--serif); color: var(--text); margin: 0 0 6px; letter-spacing: .01em; }
+  .empty .sub { font: italic 15px var(--serif); color: var(--accent2); opacity: .9; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+  .chips button { font-size: 13px; }
+  @media (max-width: 720px) { body { grid-template-columns: 1fr; } aside { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .mark, .msg { animation: none !important; } }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" width="0" height="0" style="position:absolute">
+  <defs>
+  <radialGradient id="whalo" gradientUnits="userSpaceOnUse" cx="0" cy="-75.5" r="30"><stop offset="0.1" stop-color="rgb(64,224,209)" stop-opacity="0.35"/><stop offset="1" stop-color="rgb(64,224,209)" stop-opacity="0"/></radialGradient>
+  <linearGradient id="wwisp" gradientUnits="userSpaceOnUse" x1="0" y1="-10" x2="0" y2="-55"><stop offset="0" stop-color="rgb(214,191,97)" stop-opacity="0"/><stop offset="0.35" stop-color="rgb(207,186,92)" stop-opacity="0.6"/><stop offset="1" stop-color="rgb(161,184,69)" stop-opacity="0.8"/></linearGradient>
+  <radialGradient id="wvane" gradientUnits="userSpaceOnUse" cx="0" cy="-75.5" r="34"><stop offset="0" stop-color="rgb(41,150,110)" stop-opacity="0.95"/><stop offset="0.42" stop-color="rgb(120,176,69)" stop-opacity="0.92"/><stop offset="0.75" stop-color="rgb(212,171,79)" stop-opacity="0.88"/><stop offset="1" stop-color="rgb(199,150,69)" stop-opacity="0.6"/></radialGradient>
+  <radialGradient id="wr1" gradientUnits="userSpaceOnUse" cx="0" cy="-75.5" r="13.6"><stop offset="0" stop-color="rgb(212,161,69)"/><stop offset="1" stop-color="rgb(135,87,28)"/></radialGradient>
+  <radialGradient id="wr2" gradientUnits="userSpaceOnUse" cx="0" cy="-74.7" r="11"><stop offset="0" stop-color="rgb(64,191,135)"/><stop offset="1" stop-color="rgb(23,122,84)"/></radialGradient>
+  <radialGradient id="wr3" gradientUnits="userSpaceOnUse" cx="0" cy="-74" r="8.7"><stop offset="0" stop-color="rgb(140,240,227)"/><stop offset="1" stop-color="rgb(38,179,194)"/></radialGradient>
+  <radialGradient id="wblue" gradientUnits="userSpaceOnUse" cx="-1.2" cy="-74.3" r="7"><stop offset="0" stop-color="rgb(79,125,255)"/><stop offset="0.55" stop-color="rgb(36,64,184)"/><stop offset="1" stop-color="rgb(13,26,92)"/></radialGradient>
+  </defs>
+  <symbol id="feather" viewBox="-30 -106 70 110"><g transform="rotate(8)">
+  <ellipse cx="0" cy="-75.5" rx="30" ry="30" fill="url(#whalo)"/>
+  <path d="M0 0L0 0L0.16 -2L0.32 -4L0.48 -6L0.64 -8L0.8 -10L0.95 -12L1.1 -14L1.24 -16L1.38 -18L1.51 -20L1.63 -22L1.75 -24L1.87 -26L1.97 -28L2.06 -30L2.15 -32L2.23 -34L2.3 -36L2.36 -38L2.41 -40L2.44 -42L2.47 -44L2.49 -46L2.5 -48L2.5 -50L2.48 -52L2.46 -54L2.43 -56L2.38 -58L2.33 -60L2.26 -62L2.19 -64L2.11 -66L2.02 -68L1.92 -70L1.81 -72L1.69 -74L1.57 -76L1.44 -78L1.31 -80L1.17 -82L1.02 -84L0.87 -86L0.72 -88" fill="none" stroke="rgb(237,224,178)" stroke-opacity="0.9" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.25 -16.12Q-1.29 -20.52 -3.83 -21.24M1.2 -15.49Q3.78 -19.01 6.36 -19.46M1.41 -18.44Q-1.44 -22.42 -4.29 -23.67M1.53 -20.27Q-2.37 -25.89 -6.26 -26.38M1.55 -20.6Q4.66 -24.6 7.77 -25.39M1.71 -23.18Q-1.36 -27.89 -4.43 -29.01M1.66 -22.41Q5.85 -29.09 10.03 -29.85M1.82 -25.09Q-1.73 -29.7 -5.28 -30.93M1.91 -26.93Q-1.89 -32.09 -5.7 -32.95M1.9 -26.67Q6.67 -32.73 11.44 -34.43M2.01 -28.83Q-2.31 -35.76 -6.62 -37.4M2.04 -29.53Q6.47 -37.34 10.89 -39.07M2.13 -31.59Q-3.14 -40.8 -8.42 -42.76M2.14 -31.75Q6.34 -37.66 10.54 -39.2M2.22 -33.65Q-4.25 -43.92 -10.72 -45.7M2.21 -33.41Q7.65 -44.29 13.1 -47.22M2.29 -35.91Q-3.64 -45.01 -9.57 -46.78M2.29 -35.78Q8.03 -46.53 13.77 -49.27M2.35 -37.81Q-3.8 -48.44 -9.94 -50.45M2.38 -38.73Q7.39 -47.39 12.4 -49.6M2.42 -40.92Q-3.94 -50.8 -10.31 -53.64M2.41 -40.23Q9.17 -52.3 15.92 -54.25M2.46 -42.7Q-4.3 -57.17 -11.05 -60.25M2.45 -42.06Q8.68 -53.69 14.91 -57.36M2.48 -44.98Q-3.56 -55.26 -9.6 -59.15M2.48 -45.01Q7.93 -53.66 13.37 -56.75M2.5 -47.36Q-4.51 -62.39 -11.52 -67.32M2.5 -47.12Q8.11 -58.85 13.73 -62.03" fill="none" stroke="url(#wwisp)" stroke-width="0.68" stroke-linecap="round"/>
+  <path d="M2.49 -45.6Q-7.28 -54.76 -17.05 -57.31M2.49 -45.6Q9.39 -52.75 16.29 -54.4M2.5 -46.7Q-8.28 -57.03 -19.07 -60.53M2.5 -46.7Q9.89 -53.77 17.29 -55.93M2.5 -47.8Q-8.03 -58.21 -18.55 -61.05M2.5 -47.8Q9.75 -54.55 17 -56.25M2.5 -48.89Q-8.17 -58.56 -18.85 -61.55M2.5 -48.89Q10.41 -55.86 18.32 -58.07M2.5 -49.99Q-8.32 -61.49 -19.13 -64.86M2.5 -49.99Q10.83 -59.7 19.16 -62.34M2.49 -51.09Q-8.98 -63.09 -20.45 -65.67M2.49 -51.09Q11.07 -61.17 19.65 -64.19M2.48 -52.19Q-8.81 -65.99 -20.11 -70.14M2.48 -52.19Q11.15 -62.51 19.81 -65.49M2.47 -53.29Q-9.59 -66.3 -21.65 -69.84M2.47 -53.29Q11.47 -63.97 20.48 -67.53M2.45 -54.39Q-9.11 -66.85 -20.68 -71.3M2.45 -54.39Q11.46 -63.74 20.47 -67.32M2.44 -55.48Q-8.82 -67.15 -20.09 -71.63M2.44 -55.48Q11.51 -65.72 20.58 -68.96M2.41 -56.58Q-9.88 -71.17 -22.18 -77.16M2.41 -56.58Q11.31 -67.88 20.2 -72.06M2.39 -57.68Q-9.04 -72.65 -20.46 -77.82M2.39 -57.68Q11.46 -68.79 20.52 -72.71M2.36 -58.78Q-9.27 -74.05 -20.91 -80.17M2.36 -58.78Q11.31 -71.07 20.26 -75.56M2.33 -59.88Q-8.7 -72.45 -19.74 -77.2M2.33 -59.88Q11.97 -72.38 21.61 -77.43M2.3 -60.97Q-9.46 -77.2 -21.22 -83.5M2.3 -60.97Q11.98 -72.62 21.67 -77.66M2.26 -62.07Q-8.78 -76.1 -19.83 -82.09M2.26 -62.07Q11.84 -75.38 21.42 -80.7M2.22 -63.17Q-9.04 -78.29 -20.3 -83.21M2.22 -63.17Q11.34 -76.56 20.46 -82.16M2.18 -64.27Q-8.35 -80.32 -18.87 -87.49M2.18 -64.27Q11.06 -77.97 19.94 -83.46M2.14 -65.37Q-8.31 -81.57 -18.76 -87.55M2.14 -65.37Q11.06 -77.63 19.98 -83.25M2.09 -66.47Q-8.39 -81.95 -18.88 -87.83M2.09 -66.47Q10.45 -79.83 18.82 -85.86M2.04 -67.56Q-6.81 -81.97 -15.65 -89.16M2.04 -67.56Q10.23 -82.11 18.42 -87.89M1.99 -68.66Q-7.22 -84.37 -16.43 -90.47M1.99 -68.66Q10.42 -82.85 18.85 -88.61M1.93 -69.76Q-6.68 -84.54 -15.28 -90.83M1.93 -69.76Q9.71 -82.19 17.5 -88.19M1.87 -70.86Q-6.61 -85.87 -15.1 -92.64M1.87 -70.86Q9.53 -84.28 17.18 -90.15M1.81 -71.96Q-6.2 -86.76 -14.22 -93.56M1.81 -71.96Q9.38 -85.15 16.95 -90.7M1.75 -73.05Q-6.61 -86.96 -14.96 -93.56M1.75 -73.05Q8.56 -86.73 15.37 -92.96M1.69 -74.15Q-5.69 -88.03 -13.07 -94.09M1.69 -74.15Q8.24 -87.11 14.79 -93.81M1.62 -75.25Q-6.03 -89.69 -13.68 -95.8M1.62 -75.25Q7.93 -89.03 14.24 -95.09M1.55 -76.35Q-4.75 -89.36 -11.04 -95.92M1.55 -76.35Q7.78 -87.44 14 -92.46M1.48 -77.45Q-4.48 -91.21 -10.44 -97.3M1.48 -77.45Q7.03 -88.88 12.57 -93.91M1.41 -78.55Q-3.68 -91.11 -8.77 -96.63M1.41 -78.55Q6.6 -89.35 11.79 -94.62M1.33 -79.64Q-3.41 -91.39 -8.15 -97.15M1.33 -79.64Q5.89 -90.26 10.45 -95.76M1.26 -80.74Q-3.4 -91.92 -8.06 -97.19M1.26 -80.74Q6.03 -90.85 10.8 -96.11M1.18 -81.84Q-3.35 -93.43 -7.87 -98.58M1.18 -81.84Q5.54 -91.67 9.91 -96.26M1.1 -82.94Q-3.27 -92.26 -7.65 -97.3M1.1 -82.94Q4.72 -92.99 8.35 -97.99M1.02 -84.04Q-2.86 -94 -6.73 -98.67M1.02 -84.04Q5.02 -93 9.02 -97.48M0.94 -85.13Q-2.76 -94.52 -6.46 -98.98M0.94 -85.13Q3.93 -94.2 6.93 -98.39M0.85 -86.23Q-1.81 -94.58 -4.47 -98.7M0.85 -86.23Q4.21 -94.32 7.57 -98.45M0.77 -87.33Q-1.66 -95.6 -4.08 -99.44M0.77 -87.33Q3.83 -94.93 6.88 -98.76M0.69 -88.43Q-1.5 -95.34 -3.68 -98.91M0.69 -88.43Q3.07 -95.1 5.46 -98.5M0.6 -89.53Q-1.5 -96.06 -3.59 -99.37M0.6 -89.53Q2.51 -95.87 4.41 -99.05M0.51 -90.63Q-1.21 -96.29 -2.93 -99.53M0.51 -90.63Q2.32 -96.15 4.12 -99.16M0.43 -91.72Q-1.12 -96.61 -2.66 -98.89M0.43 -91.72Q2.02 -96.55 3.62 -99.27M0.34 -92.82Q-0.76 -97.17 -1.86 -99.24M0.34 -92.82Q1.41 -96.92 2.47 -99.04M0.25 -93.92Q-0.73 -97.5 -1.7 -99.23M0.25 -93.92Q1.04 -97.48 1.84 -99.18M0.16 -95.02Q-0.64 -97.76 -1.44 -99.06M0.16 -95.02Q0.9 -97.88 1.64 -99.3M0.07 -96.12Q-0.41 -98.16 -0.89 -99.22M0.07 -96.12Q0.47 -98.14 0.87 -99.15M0 -97.21Q-0.31 -98.41 -0.62 -99.06M0 -97.21Q0.31 -98.43 0.61 -99.02" fill="none" stroke="url(#wvane)" stroke-width="0.6" stroke-linecap="round"/>
+  <ellipse cx="0" cy="-75.5" rx="12.2" ry="13.6" fill="url(#wr1)"/><ellipse cx="0" cy="-74.7" rx="9.8" ry="11" fill="url(#wr2)"/><ellipse cx="0" cy="-74" rx="7.7" ry="8.7" fill="url(#wr3)"/>
+  <path d="M0 -68.11C-0.46 -67.15 -1.39 -66.7 -2.55 -66.7C-4.64 -66.7 -5.8 -69.13 -5.8 -72.59C-5.8 -76.81 -3.25 -79.5 0 -79.5C3.25 -79.5 5.8 -76.81 5.8 -72.59C5.8 -69.13 4.64 -66.7 2.55 -66.7C1.39 -66.7 0.46 -67.15 0 -68.11Z" fill="rgb(201,163,74)"/>
+  <path d="M0 -68.58C-0.42 -67.71 -1.25 -67.3 -2.29 -67.3C-4.16 -67.3 -5.2 -69.5 -5.2 -72.64C-5.2 -76.46 -2.91 -78.9 0 -78.9C2.91 -78.9 5.2 -76.46 5.2 -72.64C5.2 -69.5 4.16 -67.3 2.29 -67.3C1.25 -67.3 0.42 -67.71 0 -68.58Z" fill="url(#wblue)"/>
+  <ellipse cx="-1.8" cy="-75.5" rx="1.4" ry="0.9" fill="#fff" fill-opacity="0.35"/>
+  </g></symbol>
+</svg>
+<aside>
+  <div class="side-head">
+    <div class="brand"><svg class="mark" aria-hidden="true"><use href="#feather"/></svg><span id="brandName">Kairo</span></div>
+    <button id="newBtn" title="New thread (⌘N)">New</button>
+  </div>
+  <div class="threads" id="threads"></div>
+  <div class="tasks" id="tasks" hidden></div>
+  <div class="status" id="status"><span class="dot"></span> connecting…</div>
+</aside>
+<main>
+  <header>
+    <h1 id="title">New thread</h1>
+    <span class="kbd">⌘N new</span><span class="kbd">⌘K focus</span><span class="kbd">Esc stop</span>
+  </header>
+  <div id="log"><div class="wrap" id="logWrap"></div></div>
+  <footer>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Ask Kairo… (Enter to send, Shift+Enter for a new line)"></textarea>
+      <button class="primary" id="sendBtn">Send</button>
+    </div>
+    <div class="hint">
+      <label><input type="checkbox" id="hard"> Think harder</label>
+      <span id="cost"></span>
+    </div>
+  </footer>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const log = $("logWrap"), input = $("input"), sendBtn = $("sendBtn"), threadsEl = $("threads");
+  const store = { get: () => { try { return JSON.parse(localStorage.getItem("jarvis.threads") || "[]"); } catch { return []; } },
+                  set: (t) => { try { localStorage.setItem("jarvis.threads", JSON.stringify(t.slice(0, 60))); } catch {} } };
+  let threads = store.get();
+  let current = null;        // thread object
+  let controller = null;     // AbortController for the running request
+  let me = { name: "Kairo", address: "sir" };   // from /api/status
+  const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+  // ---------- markdown (small, safe) ----------
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function inline(s) {
+    return s
+      .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/(^|\s)(https?:\/\/[^\s<]+[^\s<.,;:)])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  }
+  function md(src) {
+    const out = [];
+    const lines = esc(src).split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      let l = lines[i];
+      if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${buf.join("\n")}</code></pre>`); continue; }
+      if (/^\s*$/.test(l)) { i++; continue; }
+      const h = l.match(/^(#{1,3})\s+(.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+      if (/^\s*[-*]\s+/.test(l)) { const items = []; while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) items.push(`<li>${inline(lines[i++].replace(/^\s*[-*]\s+/, ""))}</li>`); out.push(`<ul>${items.join("")}</ul>`); continue; }
+      if (/^\s*\d+[.)]\s+/.test(l)) { const items = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) items.push(`<li>${inline(lines[i++].replace(/^\s*\d+[.)]\s+/, ""))}</li>`); out.push(`<ol>${items.join("")}</ol>`); continue; }
+      if (/^\s*&gt;\s?/.test(l)) { const q = []; while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) q.push(inline(lines[i++].replace(/^\s*&gt;\s?/, ""))); out.push(`<blockquote>${q.join("<br>")}</blockquote>`); continue; }
+      if (/^\|.*\|\s*$/.test(l) && /^\|[\s:|-]+\|\s*$/.test(lines[i + 1] || "")) {
+        const head = l.split("|").slice(1, -1).map((c) => `<th>${inline(c.trim())}</th>`).join(""); i += 2; const rows = [];
+        while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(`<tr>${lines[i++].split("|").slice(1, -1).map((c) => `<td>${inline(c.trim())}</td>`).join("")}</tr>`);
+        out.push(`<table><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table>`); continue;
+      }
+      const para = []; while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(```|#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|\s*&gt;|\|)/.test(lines[i])) para.push(lines[i++]);
+      if (para.length) out.push(`<p>${inline(para.join("<br>"))}</p>`); else i++;
+    }
+    return out.join("");
+  }
+
+  // ---------- threads ----------
+  function newThread() {
+    current = { id: "t" + Date.now().toString(36), sessionId: null, title: "New thread", messages: [], updatedAt: Date.now() };
+    render(); renderThreads(); input.focus();
+  }
+  function saveThread() {
+    if (!current) return;
+    current.updatedAt = Date.now();
+    threads = [current, ...threads.filter((t) => t.id !== current.id)];
+    store.set(threads); renderThreads();
+  }
+  function renderThreads() {
+    threadsEl.innerHTML = "";
+    for (const t of threads) {
+      const d = document.createElement("div");
+      d.className = "thread" + (current && t.id === current.id ? " active" : "");
+      d.innerHTML = `<span>${esc(t.title)}</span><span class="x" title="Delete">✕</span>`;
+      d.onclick = (e) => { if (e.target.classList.contains("x")) { threads = threads.filter((x) => x.id !== t.id); store.set(threads); if (current && current.id === t.id) newThread(); else renderThreads(); return; } current = t; render(); renderThreads(); };
+      threadsEl.appendChild(d);
+    }
+  }
+
+  // ---------- rendering ----------
+  function render() {
+    $("title").textContent = current ? current.title : me.name;
+    log.innerHTML = "";
+    if (!current || current.messages.length === 0) {
+      log.innerHTML = `<div class="empty"><svg class="mark big" aria-hidden="true"><use href="#feather"/></svg>
+        <h2>Good ${hourWord()}${me.address ? ", " + esc(me.address) : ""}.</h2><div class="sub">${esc(me.name)} is here</div>
+        <div class="chips">
+          <button data-q="What's on my calendar today and what's due on Canvas this week?">Today + this week</button>
+          <button data-q="Give me my morning brief.">Morning brief</button>
+          <button data-q="Draft a warm reply to a guest asking for a 1pm late checkout; we charge $25.">Guest reply</button>
+          <button data-q="What do you remember about me?">What do you remember?</button>
+        </div></div>`;
+      log.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => send(b.dataset.q)));
+      return;
+    }
+    for (const m of current.messages) log.appendChild(node(m));
+    scroll();
+  }
+  function hourWord() { const h = new Date().getHours(); return h < 12 ? "morning" : h < 18 ? "afternoon" : "evening"; }
+  function node(m) {
+    if (m.role === "tool") { const d = document.createElement("div"); d.className = "tool"; d.textContent = m.text; return d; }
+    if (m.role === "approval") {
+      const d = document.createElement("div"); d.className = "approval" + (m.decision ? " decided" : ""); d.dataset.id = m.id;
+      d.innerHTML = `<div class="t">Okay to ${esc(m.summary)}?</div>${m.detail && m.detail !== m.summary ? `<div class="s">${esc(m.detail)}</div>` : ""}
+        <div class="b"><button class="ok">Yes</button><button class="always">Always</button><button class="bad">No</button><span style="color:var(--muted);font-size:12.5px;align-self:center">${m.decision ? (m.decision === "no" ? "Declined" : m.decision === "always" ? "Approved — won't ask again" : "Approved") : ""}</span></div>`;
+      const [ok, always, bad] = d.querySelectorAll("button");
+      ok.disabled = bad.disabled = always.disabled = Boolean(m.decision);
+      ok.onclick = () => decide(m, true); bad.onclick = () => decide(m, false); always.onclick = () => decide(m, true, true);
+      return d;
+    }
+    const d = document.createElement("div"); d.className = "msg " + m.role;
+    const b = document.createElement("div"); b.className = "bubble";
+    if (m.role === "user") b.textContent = m.text; else b.innerHTML = md(m.text) + (m.streaming ? '<span class="typing"></span>' : "");
+    d.appendChild(b);
+    if (m.role === "assistant" && !m.streaming) {
+      const meta = document.createElement("div"); meta.className = "meta";
+      const c = document.createElement("button"); c.textContent = "Copy"; c.onclick = () => navigator.clipboard.writeText(m.text).then(() => (c.textContent = "Copied"));
+      meta.appendChild(c); if (m.cost) meta.append(`$${m.cost.toFixed(3)}`); d.appendChild(meta);
+    }
+    return d;
+  }
+  function scroll() { const el = $("log"); el.scrollTop = el.scrollHeight; }
+  async function decide(m, yes, always) {
+    m.decision = yes ? (always ? "always" : "yes") : "no"; saveThread(); render();
+    await fetch("/api/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id, approve: yes, always: !!always }) });
+  }
+
+  // ---------- sending ----------
+  async function send(text) {
+    text = (text || input.value).trim();
+    if (!text || controller) return;
+    if (!current) newThread();
+    input.value = ""; autosize();
+    if (current.messages.length === 0) current.title = text.slice(0, 48);
+    current.messages.push({ role: "user", text });
+    const a = { role: "assistant", text: "", streaming: true };
+    current.messages.push(a); saveThread(); render();
+    sendBtn.textContent = "Stop"; controller = new AbortController(); document.body.classList.add("busy");
+    try {
+      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ prompt: text, sessionId: current.sessionId, effort: $("hard").checked ? "high" : undefined }) });
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+      while (true) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const frame = buf.slice(0, idx); buf = buf.slice(idx + 2); handle(frame, a); }
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") a.text += `\n\n*Connection problem: ${e.message}. Is ${me.name} running? Try \`jarvis restart\` in Terminal.*`;
+    }
+    a.streaming = false; controller = null; sendBtn.textContent = "Send"; document.body.classList.remove("busy"); saveThread(); render(); refreshStatus();
+  }
+  function handle(frame, a) {
+    let event = "message", data = "";
+    for (const line of frame.split("\n")) { if (line.startsWith("event:")) event = line.slice(6).trim(); else if (line.startsWith("data:")) data += line.slice(5).trim(); }
+    if (!data) return; let d; try { d = JSON.parse(data); } catch { return; }
+    if (event === "text") { a.text += d.delta; patchLast(a); }
+    else if (event === "session") { current.sessionId = d.sessionId; }
+    else if (event === "tool") { insertBefore(a, { role: "tool", text: d.summary }); }
+    else if (event === "approval") { insertBefore(a, { role: "approval", id: d.id, tool: d.tool, summary: d.summary, detail: d.detail }); }
+    else if (event === "status") { /* shown via tool chips */ }
+    else if (event === "done") { a.text = a.text.trim() || d.text || ""; a.cost = d.costUsd; if (d.sessionId) current.sessionId = d.sessionId; if (d.error) a.text += `\n\n*${d.error}*`; }
+  }
+  function insertBefore(a, m) { const i = current.messages.indexOf(a); current.messages.splice(i, 0, m); saveThread(); render(); }
+  function patchLast(a) { const last = log.lastElementChild; if (last && last.classList.contains("assistant")) { last.querySelector(".bubble").innerHTML = md(a.text) + '<span class="typing"></span>'; scroll(); } else render(); }
+
+  // ---------- status ----------
+  async function refreshStatus() {
+    try {
+      const s = await (await fetch("/api/status")).json();
+      const renamed = s.name && s.name !== me.name;
+      me = { name: s.name || me.name, address: s.address ?? me.address };
+      document.title = me.name; $("brandName").textContent = me.name; input.placeholder = `Ask ${me.name}… (Enter to send, Shift+Enter for a new line)`;
+      if (renamed && (!current || current.messages.length === 0)) render();
+      // Thinking with Claude needs a sign-in: the subscription (auth "subscription") or an API key.
+      const noSignIn = s.brain === "claude" && s.auth !== "subscription" && !s.anthropicKey;
+      const cls = noSignIn ? "bad" : s.busy ? "warn" : "ok";
+      const devs = (s.devices || []).map((d) => d.name === "arm" ? `<a href="/arm" target="_blank">arm</a>` : esc(d.name));
+      $("status").innerHTML = `<span class="dot ${cls}"></span><span>${esc(s.model)}${s.brain === "mock" ? " (mock)" : ""} · ollama ${s.ollama ? "on" : "off"}${s.hands && s.hands.running ? " · hands" : ""}${s.canvas ? " · canvas" : ""}${s.telegram ? " · telegram" : ""}${devs.length ? " · devices: " + devs.join(", ") : ""}${s.brain === "claude" && s.auth === "subscription" ? " · your Claude plan" : ""}${noSignIn ? " · <b>not signed in: kairo login</b>" : ""}</span>`;
+    } catch { $("status").innerHTML = `<span class="dot bad"></span> ${esc(me.name)} is offline`; }
+  }
+
+  // ---------- background tasks ----------
+  const ago = (iso) => { if (!iso) return ""; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  async function post(url, body) { await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); }
+  async function refreshTasks() {
+    let tasks = [];
+    try { tasks = (await (await fetch("/api/tasks")).json()).tasks || []; } catch { return; }
+    const el = $("tasks");
+    const day = Date.now() - 24 * 3600e3;
+    const rows = tasks.filter((t) => ["queued", "running", "waiting"].includes(t.status) || Date.parse(t.endedAt || t.createdAt) > day).slice(0, 8);
+    el.hidden = rows.length === 0;
+    el.innerHTML = rows.length ? `<h3>In the background</h3>` + rows.map((t) => {
+      const dot = { running: "run", waiting: "ask", done: "ok", failed: "bad" }[t.status] || "";
+      const meta = t.status === "running" ? (t.activity || "Working…")
+        : t.status === "queued" ? "Waiting to start"
+        : t.status === "waiting" ? `Needs your okay: ${t.approval ? t.approval.summary : ""}`
+        : t.status === "done" ? `Done ${ago(t.endedAt)}${t.branch ? ` · branch ${t.branch}` : ""}`
+        : t.status === "failed" ? `Didn't finish: ${t.error || ""}` : "Stopped";
+      const summary = t.status === "done" && t.summary ? `<div class="s">${esc(t.summary)}</div>` : "";
+      const buttons = t.status === "waiting" && t.approval
+        ? `<div class="b"><button class="ok" data-yes="${esc(t.approval.id)}">Yes</button><button class="bad" data-no="${esc(t.approval.id)}">No</button><button class="always" data-always="${esc(t.approval.id)}">Always</button></div>`
+        : ["running", "queued"].includes(t.status) ? `<div class="b"><button data-stop="${t.id}">Stop</button></div>` : "";
+      return `<div class="task ${t.status}"><div class="row"><span class="dot ${dot}"></span><span class="t" title="${esc(t.title)}">${esc(t.title)}</span></div><div class="m">${esc(meta)}</div>${summary}${buttons}</div>`;
+    }).join("") : "";
+    el.querySelectorAll("[data-yes],[data-no],[data-always]").forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.yes || b.dataset.no || b.dataset.always;
+      await post("/api/approve", { id, approve: !b.dataset.no, always: Boolean(b.dataset.always) });
+      refreshTasks();
+    }));
+    el.querySelectorAll("[data-stop]").forEach((b) => (b.onclick = async () => { await post("/api/tasks/cancel", { id: b.dataset.stop }); refreshTasks(); }));
+  }
+
+  // ---------- wiring ----------
+  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
+  input.addEventListener("input", autosize);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  sendBtn.onclick = () => { if (controller) controller.abort(); else send(); };
+  $("newBtn").onclick = newThread;
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") { e.preventDefault(); newThread(); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); input.focus(); }
+    if (e.key === "Escape" && controller) controller.abort();
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("q") || params.get("ctx")) {
+    newThread();
+    if (params.get("ctx")) { input.value = "> " + params.get("ctx").trim().split("\n").join("\n> ") + "\n\n"; autosize(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    if (params.get("q")) send(params.get("q"));
+    history.replaceState({}, "", "/");
+  } else if (threads.length) { current = threads[0]; render(); renderThreads(); }
+  else newThread();
+  refreshStatus(); setInterval(refreshStatus, 20000);
+  refreshTasks(); setInterval(refreshTasks, 5000);
+})();
+</script>
+</body>
+</html>
