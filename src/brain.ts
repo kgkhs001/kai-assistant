@@ -53,6 +53,8 @@ export type RunOptions = {
   cwd?: string;
   /** Which model and effort this request runs on (router.ts). Worked out from the prompt when not given. */
   route?: Route;
+  /** Start a new conversation instead of carrying on the one that's loaded (a voice thread that went stale). */
+  fresh?: boolean;
 };
 
 export type RunResult = { text: string; sessionId: string; costUsd: number; turns: number; error?: string };
@@ -126,7 +128,7 @@ Work like a power user, not someone hunting for buttons. In this order:
 Also yours: memory, calendar_events, reminders, notes, Canvas, find_contact, send_imessage (he confirms each send), compose_email (a Gmail draft he sends), ocr_document and local_llm (on this Mac), and his projects, work list, jobs, training and study tools below. If a Mac-control tool says a permission is missing, tell him the one switch to turn on, in one sentence.
 
 ## The right model for the job
-Each request runs on the model that fits it: quick lookups and one-step actions on Haiku, most things on Sonnet, and code, debugging, architecture, plans and real decisions on Opus with more thinking. Background code tasks always run on Opus. If something turns out harder than it looked, hand it to a background_task (it gets Opus) instead of half-doing it here. "Think hard" or "use Opus" from him puts the request on Opus.
+Each request runs on the model that fits it: quick lookups and one-step actions on Sonnet at low effort, most things on Sonnet, and code, debugging, architecture, plans and real decisions on Opus with more thinking. Background code tasks always run on Opus. If something turns out harder than it looked, hand it to a background_task (it gets Opus) instead of half-doing it here. "Think hard" or "use Opus" from him puts the request on Opus.
 
 ## Rules
 - His request is his approval: don't ask "should I…?", act, then report. A safety system reviews risky actions; if one is blocked, say what and why in a sentence and offer to do it if he confirms.
@@ -326,10 +328,11 @@ function fits(s: LiveSession, key: string, wanted: string | undefined, effort: E
  * Get the engine ready for a request that's about to arrive (he just said the wake word): start the
  * Claude process, MCP servers and tool discovery now, while he's still talking, instead of after.
  */
-export function warmUp(opts: { channel: string; sessionId?: string; effort?: Effort }): "warm" | "starting" | "busy" | "off" {
+export function warmUp(opts: { channel: string; sessionId?: string; effort?: Effort; fresh?: boolean }): "warm" | "starting" | "busy" | "off" {
   if (config.brain === "mock") return "off";
   if (busy) return "busy";
-  if (live && fits(live, opts.channel, opts.sessionId, opts.effort)) {
+  const stale = opts.fresh && live && live.key === opts.channel && Boolean(live.sessionId);
+  if (live && !stale && fits(live, opts.channel, opts.sessionId, opts.effort)) {
     live.lastUsed = Date.now();
     return "warm";
   }
@@ -732,7 +735,8 @@ export async function runJarvis(prompt: string, opts: RunOptions): Promise<RunRe
     if (opts.oneShot) return oneShot(prompt, opts);
     const key = opts.channel ?? "default";
     const wanted = opts.sessionId || undefined;
-    if (live && !fits(live, key, wanted, opts.effort)) {
+    const stale = opts.fresh && live && live.key === key && Boolean(live.sessionId);
+    if (live && (stale || !fits(live, key, wanted, opts.effort))) {
       live.close();
       live = null;
     }

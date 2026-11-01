@@ -88,7 +88,9 @@ export const config = {
    * engineering/reasoning. JARVIS_ROUTING=off uses JARVIS_MODEL for everything.
    */
   models: {
-    quick: env("JARVIS_MODEL_QUICK", "haiku"),
+    // Quick requests: the fast model at low effort. (Not Haiku: switching a live conversation to it hangs, and Claude
+    // Code's auto mode safety review doesn't run on it.)
+    quick: env("JARVIS_MODEL_QUICK", "sonnet"),
     standard: env("JARVIS_MODEL", "sonnet"),
     deep: env("JARVIS_MODEL_DEEP", "opus"),
   },
@@ -216,11 +218,11 @@ JARVIS_LOCAL_BRAIN=jarvis-local
 # JARVIS_SERVER_URL=https://ai-box.your-tailnet.ts.net
 # JARVIS_SERVER_MODEL=qwen3.8-flash-next
 
-# Models, picked per request (JARVIS_ROUTING=auto): quick lookups and one-step actions → JARVIS_MODEL_QUICK,
+# Models, picked per request (JARVIS_ROUTING=auto): quick lookups and one-step actions → JARVIS_MODEL_QUICK at low effort,
 # most things → JARVIS_MODEL, code, debugging, plans and real decisions → JARVIS_MODEL_DEEP (with high effort).
 # Background code tasks always get the deep model. JARVIS_ROUTING=off uses JARVIS_MODEL for everything.
 JARVIS_ROUTING=auto
-JARVIS_MODEL_QUICK=haiku
+JARVIS_MODEL_QUICK=sonnet
 JARVIS_MODEL=sonnet
 JARVIS_MODEL_DEEP=opus
 JARVIS_EFFORT=medium

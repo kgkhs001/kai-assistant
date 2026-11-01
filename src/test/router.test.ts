@@ -11,11 +11,11 @@ for (const k of ["JARVIS_ROUTING", "JARVIS_MODEL", "JARVIS_MODEL_QUICK", "JARVIS
 
 const { route, routeTask } = await import("../router.js");
 
-test("quick lookups and one-step Mac actions go to the fast model", () => {
+test("quick lookups and one-step Mac actions run at low effort on the fast model", () => {
   for (const p of ["what time is it", "open Spotify", "pause the music", "turn on dark mode", "add a reminder to call the plumber Friday at 9", "what's on my calendar today", "thanks"]) {
     const r = route(p, { voice: true });
     assert.equal(r.lane, "quick", p);
-    assert.equal(r.model, "haiku", p);
+    assert.equal(r.model, "sonnet", p);
     assert.equal(r.effort, "low", p);
   }
 });

@@ -28,6 +28,19 @@ export { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.
 /** Prepended to spoken requests. The engine also drops any text Claude writes before a tool call. */
 const VOICE_NOTE = `[Voice. ${config.user} is talking out loud and hears your reply spoken. Talk like a person in a conversation: one or two short sentences, contractions, plain words, no lists, no markdown, and never file paths, URLs, commands, IDs or code. Lead with the answer or the result. If the work will take more than a few seconds, you can open with a very short heads-up ("Yeah, one sec.") once; otherwise no preamble or narration. If what he said sounds cut off, say "Go on?" instead of guessing. Anything that takes more than a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
 
+/**
+ * Voice: carry on the spoken thread only if it was used in the last couple of hours (JARVIS_VOICE_THREAD_HOURS).
+ * A thread that runs for days gets slow and costly and finally too long for the model; his memory and
+ * ME.md / WORK.md carry what matters into the fresh one.
+ */
+const VOICE_THREAD_MS = Math.max(0.25, Number(process.env.JARVIS_VOICE_THREAD_HOURS) || 2) * 3600_000;
+function voiceThread(channel: string, asked: string | undefined): { sessionId?: string; fresh: boolean } {
+  const ref = getSession(channel);
+  const id = asked || ref?.id;
+  const recent = ref && id === ref.id && Date.now() - Date.parse(ref.updatedAt) < VOICE_THREAD_MS;
+  return recent ? { sessionId: id, fresh: false } : { sessionId: undefined, fresh: true };
+}
+
 const effortOf = (v: unknown): Effort | undefined => (["low", "medium", "high"].includes(String(v)) ? (v as Effort) : undefined);
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
@@ -176,7 +189,8 @@ export function startServer(port = config.port): http.Server {
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
         if (!sessionId && body.resumeChannel === true) sessionId = getSession(channel)?.id;
         const voice = body.voice === true;
-        const engine = warmUp({ channel, sessionId, effort: effortOf(body.effort) ?? (voice ? config.voiceEffort : undefined) });
+        const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
+        const engine = warmUp({ channel, sessionId: thread.sessionId, fresh: thread.fresh, effort: effortOf(body.effort) ?? (voice ? config.voiceEffort : undefined) });
         if (voice) prewarmTts();
         return json(res, 200, { ok: true, engine });
       }
@@ -196,6 +210,9 @@ export function startServer(port = config.port): http.Server {
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
         if (!sessionId && body.resumeChannel === true) sessionId = getSession(channel)?.id;
         const voice = body.voice === true;
+        const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
+        if (thread.fresh && sessionId) log("voice thread", "starting fresh (idle over", VOICE_THREAD_MS / 3600_000, "h)");
+        sessionId = thread.sessionId;
         // The model and effort come from what he asked (router.ts); an explicit effort from the client wins.
         const r = route(prompt, { voice });
         const asked = effortOf(body.effort);
@@ -224,6 +241,7 @@ export function startServer(port = config.port): http.Server {
           sessionId,
           effort,
           route: config.brain === "claude" ? { ...r, effort } : undefined,
+          fresh: thread.fresh,
           abort,
           voice,
           approver: (r, signal) => waitForApproval(r, signal, (a) => send("approval", a)),

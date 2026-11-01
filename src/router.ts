@@ -1,8 +1,9 @@
 // Picking the model for the job. Every request is sorted (instantly, by its words) into one of three lanes:
-//   quick     Haiku, low effort: lookups and one-step Mac actions ("what time is it", "pause the music", "add a reminder")
+//   quick     Sonnet, low effort: lookups and one-step Mac actions ("what time is it", "pause the music", "add a reminder")
 //   standard  Sonnet, medium effort: most things
 //   deep      Opus, high effort: code, debugging, architecture, plans, decisions, analysis, writing that matters
 // He can always steer it: "think hard about…" / "use Opus" → deep; "quick," → quick.
+// The live conversation switches model and effort per request without restarting (setModel / effortLevel).
 // Lanes are only used with the Claude brain; the local and server brains have one model each.
 
 import { config, type Effort } from "./config.js";
