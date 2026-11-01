@@ -285,7 +285,7 @@ setup_voice() {
 
 bold "Setting up $NAME's voice"
 if setup_voice; then
-  note "Voice ready: Kokoro, British male (bm_george). Hear it: jarvis say hello   Other voices: jarvis voice"
+  note "Voice ready: Kokoro, running on this Mac. Hear it: $LOWER say hello   Other voices: $LOWER voice"
 else
   note "The natural voice didn't install (details: $JHOME/logs/tts-install.log). $NAME keeps the macOS voice for now; everything else continues."
 fi

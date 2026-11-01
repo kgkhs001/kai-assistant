@@ -2253,36 +2253,120 @@ struct CaptionPill: View {
     }
 }
 
-/// What the panel shows: the feather, rising from its quill when called, and the words beside it.
+// MARK: - The pill (top of the screen, Dynamic Island style)
+
+/// The pill's size right now (measured by SwiftUI), so clicks land on it and pass through everywhere else.
+enum PillMetrics { static var size = CGSize.zero }
+
+struct PillSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
+}
+
+/// Five bars that move with whoever is talking (his voice while listening, its voice while speaking),
+/// a slow wave while it works, a gentle pulse while it waits for his yes or no.
+struct VoiceBars: View {
+    let state: JState
+    let level: Double
+    let color: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2.5) {
+                ForEach(0..<5, id: \.self) { i in
+                    Capsule(style: .continuous)
+                        .fill(color)
+                        .frame(width: 3, height: height(i, t))
+                }
+            }
+            .frame(width: 25, height: 20)
+        }
+    }
+
+    private func height(_ i: Int, _ t: Double) -> CGFloat {
+        let phase = Double(i) * 0.9
+        let shape = [0.55, 0.85, 1.0, 0.85, 0.55][i]
+        switch state {
+        case .listening, .speaking:
+            let lv = max(0.1, min(1, level))
+            let wobble = 0.6 + 0.4 * sin(t * 9 + phase)
+            return CGFloat(4 + 15 * lv * wobble * shape)
+        case .thinking:
+            return CGFloat(4 + 9 * (0.5 + 0.5 * sin(t * 4.2 - phase)) * shape)
+        case .confirming:
+            return CGFloat(5 + 5 * (0.5 + 0.5 * sin(t * 3)) * shape)
+        case .idle, .offline:
+            return 4
+        }
+    }
+}
+
+/// The pill: black, at the top center of the screen. It grows out of nothing when called, stretches to fit
+/// what he's saying or what Kai is answering, glows in the state's color, and shrinks away when it's done.
+struct PillView: View {
+    @ObservedObject var c: Controller
+
+    var body: some View {
+        let glow = Palette.glow(c.state)
+        let level = Double(c.state == .speaking ? c.outLevel : c.level)
+        HStack(alignment: .center, spacing: 11) {
+            VoiceBars(state: c.state, level: level, color: glow)
+            if !c.caption.isEmpty {
+                Text(c.caption)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.93))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, 13)
+        .padding(.trailing, c.caption.isEmpty ? 13 : 17)
+        .padding(.vertical, 10)
+        .frame(minHeight: 40)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.black)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(glow.opacity(0.38), lineWidth: 1)
+        )
+        .shadow(color: glow.opacity(0.32), radius: 12)
+        .shadow(color: Color.black.opacity(0.35), radius: 6, x: 0, y: 3)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture { c.toggle() }
+        .background(GeometryReader { g in Color.clear.preference(key: PillSizeKey.self, value: g.size) })
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: c.caption)
+        .animation(.easeInOut(duration: 0.25), value: c.state)
+    }
+}
+
+/// What the panel shows: the pill, hanging from the top center.
 struct HUDView: View {
     @ObservedObject var c: Controller
 
-    static let size = CGSize(width: 420, height: 192)
-    /// The part of the panel the feather occupies (from the left); clicks elsewhere go to the app underneath.
-    static let featherWidth: CGFloat = 100
+    static let size = CGSize(width: 560, height: 150)
+    /// Widest the pill gets (the rest of the panel is empty and lets clicks through).
+    static let maxPillWidth: CGFloat = 500
 
     var body: some View {
         let up = c.visible
-        ZStack(alignment: .topLeading) {
-            FeatherView(state: c.state, input: Double(c.state == .speaking ? c.outLevel : c.level), live: up)
-                .frame(width: 96, height: 176)
-                .shadow(color: Color.black.opacity(0.35), radius: 3, x: 0, y: 1.5)
-                .contentShape(Rectangle())
-                .onTapGesture { c.toggle() }
-                .scaleEffect(up ? 1 : 0.2, anchor: .bottom)
-                .rotationEffect(.degrees(up ? 0 : -30), anchor: .bottom)
-                .opacity(up ? 1 : 0)
-                .animation(up ? Animation.spring(response: 0.46, dampingFraction: 0.58) : Animation.easeIn(duration: 0.25), value: up)
-                .offset(x: 0, y: 8)
-            if c.summoned, !c.caption.isEmpty {
-                CaptionPill(text: c.caption, glow: Palette.glow(c.state))
-                    .frame(width: 300, alignment: .leading)
-                    .offset(x: 92, y: 36)
-                    .transition(.opacity)
+        ZStack(alignment: .top) {
+            if up {
+                PillView(c: c)
+                    .transition(.asymmetric(
+                        insertion: AnyTransition.scale(scale: 0.4, anchor: .top).combined(with: .opacity),
+                        removal: AnyTransition.scale(scale: 0.6, anchor: .top).combined(with: .opacity)))
             }
         }
-        .frame(width: HUDView.size.width, height: HUDView.size.height, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.2), value: c.summoned)
+        .frame(width: HUDView.maxPillWidth, alignment: .top)
+        .frame(width: HUDView.size.width, height: HUDView.size.height, alignment: .top)
+        .animation(up ? .spring(response: 0.42, dampingFraction: 0.7) : .easeIn(duration: 0.2), value: up)
+        .onPreferenceChange(PillSizeKey.self) { size in
+            PillMetrics.size = up ? size : .zero
+        }
         .environment(\.colorScheme, .dark)
     }
 }
@@ -2342,41 +2426,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false // the feather draws its own glow
+        panel.hasShadow = false // the pill draws its own glow
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.sharingType = .none // keep it out of its own screenshots
         let host = NSHostingView(rootView: HUDView(c: controller))
         host.frame = NSRect(origin: .zero, size: size)
         panel.contentView = host
-        if let screen = NSScreen.main {
-            // By default the feather rises from the middle of the bottom of the screen; drag it anywhere.
-            let f = screen.visibleFrame
-            var origin = NSPoint(x: f.midX - HUDView.featherWidth / 2, y: f.minY + 2)
-            if let x = defaults.object(forKey: "featherX") as? Double, let y = defaults.object(forKey: "featherY") as? Double,
-               f.insetBy(dx: -60, dy: -60).contains(NSPoint(x: x, y: y)) {
-                origin = NSPoint(x: x, y: y)
-            }
-            panel.setFrameOrigin(origin)
-        }
+        positionPanel()
         if controller.visible { showFeather(true) }
-        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                defaults.set(Double(self.panel.frame.origin.x), forKey: "featherX")
-                defaults.set(Double(self.panel.frame.origin.y), forKey: "featherY")
-            }
-        }
     }
 
-    /// Up: put the panel on screen (the feather springs up inside it). Down: let it sink, then take the panel away.
+    /// Top center of the screen he's using, just under the menu bar (or the notch).
+    func positionPanel() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let f = screen.visibleFrame
+        let size = HUDView.size
+        panel.setFrameOrigin(NSPoint(x: (f.midX - size.width / 2).rounded(), y: (f.maxY - size.height - 6).rounded()))
+    }
+
+    /// Up: put the panel on screen (the pill grows out of the top inside it). Down: let it shrink away, then take the panel away.
     func showFeather(_ up: Bool) {
         hideWork?.cancel()
         hideWork = nil
         if up {
-            if !panel.isVisible { panel.orderFrontRegardless() }
+            if !panel.isVisible {
+                positionPanel()
+                panel.orderFrontRegardless()
+            }
             trackMouse(true)
             return
         }
@@ -2391,8 +2470,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    /// Clicks reach the feather (tap to talk or cut in, drag to move it); everywhere else in the panel,
-    /// and everywhere while it's working, they go to whatever is underneath.
+    /// Clicks reach the pill (tap to talk or cut in); everywhere else in the panel, and everywhere while
+    /// it's working, they go to whatever is underneath.
     func trackMouse(_ on: Bool) {
         mouseTimer?.invalidate()
         mouseTimer = nil
@@ -2408,73 +2487,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func updateMouseThrough() {
         let f = panel.frame
-        let feather = NSRect(x: f.minX, y: f.minY, width: HUDView.featherWidth, height: f.height)
-        let through = controller.state == .thinking || !feather.contains(NSEvent.mouseLocation)
+        let s = PillMetrics.size
+        let pill = NSRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height)
+        // While it works, clicks pass through (the pill sits where tabs and title bars are); tap it otherwise.
+        let through = controller.state == .thinking || s == .zero || !pill.contains(NSEvent.mouseLocation)
         if panel.ignoresMouseEvents != through { panel.ignoresMouseEvents = through }
     }
 
-    /// A peacock feather for the menu bar: a quill, a few barbs and the eye (template image, so it follows light/dark).
+    /// The menu bar icon: a small pill with three voice bars (template image, so it follows light/dark).
     nonisolated static func menuIcon() -> NSImage {
         let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.setStroke()
             NSColor.black.setFill()
-            let p0 = NSPoint(x: 3.6, y: 0.9), p1 = NSPoint(x: 5.6, y: 4.6), p2 = NSPoint(x: 8.4, y: 8.6), p3 = NSPoint(x: 11.2, y: 11.6)
-            func bez(_ t: CGFloat) -> NSPoint {
-                let m = 1 - t
-                let a = m * m * m, b = 3 * m * m * t, c = 3 * m * t * t, d = t * t * t
-                return NSPoint(x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y)
+            let pill = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 5, width: 15, height: 8), xRadius: 4, yRadius: 4)
+            pill.lineWidth = 1.2
+            pill.stroke()
+            for (i, h) in [CGFloat(2.6), 4.4, 2.6].enumerated() {
+                let x = 6.3 + CGFloat(i) * 2.3
+                NSBezierPath(roundedRect: NSRect(x: x, y: 9 - h / 2, width: 1.2, height: h), xRadius: 0.6, yRadius: 0.6).fill()
             }
-            let shaft = NSBezierPath()
-            shaft.move(to: p0)
-            shaft.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
-            shaft.lineWidth = 1.15
-            shaft.lineCapStyle = .round
-            shaft.stroke()
-            // Barbs angled toward the tip, longer near the eye.
-            for (t, len) in [(CGFloat(0.34), CGFloat(2.1)), (0.47, 2.6), (0.6, 2.9)] {
-                let a = bez(t), b = bez(t + 0.02)
-                var ux = b.x - a.x, uy = b.y - a.y
-                let l = (ux * ux + uy * uy).squareRoot()
-                ux /= l
-                uy /= l
-                for side in [CGFloat(1), CGFloat(-1)] {
-                    let dx = ux * 0.74 - uy * 0.67 * side, dy = uy * 0.74 + ux * 0.67 * side
-                    let q = NSPoint(x: a.x + dx * len * 0.55, y: a.y + dy * len * 0.55)
-                    let e = NSPoint(x: a.x + dx * len + ux * 0.5, y: a.y + dy * len + uy * 0.5)
-                    let barb = NSBezierPath()
-                    barb.move(to: a)
-                    // The quadratic curve through q, written as a cubic.
-                    barb.curve(to: e,
-                               controlPoint1: NSPoint(x: a.x + (q.x - a.x) * 2 / 3, y: a.y + (q.y - a.y) * 2 / 3),
-                               controlPoint2: NSPoint(x: e.x + (q.x - e.x) * 2 / 3, y: e.y + (q.y - e.y) * 2 / 3))
-                    barb.lineWidth = 0.8
-                    barb.lineCapStyle = .round
-                    barb.stroke()
-                }
-            }
-            // The vane (a teardrop leaning along the quill) and the eye: a ring and a dot.
-            // Rotate the vane 0.68 rad clockwise about its own center, then move it into place.
-            let cs = cos(CGFloat(-0.68)), sn = sin(CGFloat(-0.68))
-            let tr = AffineTransform(m11: cs, m12: sn, m21: -sn, m22: cs, tX: 11.6, tY: 11.9)
-            let vane = NSBezierPath()
-            vane.move(to: NSPoint(x: 0, y: -5.0))
-            vane.curve(to: NSPoint(x: 3.3, y: 1.6), controlPoint1: NSPoint(x: 2.6, y: -3.6), controlPoint2: NSPoint(x: 3.5, y: -0.6))
-            vane.curve(to: NSPoint(x: 0, y: 5.4), controlPoint1: NSPoint(x: 3.1, y: 3.9), controlPoint2: NSPoint(x: 1.6, y: 5.3))
-            vane.curve(to: NSPoint(x: -3.3, y: 1.6), controlPoint1: NSPoint(x: -1.6, y: 5.3), controlPoint2: NSPoint(x: -3.1, y: 3.9))
-            vane.curve(to: NSPoint(x: 0, y: -5.0), controlPoint1: NSPoint(x: -3.5, y: -0.6), controlPoint2: NSPoint(x: -2.6, y: -3.6))
-            vane.close()
-            vane.transform(using: tr)
-            vane.lineWidth = 1.0
-            vane.lineJoinStyle = .round
-            vane.stroke()
-            let eye = NSBezierPath(ovalIn: NSRect(x: -1.95, y: 1.3 - 2.25, width: 3.9, height: 4.5))
-            eye.append(NSBezierPath(ovalIn: NSRect(x: -0.95, y: 1.15 - 1.15, width: 1.9, height: 2.3)))
-            eye.windingRule = .evenOdd
-            eye.transform(using: tr)
-            eye.fill()
-            let dot = NSBezierPath(ovalIn: NSRect(x: -0.55, y: 1.0 - 0.65, width: 1.1, height: 1.3))
-            dot.transform(using: tr)
-            dot.fill()
             return true
         }
         img.isTemplate = true
@@ -2500,7 +2531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         echoItem = echo
         menu.addItem(echo)
         menu.addItem(.separator())
-        let pin = NSMenuItem(title: "Keep the feather on screen", action: #selector(togglePinned), keyEquivalent: "")
+        let pin = NSMenuItem(title: "Keep \(controller.name) on screen", action: #selector(togglePinned), keyEquivalent: "")
         pinItem = pin
         menu.addItem(pin)
         let flute = NSMenuItem(title: "Flute chimes", action: #selector(toggleFlute), keyEquivalent: "")
