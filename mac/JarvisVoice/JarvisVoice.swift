@@ -214,7 +214,10 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
     /// Apple's recognizer came back (or went away). Only matters while it's the backend in use.
     nonisolated func speechRecognizer(_ speechRecognizer: SFSpeechRecognizer, availabilityDidChange available: Bool) {
         Task { @MainActor in
-            VoiceEvents.log(available ? "recognizer_restart" : "recognizer_unavailable", ["reason": "recognizer_available", "backend": "sfspeech"])
+            // Apple's old recognizer reports this whether or not it's in use.
+            if self.session == nil || self.session?.backend == "sfspeech" {
+                VoiceEvents.log(available ? "recognizer_restart" : "recognizer_unavailable", ["reason": "recognizer_available", "backend": "sfspeech"])
+            }
             if available, self.session == nil { self.scheduleRecovery("recognizer_available") }
         }
     }
@@ -225,7 +228,9 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         let now = Date()
         let dt = min(0.5, now.timeIntervalSince(lastHeardAt))
         lastHeardAt = now
-        level = min(r.rms * 8, 1)
+        // Only while the pill is showing it. Publishing every mic buffer redraws the whole pill all day for nothing.
+        let shown: Float = state == .idle || state == .offline ? 0 : min(r.rms * 8, 1)
+        if level != shown { level = shown }
         noiseFloorDB = r.floorDB
         if r.speech { lastVoiceAt = now }
         heardSeconds += dt
@@ -773,6 +778,7 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
             return false
         }
         session = s
+        VoiceEvents.log("recognizer_session", ["backend": s.backend])
         sessionStartedAt = Date()
         lastChangeAt = Date()
         duplex.mic.sink = { buffer in s.append(buffer) }

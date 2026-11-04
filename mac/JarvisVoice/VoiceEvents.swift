@@ -24,6 +24,7 @@
 //                                                          error | route_change | system_wake | watchdog_no_audio |
 //                                                          watchdog_no_session | watchdog_stalled | watchdog_idle |
 //                                                          recognizer_available | mic_start_failed
+//   recognizer_session   backend                           A recognizer session started: analyzer | sfspeech.
 //   recognizer_error     backend, domain, code, message, benign, state
 //   recognizer_unavailable  backend                        The recognizer can't run right now; recovery is scheduled.
 //   backend_fallback     from, to, reason                  SpeechAnalyzer kept failing, so SFSpeechRecognizer takes over for 30 min.
