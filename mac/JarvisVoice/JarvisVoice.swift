@@ -15,6 +15,9 @@
 //   • Menu bar feather: talk, listening mode, echo cancellation, keep the feather on screen, flute chimes,
 //     announce background tasks, new topic, restart the engine, permissions.
 //   • Hands.swift: the app also gives the engine eyes and hands (screen, mouse, keyboard, app controls).
+//   • The rest of the hearing: SpeechSessions.swift (speech to text), VoiceActivity.swift (voice or room?),
+//     VoiceLogic.swift (the decisions: wake word, end of turn, names), VoiceEvents.swift (telemetry, event names
+//     documented there), AudioRoutes.swift (audio devices and Bluetooth, for the Hands server).
 //
 // Built by mac/install.sh into ~/Applications/<Name>.app. Talks only to the local engine.
 
@@ -52,7 +55,7 @@ struct Anchor {
 // MARK: - Controller
 
 @MainActor
-final class Controller: NSObject, ObservableObject {
+final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
     @Published var state: JState = .idle {
         didSet { if state != oldValue { updatePresence() } }
     }
@@ -83,21 +86,27 @@ final class Controller: NSObject, ObservableObject {
     }
     /// Play its voice through Apple's voice processing on speakers, so it can hear him over itself.
     @Published var echoCancellation: Bool = defaults.object(forKey: "echoCancellation") as? Bool ?? true {
-        didSet { defaults.set(echoCancellation, forKey: "echoCancellation"); duplexFailed = false }
+        didSet { defaults.set(echoCancellation, forKey: "echoCancellation"); duplexRetryAt = .distantPast }
     }
     private(set) var address: String = defaults.string(forKey: "address") ?? "sir"
     private var wakeRegex: NSRegularExpression?
+    private var wakeConfig = WakeConfig(words: [], name: "")
+    private var wakeGuard = WakeGuard()
     /// His names for things (projects, people, companies), so the recognizer hears "Kanha", not "Connor".
     private var vocabulary: [String] = defaults.stringArray(forKey: "vocabulary") ?? []
     /// Seconds of real silence that mean he's finished talking (JARVIS_VOICE_PAUSE in jarvis.env; 1.8 by default).
     var pause: TimeInterval = defaults.object(forKey: "voicePause") as? Double ?? 1.8
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()   // the plain microphone (replaced whole after a route change)
+    private var tapInstalled = false
     private let duplex = Duplex()
-    private var duplexFailed = false     // voice processing didn't work on this Mac (this run): plain mic instead
+    private var duplexRetryAt = Date.distantPast // voice processing failed: plain mic until then, or until the route changes
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
+    private var session: VoiceRecognizerSession? // the speech recognizer currently taking the microphone's audio
+    private var sessionStartedAt = Date.distantPast
+    private var analyzerFailures: [Date] = []
+    private var analyzerOffUntil = Date.distantPast
+    private var recognizerFailStreak = 0
     private let synth = AVSpeechSynthesizer()
     private let speechDelegate = SpeechDelegate()
     private var sessionId: String? = defaults.string(forKey: "sessionId")
@@ -114,7 +123,16 @@ final class Controller: NSObject, ObservableObject {
         didSet { if interrupting != oldValue { updatePresence() } }
     }
     private var anchor = Anchor(phrase: nil, index: 0) // where his interruption starts in the transcript
-    private var wakeMatchIndex = 0       // which mention of the name started this command
+    private var wakeCommandStart = 0     // the word in the transcript where this command starts
+    private var wakeAcceptedAt = Date.distantPast
+    private var wokeByName = false       // this capture started with the name (not ⌥Space or a follow-up)
+    private var phraseBase = 0           // words in the transcript before the phrase he's on (since his last pause)
+    private var lastText = ""
+    private var lastWordCount = 0
+    private var lastGrowthAt = Date.distantPast // when the transcript last gained a word
+    private var lastChangeAt = Date.distantPast // when the transcript last changed at all
+    private var isolationChecked = true  // this phrase has had its "he paused after it" look
+    private var wakeNote: (reason: String, candidate: String, transcript: String, words: Int)?
     private var commandText = ""
     private var confirmHandler: ((String) -> Void)?
     private var permissionsOK = false
@@ -134,8 +152,29 @@ final class Controller: NSObject, ObservableObject {
     private var spokenLog = ""           // what it has said during this barge-in session (to tell echo from him)
     private var nowSpeaking = ""
     // Hearing when he's actually making sound, not just when the recognizer last wrote something down.
-    private var recentLevels: [Float] = []   // the last few seconds of microphone level (the room's noise floor)
     private var lastVoiceAt = Date.distantPast
+    private var lastHeardAt = Date.distantPast
+    private var voicedSeconds = 0.0, heardSeconds = 0.0, statsAt = Date()
+    private var voicedSinceChange = 0.0  // seconds of voice since the transcript last changed
+    private var lastStallFixAt = Date.distantPast
+    private var noiseFloorDB: Float = -60
+    // Talking over it with no echo cancellation.
+    private var echoGate = EchoGate()
+    private var lastDoubleTalkAt = Date.distantPast
+    private var duckUntil = Date.distantPast
+    private var duckWork: DispatchWorkItem?
+    // Staying alive: route changes, sleep, recognizer errors.
+    private var watchdog: Timer?
+    private var recoveryStreak = 0
+    private var recoveryNotBefore = Date.distantPast
+    private var recoveryWork: DispatchWorkItem?
+    private var routeWork: DispatchWorkItem?
+    private var lastRoute = AudioRoutes.Snapshot()
+    private var sleeping = false
+    private var engineFailures = 0
+    private var observers: [NSObjectProtocol] = []
+    private var aliasFileDate: Date?
+    private var extraAliases: [String: [String]] = [:]
     // The transcript across recognizer sessions: it sometimes starts over after a pause; nothing he said is dropped.
     private var committedText = ""
     private var lastRaw = ""
@@ -161,7 +200,7 @@ final class Controller: NSObject, ObservableObject {
         super.init()
         synth.delegate = speechDelegate
         speechDelegate.onFinish = { [weak self] in Task { @MainActor in self?.speakFinished() } }
-        duplex.mic.onLevel = { [weak self] lvl in Task { @MainActor in self?.hear(min(lvl * 8, 1)) } }
+        duplex.mic.onReading = { [weak self] r in Task { @MainActor in self?.hear(r) } }
         let saved = defaults.stringArray(forKey: "wakeWords") ?? []
         setWakeWords(saved.isEmpty ? Controller.defaultWakeWords(name) : saved)
     }
@@ -172,13 +211,56 @@ final class Controller: NSObject, ObservableObject {
     /// He is in the middle of saying something (a command, an interruption): don't talk over it or stop listening.
     private var userTalking: Bool { capturing || interrupting || continuing }
 
-    /// A microphone level (0…1): note when it's his voice rather than the room.
-    private func hear(_ lvl: Float) {
-        level = lvl
-        recentLevels.append(lvl)
-        if recentLevels.count > 80 { recentLevels.removeFirst(recentLevels.count - 80) }
-        let floor = recentLevels.count >= 20 ? recentLevels.sorted()[recentLevels.count / 5] : Float(0.03)
-        if lvl > max(Float(0.06), floor * 2.5 + 0.02) { lastVoiceAt = Date() }
+    /// Apple's recognizer came back (or went away). Only matters while it's the backend in use.
+    nonisolated func speechRecognizer(_ speechRecognizer: SFSpeechRecognizer, availabilityDidChange available: Bool) {
+        Task { @MainActor in
+            VoiceEvents.log(available ? "recognizer_restart" : "recognizer_unavailable", ["reason": "recognizer_available", "backend": "sfspeech"])
+            if available, self.session == nil { self.scheduleRecovery("recognizer_available") }
+        }
+    }
+
+    /// One microphone buffer's worth of hearing: is it his voice or the room? Also where the things that depend on
+    /// silence get their chance: phrase boundaries, a lone soundalike of the name, talking over it.
+    private func hear(_ r: VoiceActivityDetector.Reading) {
+        let now = Date()
+        let dt = min(0.5, now.timeIntervalSince(lastHeardAt))
+        lastHeardAt = now
+        level = min(r.rms * 8, 1)
+        noiseFloorDB = r.floorDB
+        if r.speech { lastVoiceAt = now }
+        heardSeconds += dt
+        if r.speech {
+            voicedSeconds += dt
+            voicedSinceChange += dt
+        }
+        if now.timeIntervalSince(statsAt) >= 300 {
+            VoiceEvents.log("vad_stats", ["floor_db": r.floorDB, "speech_ratio": heardSeconds > 0 ? voicedSeconds / heardSeconds : 0, "device": AudioRoutes.snapshot().input])
+            statsAt = now
+            voicedSeconds = 0
+            heardSeconds = 0
+        }
+        watchPhrase(now)
+        if !duplex.isRunning, !nowSpeaking.isEmpty, player?.isPlaying == true {
+            let outDB = Float(outLevel) * 45 - 45
+            if echoGate.update(micDB: r.levelDB, outDB: outDB, speech: r.speech, dt: dt) {
+                lastDoubleTalkAt = now
+                duckPlayback(now)
+            }
+        }
+    }
+
+    /// While waiting for the name: he paused, so the phrase is over.
+    private func watchPhrase(_ now: Date) {
+        guard !capturing, !interrupting, !continuing, mode == .wake, state == .listening || (bargeIn && state == .thinking) else { return }
+        let quiet = now.timeIntervalSince(lastVoiceAt)
+        if quiet >= 0.6, !isolationChecked {
+            isolationChecked = true
+            if !bargeIn, lastWordCount > phraseBase, evaluateWake(lastText, isolated: true) { return }
+        }
+        if quiet >= 1.0, lastWordCount > phraseBase {
+            flushWakeNote()
+            phraseBase = lastWordCount
+        }
     }
 
     /// He made a sound in the last `seconds` (speech, a long "uhh", a breath before the next part).
@@ -255,6 +337,7 @@ final class Controller: NSObject, ObservableObject {
     }
 
     private func setWakeWords(_ words: [String]) {
+        wakeConfig = WakeConfig(words: words, name: name)
         let alts = words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: " ", with: "\\s+") }
         guard !alts.isEmpty else { return }
         wakeRegex = try? NSRegularExpression(pattern: "\\b(?:(?:hey|okay|ok)\\s+)?(?:" + alts.joined(separator: "|") + ")\\b",
@@ -289,13 +372,15 @@ final class Controller: NSObject, ObservableObject {
             AVCaptureDevice.requestAccess(for: .audio) { micOK in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.permissionsOK = (status == .authorized) && micOK
+                    self.permissionsOK = micOK && (status == .authorized || self.analyzerAllowed)
                     if !self.permissionsOK {
                         self.caption = "Allow Microphone and Speech Recognition for \(self.name) in System Settings → Privacy & Security."
                         self.state = .offline
                         self.flash(12)
                         return
                     }
+                    self.lastRoute = AudioRoutes.snapshot()
+                    self.installObservers()
                     self.restartIdleListening()
                     self.pollServer()
                     self.pollNotices()
@@ -306,10 +391,13 @@ final class Controller: NSObject, ObservableObject {
 
     private func pollServer() {
         Task { [weak self] in
+            var misses = 0
             while true {
                 guard let self else { return }
                 let up = await self.refreshStatus()
-                if !up, self.state == .idle || self.state == .listening, !self.inTurn, !self.userTalking {
+                misses = up ? 0 : misses + 1
+                // One slow answer on a busy Mac isn't an outage: going offline means not listening for the name.
+                if misses >= 2, self.state == .idle || self.state == .listening, !self.inTurn, !self.userTalking {
                     self.state = .offline
                     self.caption = "Engine offline. In Terminal: jarvis restart"
                     self.stopRecognition()
@@ -317,7 +405,7 @@ final class Controller: NSObject, ObservableObject {
                     self.state = .idle
                     self.restartIdleListening()
                 }
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                try? await Task.sleep(nanoseconds: self.state == .offline ? 5_000_000_000 : 15_000_000_000)
             }
         }
     }
@@ -425,6 +513,7 @@ final class Controller: NSObject, ObservableObject {
                 vocabulary = words
                 defaults.set(words, forKey: "vocabulary")
             }
+            loadExtraAliases()
         }
         return true
     }
@@ -461,7 +550,7 @@ final class Controller: NSObject, ObservableObject {
     /// Idle behaviour: in wake-word mode we listen continuously for the name; in push-to-talk mode we wait.
     func restartIdleListening() {
         guard permissionsOK, state != .speaking, state != .thinking, state != .confirming else { return }
-        stopRecognition()
+        stopRecognition(keepMic: mode == .wake)
         capturing = false
         pushToTalk = false
         bargeIn = false
@@ -500,9 +589,10 @@ final class Controller: NSObject, ObservableObject {
     }
 
     private func beginPushToTalk() {
-        stopRecognition()
+        stopRecognition(keepMic: true)
         cutIn = false
         capturing = true
+        wokeByName = false
         pushToTalk = true
         bargeIn = false
         interrupting = false
@@ -524,35 +614,46 @@ final class Controller: NSObject, ObservableObject {
         }
     }
 
-    /// Echo cancellation is worth it only when its voice comes out of speakers the mic can hear.
-    private var wantsDuplex: Bool { echoCancellation && !duplexFailed && Controller.outputRoute() == .speakers }
+    /// Echo cancellation is worth it only when its voice comes out of speakers the mic can hear, and when the input
+    /// and output are a pair Apple's voice processing can run on.
+    private var wantsDuplex: Bool {
+        guard echoCancellation, Date() >= duplexRetryAt, Controller.outputRoute() == .speakers else { return false }
+        if let why = AudioRoutes.duplexObstacle() {
+            VoiceEvents.log("echo_cancel_state", ["state": "skipped", "reason": why, "input": lastRoute.input, "output": lastRoute.output])
+            return false
+        }
+        return true
+    }
 
     /// While it works and while it talks, keep listening for him ("<name>, …", "stop", "wait").
     private func startBargeIn() {
         guard permissionsOK, mode == .wake, state == .thinking || state == .speaking, !userTalking, !asking else { return }
-        if bargeIn, task != nil { return } // already listening
+        if bargeIn, session != nil { return } // already listening
         restartBargeIn()
     }
 
     /// (Re)start the barge-in recognizer, keeping the echo-cancelled audio running if it is.
     private func restartBargeIn() {
         let keepDuplex = duplex.isRunning
-        stopRecognition(keepDuplex: keepDuplex)
+        let tryDuplex = !keepDuplex && wantsDuplex
+        stopRecognition(keepDuplex: keepDuplex, keepMic: !keepDuplex && !tryDuplex)
         capturing = false
         pushToTalk = false
         bargeIn = true
         spokenLog = nowSpeaking
         quietWords = 0
-        if keepDuplex || (wantsDuplex && duplex.start()) {
+        echoGate.reset()
+        if keepDuplex || (tryDuplex && duplex.start()) {
             startRecognition(source: .duplex)
             if !keepDuplex { watchDuplex() }
         } else {
-            if wantsDuplex { duplexFailed = true }
+            // No echo cancellation: words still reach it, the echo gate decides what counts. Try again in a while.
+            if tryDuplex { duplexRetryAt = Date().addingTimeInterval(300) }
             startRecognition(source: .main)
         }
     }
 
-    /// If voice processing started but no microphone audio arrives, give up on it for this run.
+    /// If voice processing started but no microphone audio arrives, give up on it for a while.
     private func watchDuplex() {
         let run = duplex.runs
         let before = duplex.mic.buffers
@@ -560,7 +661,8 @@ final class Controller: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self, self.duplex.runs == run, self.duplex.isRunning, self.duplex.mic.buffers == before else { return }
             NSLog("Echo cancellation: no microphone audio; using the plain microphone instead.")
-            self.duplexFailed = true
+            VoiceEvents.log("echo_cancel_state", ["state": "failed", "reason": "no_mic_audio", "input": self.lastRoute.input, "output": self.lastRoute.output])
+            self.duplexRetryAt = Date().addingTimeInterval(300)
             self.duplex.stop()
             if self.bargeIn, !self.interrupting { self.restartBargeIn() }
         }
@@ -568,168 +670,530 @@ final class Controller: NSObject, ObservableObject {
 
     private enum MicSource { case main, duplex }
 
-    private func startRecognition(source: MicSource = .main, keepTranscript: Bool = false) {
+    /// SpeechAnalyzer unless it's been failing (or he set defaults key speechBackend to "sf").
+    private var analyzerAllowed: Bool {
+        guard #available(macOS 26.0, *) else { return false }
+        return defaults.string(forKey: "speechBackend") != "sf" && Date() >= analyzerOffUntil
+    }
+
+    private func makeSession(_ update: @escaping @Sendable (SpeechUpdate) -> Void) -> VoiceRecognizerSession? {
+        let strings = Array(([name, "Hey \(name)", "\(name) stop", "stop", "wait"] + vocabulary).prefix(100))
+        if #available(macOS 26.0, *), analyzerAllowed {
+            let farField = AudioRoutes.micOverride() != nil || lastRoute.inputTransport == "builtin"
+            if let s = AnalyzerSession(strings: strings, farField: farField, update: update) { return s }
+        }
+        guard let recognizer, recognizer.isAvailable else {
+            VoiceEvents.log("recognizer_unavailable", ["backend": "sfspeech"])
+            return nil
+        }
+        return SFRecognizerSession(recognizer: recognizer, strings: strings, update: update)
+    }
+
+    /// The plain microphone. Stays up across recognizer sessions, so swapping recognizers loses no audio.
+    private func startMainMic() -> Bool {
+        duplex.stop() // one microphone user at a time
+        if engine.isRunning, tapInstalled { return true }
+        // AVAudioEngine raises an exception Swift can't catch on a device with no input, or a format of 0 Hz
+        // (seen for a moment while a Bluetooth headset changes profile). Check first, and try again later if so.
+        guard AudioRoutes.hasInput() else {
+            VoiceEvents.log("engine_error", ["stage": "no_input_device"])
+            caption = "No microphone available."
+            return false
+        }
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        let input = engine.inputNode
+        var device = lastRoute.input
+        var policy = "system_default"
+        if let unit = input.audioUnit, let mic = AudioRoutes.micOverride(), AudioRoutes.use(mic, on: unit) {
+            device = mic.name
+            policy = "builtin_over_bluetooth"
+        }
+        let format = input.inputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            VoiceEvents.log("engine_error", ["stage": "invalid_format", "message": "\(format)"])
+            return false
+        }
+        let tap = duplex.mic
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in tap.feed(buffer) }
+        tapInstalled = true
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            let ns = error as NSError
+            VoiceEvents.log("engine_error", ["stage": "start", "code": ns.code, "message": ns.localizedDescription])
+            caption = "Microphone error: \(error.localizedDescription)"
+            rebuildMainEngine() // a failed engine doesn't reliably start again
+            return false
+        }
+        VoiceEvents.log("engine_start", ["source": "main", "device": device, "sample_rate": format.sampleRate, "channels": Int(format.channelCount), "policy": policy])
+        return true
+    }
+
+    private func stopMainMic() {
+        if engine.isRunning { engine.stop() }
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+    }
+
+    private func rebuildMainEngine() {
+        stopMainMic()
+        engine = AVAudioEngine()
+    }
+
+    @discardableResult
+    private func startRecognition(source: MicSource = .main, keepTranscript: Bool = false) -> Bool {
         if !keepTranscript {
             committedText = ""
             lastRaw = ""
+            phraseBase = 0
+            lastText = ""
+            lastWordCount = 0
         }
-        guard let recognizer, recognizer.isAvailable else {
-            caption = "Speech recognition is not available right now."
-            return
-        }
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        req.taskHint = .dictation
-        req.contextualStrings = Array(([name, "Hey \(name)", "\(name) stop", "stop", "wait"] + vocabulary).prefix(100))
-        if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-        request = req
-
-        switch source {
-        case .duplex:
-            duplex.mic.request = req
-        case .main:
-            duplex.stop() // one microphone user at a time
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-                req.append(buffer)
-                let lvl = Controller.rms(buffer)
-                Task { @MainActor in self?.hear(min(lvl * 8, 1)) }
-            }
-            engine.prepare()
-            do {
-                try engine.start()
-            } catch {
-                caption = "Microphone error: \(error.localizedDescription)"
-                return
-            }
+        if source == .main, !startMainMic() {
+            scheduleRecovery("mic_start_failed")
+            return false
         }
         generation += 1
         let gen = generation
-        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+        let update: @Sendable (SpeechUpdate) -> Void = { [weak self] u in
             Task { @MainActor in
                 guard let self, self.generation == gen else { return }
-                self.handle(result: result, error: error)
+                self.handle(u)
             }
         }
-        // Apple ends a recognition session after about a minute; restart quietly while waiting.
+        guard let s = makeSession(update) else {
+            caption = "Speech recognition is not available right now."
+            scheduleRecovery("recognizer_available")
+            return false
+        }
+        session = s
+        sessionStartedAt = Date()
+        lastChangeAt = Date()
+        duplex.mic.sink = { buffer in s.append(buffer) }
+        armSessionLimit(gen)
+        return true
+    }
+
+    /// SFSpeechRecognizer ends a session after about a minute, so it's renewed before that, in a pause if there is one.
+    /// A SpeechAnalyzer session has no such limit; a long renewal just keeps its transcript from growing forever.
+    private func armSessionLimit(_ gen: Int, after seconds: TimeInterval? = nil) {
+        let limit = seconds ?? (session?.backend == "analyzer" ? 600 : 50)
         restartTimer?.invalidate()
-        restartTimer = Timer.scheduledTimer(withTimeInterval: 50, repeats: false) { [weak self] _ in
+        restartTimer = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.generation == gen else { return }
-                if self.interrupting {
-                    self.finishInterrupt()
+                if self.session?.backend != "analyzer", self.voiceWithin(0.4), Date().timeIntervalSince(self.sessionStartedAt) < 56 {
+                    self.armSessionLimit(gen, after: 0.5)
+                    return
+                }
+                if self.session?.backend == "analyzer", self.voiceWithin(0.8) {
+                    self.armSessionLimit(gen, after: 5)
+                    return
+                }
+                VoiceEvents.log("recognizer_restart", ["reason": "session_limit", "backend": self.session?.backend ?? ""])
+                if self.interrupting || self.continuing || self.capturing {
+                    self.continueListening()
                 } else if self.bargeIn {
                     self.restartBargeIn()
-                } else if self.state == .listening, !self.capturing {
+                } else if self.state == .listening {
                     self.restartIdleListening()
                 }
             }
         }
     }
 
-    private func stopRecognition(keepDuplex: Bool = false, keepTimer: Bool = false) {
+    private func stopRecognition(keepDuplex: Bool = false, keepTimer: Bool = false, keepMic: Bool = false) {
         generation += 1
-        if !keepTimer { silenceTimer?.invalidate() }
+        if !keepTimer {
+            silenceTimer?.invalidate()
+            endpointDone = nil
+        }
         restartTimer?.invalidate()
-        task?.cancel()
-        task = nil
-        request?.endAudio()
-        request = nil
-        duplex.mic.request = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        duplex.mic.sink = nil
+        session?.cancel()
+        session = nil
+        if !keepMic { stopMainMic() }
         if !keepDuplex { duplex.stop() }
-        level = 0
+        if !keepMic { level = 0 }
     }
 
-    private func handle(result: SFSpeechRecognitionResult?, error: Error?) {
-        if error != nil {
-            // "No speech detected", session ended, or cancelled. Restart if we're supposed to be listening.
-            if continuing {
-                // The recognizer gave up on a pause while he's still going: keep taking it down.
-                let gen = generation
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    guard let self, self.generation == gen, self.continuing else { return }
-                    self.continueListening()
-                    if !(self.silenceTimer?.isValid ?? false) { self.armEndpoint(final: false) { [weak self] in self?.finishContinuation() } }
-                }
-            } else if interrupting {
-                finishInterrupt()
-            } else if bargeIn {
-                let gen = generation
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    guard let self, self.generation == gen, self.bargeIn, !self.interrupting else { return }
-                    self.restartBargeIn()
-                }
-            } else if state == .listening, task != nil {
-                let wasPush = capturing && pushToTalk
-                let wasCapturing = capturing && !pushToTalk && confirmHandler == nil
-                let gen = generation
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    guard let self, self.state == .listening else { return }
-                    if wasPush {
-                        self.finishCapture()
-                    } else if wasCapturing, self.capturing, self.generation == gen {
-                        // After "<name>, …" the recognizer gave up on a pause: he may not be done, keep listening.
-                        self.continueListening()
-                        if !(self.silenceTimer?.isValid ?? false) { self.armEndpoint(final: false) { [weak self] in self?.finishCapture() } }
-                    } else if !self.capturing {
-                        self.restartIdleListening()
-                    }
-                }
-            }
+    private func handle(_ u: SpeechUpdate) {
+        if let error = u.error {
+            handleSpeechError(error)
             return
         }
-        guard let result else { return }
-        let raw = result.bestTranscription.formattedString
+        let raw = u.text
         // The recognizer sometimes starts its transcript over after a pause: keep what came before.
         if Controller.startedOver(from: lastRaw, to: raw) { committedText = Controller.joined(committedText, lastRaw) }
         lastRaw = raw
         let text = Controller.joined(committedText, raw)
+        noteTranscript(text, finalized: u.finalized)
 
         if bargeIn {
-            handleBargeIn(text, isFinal: result.isFinal)
+            handleBargeIn(text, isFinal: u.ended)
             return
         }
 
         if !capturing {
-            let ms = wakeMatches(in: text)
-            if let r = ms.last {
-                capturing = true
-                wakeMatchIndex = ms.count - 1
-                commandText = Controller.after(r, in: text)
-                caption = commandText.isEmpty ? "Yes\(sir)?" : commandText
-                chime(.call)
-                warmEngine()
-            } else if result.isFinal, state == .listening {
+            if evaluateWake(text, isolated: false) {
+                // handled below: he's being taken down now, or (a command before the name) already was
+            } else if u.ended, state == .listening {
+                VoiceEvents.log("recognizer_restart", ["reason": "session_end", "backend": session?.backend ?? ""])
+                flushWakeNote()
                 restartIdleListening() // the session ended without the name: keep listening
                 return
             }
-        } else {
-            let ms = pushToTalk ? [] : wakeMatches(in: text)
-            if !ms.isEmpty {
-                commandText = Controller.after(ms[min(wakeMatchIndex, ms.count - 1)], in: text)
-            } else {
-                commandText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+        } else if pushToTalk {
+            commandText = text.trimmingCharacters(in: .whitespacesAndNewlines)
             caption = commandText.isEmpty ? "Listening…" : commandText
+        } else {
+            updateCommand(text)
         }
 
         if capturing {
-            if result.isFinal, confirmHandler == nil {
+            if u.ended, confirmHandler == nil {
                 // The recognizer closed its session after a pause. That isn't him being done: keep listening,
                 // and let the silence decide.
                 continueListening()
                 armEndpoint(final: false) { [weak self] in self?.finishCapture() }
             } else {
-                armEndpoint(final: result.isFinal) { [weak self] in self?.finishCapture() }
+                armEndpoint(final: u.ended) { [weak self] in self?.finishCapture() }
             }
         }
+    }
+
+    /// Note what the transcript is doing, for the endpoint decision and the stalled-recognizer check.
+    private func noteTranscript(_ text: String, finalized: String?) {
+        let now = Date()
+        if text != lastText {
+            lastChangeAt = now
+            voicedSinceChange = 0
+            isolationChecked = false
+        }
+        lastText = text
+        let count = VoiceText.tokens(text).count
+        if count > lastWordCount {
+            lastGrowthAt = now
+            recognizerFailStreak = 0
+        }
+        lastWordCount = count
+        if !capturing, !interrupting, !continuing {
+            if phraseBase > count { phraseBase = count }
+            // A finished segment is a phrase boundary even if the room's too noisy for the voice detector to find one.
+            if let f = finalized, !f.isEmpty {
+                let done = VoiceText.tokens(Controller.joined(committedText, f)).count
+                if done > phraseBase {
+                    flushWakeNote()
+                    phraseBase = done
+                }
+            }
+        }
+    }
+
+    // MARK: the wake word
+
+    /// Is this phrase him calling it? True if a capture started (or finished, for a command before the name).
+    private func evaluateWake(_ text: String, isolated: Bool) -> Bool {
+        let tokens = VoiceText.tokens(text)
+        if phraseBase > tokens.count { phraseBase = tokens.count }
+        let phrase = tokens[phraseBase...].map(\.norm)
+        guard !phrase.isEmpty else { return false }
+        let now = Date().timeIntervalSinceReferenceDate
+        let decision = WakeMatcher.evaluate(words: phrase, config: wakeConfig, isolated: isolated,
+                                            strict: wakeGuard.isStrict(at: now), recentVoice: voiceWithin(3))
+        switch decision {
+        case .accept(let m):
+            acceptWake(m, tokens: tokens, text: text)
+            return true
+        case .pending:
+            wakeNote = nil
+        case .reject(let reason, let candidate):
+            wakeNote = (reason, candidate, VoiceText.text(from: phraseBase, tokens: tokens, in: text), phrase.count)
+        case .none:
+            // Room talk: what it heard matters only for how a phrase starts, so only that much goes in the log.
+            wakeNote = ("no_candidate", "", phrase.prefix(4).joined(separator: " "), phrase.count)
+        }
+        return false
+    }
+
+    private func flushWakeNote() {
+        guard let n = wakeNote else { return }
+        wakeNote = nil
+        VoiceEvents.log("wake_rejected", ["reason": n.reason, "candidate": n.candidate, "transcript": String(n.transcript.prefix(160)), "words": n.words, "backend": session?.backend ?? ""])
+    }
+
+    private func acceptWake(_ m: WakeMatch, tokens: [VoiceToken], text: String) {
+        wakeNote = nil
+        capturing = true
+        wokeByName = true
+        wakeAcceptedAt = Date()
+        wakeCommandStart = phraseBase + m.commandStart
+        let command: String
+        if let end = m.commandEnd {
+            command = VoiceText.text(from: wakeCommandStart, to: phraseBase + end, tokens: tokens, in: text)
+        } else {
+            command = VoiceText.text(from: wakeCommandStart, tokens: tokens, in: text)
+        }
+        commandText = command
+        caption = commandText.isEmpty ? "Yes\(sir)?" : commandText
+        VoiceEvents.log("wake_accepted", ["tier": m.tier, "matched": m.matched, "transcript": String(VoiceText.text(from: phraseBase, tokens: tokens, in: text).prefix(160)),
+                                          "command": String(command.prefix(160)), "backend": session?.backend ?? ""])
+        chime(.call)
+        warmEngine()
+        lastGrowthAt = Date()
+        if m.commandEnd != nil {
+            finishCapture() // "what's the weather, Kai": he has already said it all
+        } else {
+            armEndpoint(final: false) { [weak self] in self?.finishCapture() } // he may say nothing at all
+        }
+    }
+
+    /// While taking down a command that began with the name: everything after the name.
+    private func updateCommand(_ text: String) {
+        let tokens = VoiceText.tokens(text)
+        if phraseBase > tokens.count { phraseBase = tokens.count }
+        // A revision can move or respell the name ("Hi" becomes "Hey Kai"): follow it if it's still recognizably there.
+        if case .accept(let m) = WakeMatcher.evaluate(words: tokens[phraseBase...].map(\.norm), config: wakeConfig, isolated: false, strict: false, recentVoice: true),
+           m.commandEnd == nil {
+            wakeCommandStart = phraseBase + m.commandStart
+        }
+        commandText = VoiceText.text(from: min(wakeCommandStart, tokens.count), tokens: tokens, in: text)
+        caption = commandText.isEmpty ? "Listening…" : commandText
+    }
+
+    // MARK: staying alive
+
+    /// The recognizer stopped: it gave up on a pause, hit a limit, or something's wrong. Keep what he said and carry on.
+    private func handleSpeechError(_ ns: NSError) {
+        // No speech detected / cancelled / session ended: normal life for a recognizer.
+        let benign = (ns.domain == "kAFAssistantErrorDomain" && [203, 216, 301, 1110].contains(ns.code)) || ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError
+        let backend = session?.backend ?? ""
+        VoiceEvents.log("recognizer_error", ["backend": backend, "domain": ns.domain, "code": ns.code, "message": ns.localizedDescription, "benign": benign, "state": "\(state)"])
+        if !benign { recognizerFailStreak += 1 }
+        if backend == "analyzer", !benign {
+            let now = Date()
+            analyzerFailures = analyzerFailures.filter { now.timeIntervalSince($0) < 300 } + [now]
+            if analyzerFailures.count >= 2 {
+                analyzerOffUntil = now.addingTimeInterval(1800)
+                analyzerFailures = []
+                VoiceEvents.log("backend_fallback", ["from": "analyzer", "to": "sfspeech", "reason": "\(ns.domain) \(ns.code)"])
+            }
+        }
+        let delay = benign ? 0.2 : min(15.0, 0.3 * pow(2.0, Double(recognizerFailStreak)))
+        let gen = generation
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, self.generation == gen else { return }
+            VoiceEvents.log("recognizer_restart", ["reason": "error", "backend": backend])
+            if self.continuing {
+                self.continueListening()
+                if !(self.silenceTimer?.isValid ?? false) { self.armEndpoint(final: false) { [weak self] in self?.finishContinuation() } }
+            } else if self.interrupting {
+                self.continueListening()
+                if !(self.silenceTimer?.isValid ?? false) { self.armEndpoint(final: false, holding: self.anchor.phrase != nil) { [weak self] in self?.finishInterrupt() } }
+            } else if self.bargeIn {
+                self.restartBargeIn()
+            } else if self.capturing, self.state == .listening || self.state == .confirming {
+                // Mid-command, or after ⌥Space: he may not be done. The silence and the timers decide, not the error.
+                self.continueListening()
+                if !(self.silenceTimer?.isValid ?? false) { self.armEndpoint(final: false) { [weak self] in self?.finishCapture() } }
+            } else if self.state == .listening {
+                self.restartIdleListening()
+            }
+        }
+    }
+
+    private func installObservers() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+            let from = note.object as? AVAudioEngine
+            Task { @MainActor in
+                guard let self, let from, from === self.engine || from === self.duplex.currentEngine else { return }
+                self.routeChanged("engine_config")
+            }
+        })
+        AudioRoutes.listen { [weak self] what in Task { @MainActor in self?.routeChanged(what) } }
+        let workspace = NSWorkspace.shared.notificationCenter
+        observers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.goingToSleep("system_sleep") }
+        })
+        observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.wokeUp("system_wake") }
+        })
+        observers.append(workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.goingToSleep("session_inactive") }
+        })
+        observers.append(workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.wokeUp("session_active") }
+        })
+        recognizer?.delegate = self
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.watchdogTick() }
+        }
+    }
+
+    private func goingToSleep(_ what: String) {
+        VoiceEvents.log(what)
+        sleeping = true
+        stopRecognition()
+    }
+
+    private func wokeUp(_ what: String) {
+        VoiceEvents.log(what)
+        // The audio hardware and the speech service take a moment to come back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sleeping = false
+                self.recoveryStreak = 0
+                self.recoveryNotBefore = .distantPast
+                self.lastHeardAt = Date()
+                self.recoverAudio("system_wake")
+            }
+        }
+    }
+
+    /// The default devices, the device list, or an engine's format changed. These come in bursts while a device
+    /// connects, so act once it has settled.
+    private func routeChanged(_ trigger: String) {
+        routeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in self?.applyRouteChange(trigger) }
+        }
+        routeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    private func applyRouteChange(_ trigger: String) {
+        let now = AudioRoutes.snapshot()
+        let changed = now != lastRoute
+        // The engine that should be running stopped itself, which is how AVAudioEngine reports a format change.
+        let stopped = (tapInstalled && !engine.isRunning) || (session != nil && !tapInstalled && !duplex.isRunning)
+        guard changed || stopped else { return }
+        VoiceEvents.log("audio_route_change", ["trigger": trigger, "input": now.input, "output": now.output, "input_transport": now.inputTransport,
+                                               "output_transport": now.outputTransport, "input_rate": now.inputRate, "changed": changed])
+        lastRoute = now
+        duplexRetryAt = .distantPast // a new pair of devices: echo cancellation may work now
+        echoGate.reset()
+        recoveryStreak = 0
+        recoveryNotBefore = .distantPast
+        recoverAudio("route_change")
+    }
+
+    private func scheduleRecovery(_ reason: String) {
+        guard recoveryWork == nil else { return }
+        let wait = max(0.5, recoveryNotBefore.timeIntervalSinceNow)
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                self?.recoveryWork = nil
+                self?.recoverAudio(reason)
+            }
+        }
+        recoveryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    /// Bring the microphone and recognizer back, whatever was going on, without losing what he has said.
+    private func recoverAudio(_ reason: String) {
+        guard permissionsOK, !sleeping, state != .offline else { return }
+        let now = Date()
+        guard now >= recoveryNotBefore else {
+            scheduleRecovery(reason)
+            return
+        }
+        recoveryStreak += 1
+        let backoff = min(30.0, 0.5 * pow(2.0, Double(recoveryStreak - 1)))
+        recoveryNotBefore = now.addingTimeInterval(backoff)
+        VoiceEvents.log("recognizer_restart", ["reason": reason, "backend": session?.backend ?? "", "streak": recoveryStreak])
+        recoveryWork?.cancel()
+        recoveryWork = nil
+        stopRecognition(keepTimer: true)
+        rebuildMainEngine()
+        if continuing || interrupting || capturing {
+            let done: () -> Void = continuing ? { [weak self] in self?.finishContinuation() }
+                : interrupting ? { [weak self] in self?.finishInterrupt() } : { [weak self] in self?.finishCapture() }
+            committedText = Controller.joined(committedText, lastRaw)
+            lastRaw = ""
+            if bargeIn, wantsDuplex, duplex.start() {
+                startRecognition(source: .duplex, keepTranscript: true)
+            } else {
+                startRecognition(source: .main, keepTranscript: true)
+            }
+            if !(silenceTimer?.isValid ?? false) { armEndpoint(final: false, holding: interrupting && anchor.phrase != nil, done) }
+        } else if bargeIn {
+            restartBargeIn()
+        } else if state == .listening || (state == .idle && mode == .wake) {
+            restartIdleListening()
+        }
+    }
+
+    /// Every few seconds: if it should be hearing him, is it? Heals whatever nothing else caught.
+    private func watchdogTick() {
+        guard permissionsOK, !sleeping, state != .offline else { return }
+        let now = Date()
+        let shouldHear = bargeIn || capturing || (state == .listening && mode == .wake && !announcing)
+        if shouldHear {
+            var problem: String?
+            if session == nil {
+                problem = "watchdog_no_session"
+            } else if now.timeIntervalSince(sessionStartedAt) > 3, now.timeIntervalSince(duplex.mic.lastBufferAt) > 3 {
+                problem = "watchdog_no_audio"
+            } else if voicedSinceChange > 8, voiceWithin(1.5), now.timeIntervalSince(lastStallFixAt) > 30 {
+                // Eight seconds of voice and the recognizer hasn't written a word: give it a new session (the mic is fine).
+                lastStallFixAt = now
+                voicedSinceChange = 0
+                VoiceEvents.log("watchdog", ["reason": "watchdog_stalled", "action": "new_session", "backoff_s": 0])
+                VoiceEvents.log("recognizer_restart", ["reason": "watchdog_stalled", "backend": session?.backend ?? ""])
+                if continuing || interrupting || capturing { continueListening() } else if bargeIn { restartBargeIn() } else { restartIdleListening() }
+                return
+            }
+            if let problem {
+                VoiceEvents.log("watchdog", ["reason": problem, "action": "recover", "backoff_s": max(0, recoveryNotBefore.timeIntervalSince(now))])
+                scheduleRecovery(problem)
+                return
+            }
+            // Healthy for a while: forget past trouble.
+            if recoveryStreak > 0, now.timeIntervalSince(recoveryNotBefore) > 60 { recoveryStreak = 0 }
+        } else if mode == .wake, state == .idle, !engaged, !announcing, !asking, now.timeIntervalSince(lastStateNudge) > 5 {
+            // Nothing's going on but it isn't listening for its name.
+            lastStateNudge = now
+            VoiceEvents.log("watchdog", ["reason": "watchdog_idle", "action": "restart"])
+            restartIdleListening()
+        }
+    }
+
+    private var lastStateNudge = Date.distantPast
+
+    private func loadExtraAliases() {
+        let path = VoiceEvents.path.replacingOccurrences(of: "logs/voice-events.jsonl", with: "voice-aliases.json")
+        let date = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        guard date != aliasFileDate else { return }
+        aliasFileDate = date
+        guard let data = FileManager.default.contents(atPath: path),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String]] else {
+            extraAliases = [:]
+            return
+        }
+        extraAliases = obj
+    }
+
+    /// "truck day" -> "TruckDay": his names, spelled his way, before the engine sees them.
+    private func correctedVocabulary(_ text: String) -> String {
+        var aliases = VocabularyCorrector.seedAliases
+        for (k, v) in extraAliases { aliases[k, default: []] += v }
+        let checker = NSSpellChecker.shared
+        let fixed = VocabularyCorrector.correct(text, vocabulary: vocabulary, aliases: aliases) { word in
+            checker.checkSpelling(of: word, startingAt: 0).location == NSNotFound
+        }
+        for c in fixed.changes { VoiceEvents.log("vocab_corrected", ["from": c.from, "to": c.to]) }
+        return fixed.text
     }
 
     /// Start a new recognizer session without losing what he has said so far (or the endpoint timer).
@@ -737,59 +1201,51 @@ final class Controller: NSObject, ObservableObject {
         committedText = Controller.joined(committedText, lastRaw)
         lastRaw = ""
         let duplexOn = duplex.isRunning
-        stopRecognition(keepDuplex: duplexOn, keepTimer: true)
+        stopRecognition(keepDuplex: duplexOn, keepTimer: true, keepMic: !duplexOn)
         startRecognition(source: duplexOn ? .duplex : .main, keepTranscript: true)
     }
 
-    /// End his turn after a short pause: shorter when the sentence sounds finished, longer after "and", "the", "um"…
-    private func armEndpoint(final: Bool, holding: Bool = false, _ done: @escaping () -> Void) {
-        silenceTimer?.invalidate()
-        if final { done(); return }
-        let wait = confirmHandler != nil ? 0.9 : Controller.endpointDelay(commandText, holding: holding, pause: pause)
-        waitForSilence(wait, deadline: Date().addingTimeInterval(wait + 10), done)
-    }
+    private var endpointDone: (() -> Void)?
+    private var endpointHolding = false
 
-    /// Finish after `need` seconds of real silence. While the microphone still hears him (a long word, "uhh…",
-    /// a breath before the next part) the clock keeps resetting, up to a hard limit for noisy rooms.
-    private func waitForSilence(_ need: TimeInterval, after delay: TimeInterval? = nil, deadline: Date, _ done: @escaping () -> Void) {
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: delay ?? need, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let quiet = Date().timeIntervalSince(self.lastVoiceAt)
-                if quiet < need * 0.75, Date() < deadline {
-                    self.waitForSilence(need, after: max(0.25, need - quiet), deadline: deadline, done)
-                } else {
-                    done()
-                }
+    /// End his turn after real silence. Called whenever the transcript changes; the checking happens in endpointTick.
+    private func armEndpoint(final: Bool, holding: Bool = false, _ done: @escaping () -> Void) {
+        if final {
+            silenceTimer?.invalidate()
+            endpointDone = nil
+            logEndpoint("recognizer_final", need: 0)
+            done()
+            return
+        }
+        if endpointDone == nil { lastGrowthAt = max(lastGrowthAt, Date().addingTimeInterval(-0.2)) }
+        endpointDone = done
+        endpointHolding = holding
+        if !(silenceTimer?.isValid ?? false) {
+            silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.endpointTick() }
             }
         }
     }
 
-    /// Words a sentence doesn't end on: he's mid-thought ("add milk and…", "move it to the…", "um…").
-    static let continuers: Set<String> = [
-        "and", "or", "but", "to", "the", "a", "an", "of", "for", "with", "from", "by", "about", "into", "at",
-        "my", "your", "his", "her", "their", "our", "is", "are", "was", "be", "um", "uh", "er", "erm", "hmm",
-        "if", "when", "because", "i", "what", "what's", "how", "who", "where", "which", "can", "could", "would",
-        "will", "should", "some", "any", "also",
-    ]
-    /// Verbs that need an object, when he has only got as far as the verb ("open…", "can you remind…").
-    static let openVerbs: Set<String> = [
-        "open", "play", "set", "send", "text", "call", "email", "tell", "remind", "search", "find", "show", "turn",
-        "make", "create", "add", "put", "move", "check", "write", "read", "start", "close", "book", "schedule",
-    ]
-    static let verbLeads: Set<String> = ["you", "to", "please", "and", "then", "i", "me", "let's", "lets", "can", "could", "would", "will", "just"]
+    private func endpointTick() {
+        guard let done = endpointDone else {
+            silenceTimer?.invalidate()
+            return
+        }
+        let now = Date()
+        let need = EndpointPolicy.requiredSilence(commandText, holding: endpointHolding, pause: pause, confirming: confirmHandler != nil)
+        guard case .finish(let reason) = EndpointPolicy.decide(need: need, sinceVoice: now.timeIntervalSince(lastVoiceAt), sinceGrowth: now.timeIntervalSince(lastGrowthAt)) else { return }
+        silenceTimer?.invalidate()
+        endpointDone = nil
+        logEndpoint(reason, need: need)
+        done()
+    }
 
-    /// How long a pause means he's done: `pause` (1.4 s unless he set JARVIS_VOICE_PAUSE), and at least 2 s while he's
-    /// mid-thought ("and…", "um…", just the name) or 5 s after "wait".
-    static func endpointDelay(_ text: String, holding: Bool = false, pause: TimeInterval = 1.4) -> TimeInterval {
-        let words = text.lowercased().replacingOccurrences(of: "’", with: "'")
-            .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
-            .filter { !$0.isEmpty }
-        let midThought = max(3.0, pause + 1.2)
-        guard let last = words.last else { return holding ? max(5.0, pause) : max(4.0, pause + 2) } // only the name so far: he's gathering his thoughts
-        if continuers.contains(last) { return midThought }
-        if openVerbs.contains(last), words.count == 1 || verbLeads.contains(words[words.count - 2]) { return midThought }
-        return pause
+    private func logEndpoint(_ reason: String, need: TimeInterval) {
+        let now = Date()
+        let mode = confirmHandler != nil ? "confirm" : interrupting ? "interrupt" : continuing ? "continue" : pushToTalk ? "push" : "wake"
+        VoiceEvents.log("endpoint", ["reason": reason, "need_s": need, "since_voice_s": now.timeIntervalSince(lastVoiceAt), "since_growth_s": now.timeIntervalSince(lastGrowthAt),
+                                     "words": VoiceText.words(commandText).count, "mode": mode])
     }
 
     static func after(_ r: Range<String.Index>, in text: String) -> String {
@@ -806,6 +1262,16 @@ final class Controller: NSObject, ObservableObject {
         pushToTalk = false
         let wasCutIn = cutIn
         cutIn = false
+        if wokeByName {
+            wokeByName = false
+            let now = Date()
+            if cmd.isEmpty {
+                wakeGuard.noteAbandoned(at: now.timeIntervalSinceReferenceDate)
+                VoiceEvents.log("wake_abandoned", ["matched_after_s": now.timeIntervalSince(wakeAcceptedAt)])
+            } else {
+                wakeGuard.noteCommand()
+            }
+        }
 
         if let handler = confirmHandler {
             confirmHandler = nil
@@ -850,31 +1316,78 @@ final class Controller: NSObject, ObservableObject {
         }
         let heard = Controller.normalized(text)
         let said = Controller.normalized(spokenLog)
-        // His name, more times than it said its own name: hush and listen, whatever it was doing.
+        let talking = state == .speaking || speechLoop != nil
+        let now = Date()
+        let ducked = now < duckUntil
+        // Can this be trusted to be him and not its own voice coming back through the mic?
+        let echoSafe = !talking || duplex.isRunning || Controller.outputRoute() != .speakers || ducked
+        let overIt = echoSafe || now.timeIntervalSince(lastDoubleTalkAt) < 2
         let names = wakeMatches(in: text)
-        if names.count > wakeMatches(in: spokenLog).count {
-            beginInterruption(Anchor(phrase: nil, index: names.count - 1), text: text)
+        var called: Anchor?
+        if talking {
+            // Its voice is in the mic, so phrase boundaries mean nothing: his name, more times than it said its own name.
+            if names.count > wakeMatches(in: spokenLog).count { called = Anchor(phrase: nil, index: names.count - 1) }
+        } else {
+            // It's working quietly: the same rules as when it's idle.
+            let tokens = VoiceText.tokens(text)
+            if phraseBase > tokens.count { phraseBase = tokens.count }
+            let phrase = tokens[phraseBase...].map(\.norm)
+            if case .accept(let m) = WakeMatcher.evaluate(words: phrase, config: wakeConfig, isolated: false,
+                                                          strict: wakeGuard.isStrict(at: now.timeIntervalSinceReferenceDate), recentVoice: voiceWithin(3)),
+               m.commandEnd == nil {
+                if m.tier == "alias" || m.tier == "lone_alias" {
+                    called = Anchor(phrase: m.matched, index: max(0, Controller.matches(of: m.matched, in: text).count - 1))
+                } else {
+                    called = Anchor(phrase: nil, index: max(0, names.count - 1))
+                }
+            }
+        }
+        let logBargeIn: (String) -> Void = { [weak self] kind in
+            guard let self else { return }
+            VoiceEvents.log("barge_in", ["kind": kind, "transcript": String(text.suffix(160)), "echo_safe": echoSafe, "duplex": self.duplex.isRunning, "state": "\(self.state)"])
+        }
+        if let called {
+            logBargeIn("name")
+            beginInterruption(called, text: text)
         } else if state == .speaking, let p = Controller.newPhrase(holdPhrases, heard: heard, said: said) {
             // "wait" / "hold on" while it talks: stop and listen, no name needed.
-            beginInterruption(Anchor(phrase: p, index: Controller.matches(of: p, in: text).count - 1), text: text)
-        } else if state == .speaking, Controller.newPhrase(stopPhrases, heard: heard, said: said) != nil {
+            if overIt {
+                logBargeIn("hold")
+                beginInterruption(Anchor(phrase: p, index: Controller.matches(of: p, in: text).count - 1), text: text)
+            } else {
+                noteEchoRejected(p, text: text)
+            }
+        } else if state == .speaking, let p = Controller.newPhrase(stopPhrases, heard: heard, said: said) {
             // "stop" while it talks: quiet now; if it's still working on something, stop that too.
-            if inTurn, streaming { cancelCurrent() } else { stopSpeaking() }
+            if overIt {
+                logBargeIn("stop")
+                if inTurn, streaming { cancelCurrent() } else { stopSpeaking() }
+            } else {
+                noteEchoRejected(p, text: text)
+            }
         } else {
             // He's talking, no name needed. Right after it decided he was done, that means he wasn't: take down
             // the rest and do the whole thing. While it's answering, it means he's cutting in: stop and listen.
             let fresh = Controller.freshWordCount(heard: text, said: spokenLog)
             if fresh == 0 { quietWords = Controller.spaceWords(text).count }
-            let talking = state == .speaking || speechLoop != nil
-            let echoSafe = !talking || duplex.isRunning || Controller.outputRoute() != .speakers
             let window = inContinuationWindow
             if echoSafe, fresh >= (talking ? 4 : 2), voiceWithin(1.5), window || talking {
+                logBargeIn("continuation")
                 beginContinuation(text, merge: window)
             } else if isFinal {
                 restartBargeIn()
             }
         }
     }
+
+    /// A stop word turned up while its own voice is the likelier explanation. Logged once per session of listening.
+    private func noteEchoRejected(_ phrase: String, text: String) {
+        guard phrase != lastEchoRejected else { return }
+        lastEchoRejected = phrase
+        VoiceEvents.log("barge_in_rejected", ["reason": "echo_unsafe", "transcript": String(text.suffix(120)), "phrase": phrase])
+    }
+
+    private var lastEchoRejected = ""
 
     /// He kept talking. Stop (talking, and the request if it was only half of what he meant) and take down the rest.
     private func beginContinuation(_ text: String, merge: Bool) {
@@ -982,7 +1495,8 @@ final class Controller: NSObject, ObservableObject {
     }
 
     /// Run a request, replacing the one in flight if there is one.
-    private func submit(_ cmd: String) {
+    private func submit(_ raw: String) {
+        let cmd = correctedVocabulary(raw)
         heldReply = nil
         if inTurn, askTask != nil {
             nextCommand = cmd
@@ -1176,6 +1690,7 @@ final class Controller: NSObject, ObservableObject {
         guard permissionsOK else { return }
         stopRecognition()
         capturing = true
+        wokeByName = false
         pushToTalk = true
         bargeIn = false
         commandText = ""
@@ -1223,6 +1738,7 @@ final class Controller: NSObject, ObservableObject {
             }
             stopRecognition()
             capturing = true
+            wokeByName = false
             pushToTalk = true
             commandText = ""
             startRecognition()
@@ -1405,6 +1921,7 @@ final class Controller: NSObject, ObservableObject {
         player = p
         p.delegate = playerDelegate
         p.isMeteringEnabled = true
+        p.volume = Date() < duckUntil ? 0.18 : 1
         p.prepareToPlay()
         playToken += 1
         let token = playToken
@@ -1429,6 +1946,22 @@ final class Controller: NSObject, ObservableObject {
                 self.playFinished()
             }
         }
+    }
+
+    /// He seems to be talking over it and there's no echo cancellation: turn its voice right down for a moment, so the
+    /// recognizer can hear what he's saying. If it was nothing, the voice comes back up by itself.
+    private func duckPlayback(_ now: Date) {
+        let was = now < duckUntil
+        duckUntil = now.addingTimeInterval(1.6)
+        duckWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in self?.player?.setVolume(1, fadeDuration: 0.2) }
+        }
+        duckWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+        guard !was else { return }
+        player?.setVolume(0.18, fadeDuration: 0.08)
+        VoiceEvents.log("barge_in", ["kind": "duck", "transcript": "", "echo_safe": false, "duplex": false, "state": "\(state)"])
     }
 
     private func playFinished() {
@@ -1504,22 +2037,8 @@ final class Controller: NSObject, ObservableObject {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    /// How many times a phrase occurs as whole words in normalized text.
-    static func count(_ phrase: String, in normalizedText: String) -> Int {
-        let t = " " + normalizedText + " "
-        let p = " " + phrase + " "
-        var n = 0
-        var from = t.startIndex
-        while let r = t.range(of: p, range: from..<t.endIndex) {
-            n += 1
-            from = t.index(before: r.upperBound)
-        }
-        return n
-    }
-
-    /// The first phrase he said more often than its own voice did (so it isn't just the echo of its own words).
     static func newPhrase(_ phrases: [String], heard: String, said: String) -> String? {
-        phrases.first { count($0, in: heard) > count($0, in: said) }
+        EchoText.newPhrase(phrases, heard: heard, said: said)
     }
 
     /// Lowercase words, apostrophes kept ("what's").
@@ -1613,51 +2132,16 @@ final class Controller: NSObject, ObservableObject {
         return t.count <= n ? t : "…" + String(t.suffix(n))
     }
 
-    nonisolated static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let data = buffer.floatChannelData?[0] else { return 0 }
-        let n = Int(buffer.frameLength)
-        guard n > 0 else { return 0 }
-        var sum: Float = 0
-        for i in 0..<n { sum += data[i] * data[i] }
-        return sqrt(sum / Float(n))
-    }
-
     // MARK: where the sound goes
 
     enum Route { case speakers, headphones }
 
-    /// Headphones (wired or Bluetooth) can't be heard by the mic, so there's no echo to cancel.
+    /// Headphones (wired or Bluetooth) can't be heard by the mic, so there's no echo to cancel. Speakers can, built-in
+    /// or not (a Bluetooth speaker or AirPlay counts as speakers).
     static func outputRoute() -> Route {
-        var device = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-                                              mScope: kAudioObjectPropertyScopeGlobal,
-                                              mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &device) == 0,
-              device != 0 else { return .speakers }
-        var transport = UInt32(0)
-        size = UInt32(MemoryLayout<UInt32>.size)
-        addr.mSelector = kAudioDevicePropertyTransportType
-        guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &transport) == 0 else { return .speakers }
-        if transport == UInt32(kAudioDeviceTransportTypeBluetooth) || transport == UInt32(kAudioDeviceTransportTypeBluetoothLE) {
-            return .headphones
-        }
-        if transport == UInt32(kAudioDeviceTransportTypeBuiltIn) {
-            var source = UInt32(0)
-            size = UInt32(MemoryLayout<UInt32>.size)
-            var src = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource,
-                                                 mScope: kAudioDevicePropertyScopeOutput,
-                                                 mElement: kAudioObjectPropertyElementMain)
-            if AudioObjectGetPropertyData(device, &src, 0, nil, &size, &source) == 0, source == Controller.fourCC("hdpn") {
-                return .headphones
-            }
-        }
-        return .speakers
+        AudioRoutes.outputIsAudibleToMic() ? .speakers : .headphones
     }
 
-    static func fourCC(_ s: String) -> UInt32 {
-        s.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    }
 }
 
 // MARK: - Talking while listening
@@ -1675,33 +2159,59 @@ final class Duplex {
 
     var isRunning: Bool { engine?.isRunning ?? false }
 
+    var currentEngine: AVAudioEngine? { engine }
+
     /// Start voice processing. Returns false, leaving nothing running, if this Mac or device won't do it.
     func start() -> Bool {
         if isRunning { return true }
         stop()
+        var failure: NSError?
+        // First with the mixer feeding the output in the voice-processing input's format, as Apple's sample does: the
+        // voice unit refuses (-10875) when its client-side input and output formats don't match. Then the system's default
+        // wiring, in case that's what this device wants. Each try gets a fresh engine: a failed one doesn't recover.
+        for attempt in 1...2 {
+            if attempt > 1 { usleep(150_000) } // the plain engine stopped a moment ago: give the hardware a beat
+            let result = build(matchFormats: attempt == 1)
+            if case .success(let inputFormat) = result {
+                let route = AudioRoutes.snapshot()
+                VoiceEvents.log("echo_cancel_state", ["state": "on", "attempt": attempt, "input": route.input, "output": route.output, "input_format": inputFormat])
+                VoiceEvents.log("engine_start", ["source": "duplex", "device": route.input, "sample_rate": route.inputRate, "channels": 1, "policy": "voice_processing"])
+                return true
+            }
+            if case .failure(let error) = result { failure = error as NSError }
+        }
+        let route = AudioRoutes.snapshot()
+        NSLog("Echo cancellation didn't start: %@", failure?.localizedDescription ?? "unknown")
+        VoiceEvents.log("echo_cancel_state", ["state": "failed", "reason": "start", "attempt": 2, "code": failure?.code ?? 0, "message": failure?.localizedDescription ?? "",
+                                              "input": route.input, "output": route.output])
+        return false
+    }
+
+    private func build(matchFormats: Bool) -> Result<String, Error> {
         let e = AVAudioEngine()
         do {
             try e.inputNode.setVoiceProcessingEnabled(true)
         } catch {
             NSLog("Echo cancellation unavailable: %@", error.localizedDescription)
-            return false
+            return .failure(error)
         }
         if #available(macOS 14.0, *) {
             // Don't turn his music down more than needed while it listens.
             e.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
         }
-        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1) else {
+        let input = e.inputNode.outputFormat(forBus: 0)
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1), input.sampleRate > 0, input.channelCount > 0 else {
             try? e.inputNode.setVoiceProcessingEnabled(false)
-            return false
+            return .failure(NSError(domain: "JarvisVoice", code: -1, userInfo: [NSLocalizedDescriptionKey: "invalid voice-processing format \(input)"]))
         }
         let p = AVAudioPlayerNode()
         e.attach(p)
         e.connect(p, to: e.mainMixerNode, format: fmt)
-        let input = e.inputNode.outputFormat(forBus: 0)
-        guard input.sampleRate > 0, input.channelCount > 0 else {
-            try? e.inputNode.setVoiceProcessingEnabled(false)
-            return false
+        // Mono at the input's rate, as in Apple's voice-processing sample. (Not the input's format itself: it can report
+        // several channels with no layout, and AVAudioEngine raises an uncatchable exception on those.)
+        if matchFormats, let mixed = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1) {
+            e.connect(e.mainMixerNode, to: e.outputNode, format: mixed)
         }
         let tap = mic
         e.inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in tap.feed(buffer) }
@@ -1709,23 +2219,22 @@ final class Duplex {
         do {
             try e.start()
         } catch {
-            NSLog("Echo cancellation didn't start: %@", error.localizedDescription)
             e.inputNode.removeTap(onBus: 0)
             try? e.inputNode.setVoiceProcessingEnabled(false)
-            return false
+            return .failure(error)
         }
         engine = e
         player = p
         format = fmt
         runs += 1
-        return true
+        return .success("\(Int(input.sampleRate)) Hz \(input.channelCount) ch")
     }
 
     func stop() {
         current?.fire()
         current = nil
-        mic.request = nil
         guard let e = engine else { return }
+        VoiceEvents.log("echo_cancel_state", ["state": "off", "reason": "stopped"])
         player?.stop()
         e.inputNode.removeTap(onBus: 0)
         e.stop()
@@ -1816,29 +2325,38 @@ final class Duplex {
     }
 }
 
-/// Hands microphone audio to whichever speech request is listening. Called on the audio thread.
+/// Hands microphone audio to whichever recognizer is listening and works out whether it's a voice. Called on the audio thread.
 final class MicTap: @unchecked Sendable {
     private let lock = NSLock()
-    private var _request: SFSpeechAudioBufferRecognitionRequest?
+    private var _sink: ((AVAudioPCMBuffer) -> Void)?
     private var _buffers = 0
-    var onLevel: ((Float) -> Void)?
+    private var _lastBufferAt = Date.distantPast
+    private let vad = VoiceActivityDetector()
+    private let vadLock = NSLock()
+    var onReading: ((VoiceActivityDetector.Reading) -> Void)?
 
-    var request: SFSpeechAudioBufferRecognitionRequest? {
-        get { lock.lock(); defer { lock.unlock() }; return _request }
-        set { lock.lock(); _request = newValue; lock.unlock() }
+    var sink: ((AVAudioPCMBuffer) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _sink }
+        set { lock.lock(); _sink = newValue; lock.unlock() }
     }
 
     /// How many buffers have arrived (to notice a microphone that never delivers).
     var buffers: Int { lock.lock(); defer { lock.unlock() }; return _buffers }
+    var lastBufferAt: Date { lock.lock(); defer { lock.unlock() }; return _lastBufferAt }
 
     func feed(_ buffer: AVAudioPCMBuffer) {
         let mono = MicTap.firstChannel(buffer)
         lock.lock()
-        let r = _request
+        let s = _sink
         _buffers += 1
+        _lastBufferAt = Date()
         lock.unlock()
-        r?.append(mono)
-        onLevel?(Controller.rms(mono))
+        s?(mono)
+        guard let data = mono.floatChannelData?[0] else { return }
+        vadLock.lock()
+        let reading = vad.process(data, count: Int(mono.frameLength), sampleRate: mono.format.sampleRate)
+        vadLock.unlock()
+        onReading?(reading)
     }
 
     /// Voice processing can report several channels; the processed voice is the first.
@@ -2271,7 +2789,8 @@ struct VoiceBars: View {
     let color: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        // Paused when idle: the bars are flat then, and a pinned pill otherwise redraws 30 times a second all day.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state == .idle || state == .offline)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
@@ -2412,8 +2931,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.talkItem?.title = "Talk to \(n)  ⌥Space"
             }
         }
+        VoiceEvents.log("app_start", ["pid": Int(ProcessInfo.processInfo.processIdentifier)])
+        ControlServer.evictOtherInstances()
         control.start()
         controller.start()
+        DashboardPanel.shared.start(base: serverBase)
         // After the microphone/speech prompts, ask for the two permissions the hands need.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Hands.requestPermissionsIfNeeded() }
     }
@@ -2542,6 +3064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(announce)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "New topic", action: #selector(newTopic), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Dashboard (or push the mouse to the right edge)", action: #selector(toggleDashboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Open in the browser", action: #selector(openWeb), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Restart the engine", action: #selector(restartEngine), keyEquivalent: ""))
@@ -2554,6 +3077,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func talkNow() { controller.toggle() }
+    @objc func toggleDashboard() { DashboardPanel.shared.toggle() }
     @objc func toggleEcho() {
         controller.echoCancellation.toggle()
         refreshChecks()

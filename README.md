@@ -1,8 +1,43 @@
 # Kai
 
-Krishna's personal assistant (formerly Jarvis, then Kairo). You talk to it; it does things on your Mac and answers out loud, like a person who works with you, not a butler.
+Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, covers both companies and daily life, fixes itself, and answers in a sentence.
 
-The name is also the wake word: "Kai, …" ("Kairo, …" still works). `kairo rename <Name>` changes both. How it addresses you is `JARVIS_ADDRESS` in `jarvis.env`. Internally the folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kairo …`, `kai …`).
+The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
+
+### What changed in November 2026
+
+- **Says less.** Hard limits in the prompt, plus a cap in code on anything spoken (`capSpoken`, 3 sentences or 55 words; "more" gets the rest). No closing offers, no narration.
+- **Finds a way.** It doesn't lead with what it can't do. It works through routes, and leaves only the one thing that truly needs you. Approval prompts and safety checks stay in force.
+- **Fits how you work.** `~/.jarvis/PROFILE.md` shapes how it works with you: your docs and style, read through your chart as a lens. It never mentions the source, never uses it for money, health or legal calls, and family material stays out.
+- **Runs the companies.** `~/.jarvis/companies.json` maps Kanha and Gopala Labs to their GitHub, Vercel, Supabase and Stripe accounts. `kai as kanha gh pr list` runs anything as that company for that one command.
+- **One ticket list.** Kanha support tickets, GitHub issues and PRs, failing CI, failed deploys, down sites. "Let's do bugs" works through them with you. Replies, merges and pushes wait for you.
+- **Watches the money.** Stripe (read-only key), Kanha's billing tables, and a ledger of what you're owed and what you owe. It flags what's late. It can't move money.
+- **Checks itself all day.** Plain code on timers (`src/monitors.ts`), no model, so it costs nothing. Only changes alert you, quiet hours overnight.
+- **Skills.** `skills/*.md` are its protocols; `~/.jarvis/skills` is what it has learned. A skill with a `schedule` runs by itself. `only_if` means it runs only when a check is red.
+- **Fixes itself.** Known faults get a known fix on the spot. Anything that stays broken gets an Opus task on its own branch, tested here. Green and not touching safety code: it merges and applies when you're idle, and rolls back on its own if the new build isn't healthy. `JARVIS_SELF_HEAL=ask` makes everything wait for you.
+- **Learns overnight.** A digest of the day's corrections, refusals, long replies and failures becomes memory, skills and repairs.
+- **Hidden dashboard.** Push the mouse against the right edge of the screen. `http://localhost:4141/dash` is the same thing in a browser. A thin sliver on the edge means something wants a look.
+- **Hears you better.** New on-device recognizer (macOS 26), a real voice detector instead of a loudness threshold, and "Kai" matched by how it sounds ("hi", "kaya", "sky" at the start of a command count; "I told Kai" doesn't). The mic stays up across recognizer restarts, and recovers by itself after sleep, errors and headphones changing. `logs/voice-events.jsonl` records what it heard and why. Force the old recognizer: `defaults write com.krishna.jarvis.voice speechBackend sf`. Name fixes: `~/.jarvis/voice-aliases.json`.
+- **The things around you.** The Roku TV, speakers and headphones (switch output, connect paired Bluetooth), a scan of the network, and your phone (`kai phone <token>`).
+
+While the laptop sleeps nothing runs. It all catches up when it wakes.
+
+**What it won't do on its own, ever:** send, post, pay, trade, merge, push, deploy, run migrations or delete data without your word; change its own permissions; touch school repos.
+
+### Commands
+
+```
+kai board                 where everything stands
+kai doctor [check]        run the checks now
+kai tickets [company]     the one list
+kai money                 payments, subscriptions, bills
+kai as <company> <cmd>    run a command with that company's accounts
+kai skills                what it knows how to do
+kai heal                  self-repairs (kai heal apply <id> ships a waiting one)
+kai learn                 run the learning pass now
+kai cleanup [--dry-run]   clear finished task copies
+kai phone <token>         connect Telegram
+```
 
 ### What changed on Oct 31, 2026
 
@@ -40,7 +75,7 @@ The installer signs the app with a private local identity (its own keychain in `
 
 ## Talking to it
 
-- **Wake word:** say "Kairo, what's on my calendar today?" (the recognizer's "Cairo" or "Kyro" count too). The feather rises as it listens, shimmers while it works, and sinks away a moment after it answers.
+- **Wake word:** say "Kai, what's on my calendar today?" or "Hey Kai…". It has to start the sentence, or end it ("what's the weather, Kai"). The feather rises as it listens, shimmers while it works, and sinks away a moment after it answers.
 - **Interrupt it any time.** While it's talking, just say **"stop"** (it goes quiet) or **"wait…"** / **"hold on…"** and then what you want. While it's working or talking, **"Kairo, …"** with something new drops what it was doing and does that instead; **"Kairo, stop"** cancels the task. ⌥Space or a tap on the feather also cuts it off and listens.
 - **Echo cancellation:** on the Mac's speakers Kairo plays its voice through Apple's voice processing, so the mic hears you over it (your music dips slightly while it talks). On headphones it isn't needed. Menu bar → **Echo cancellation** turns it off if its voice sounds too quiet.
 - **Push to talk:** press **⌥Space**, speak, and stop; it sends after a short pause. Press ⌥Space again to cut it off.
@@ -165,6 +200,13 @@ src/canvas.ts       Canvas REST (read-only)
 src/server.ts       localhost API: /api/chat (SSE), /api/warm (wake word heard), /api/approve, /api/ask, the web app
 src/tts.ts          Kokoro voice worker manager (mac/tts_worker.py); starts making a reply's first sentences early
 src/telegram.ts     optional phone bridge      src/brief.ts   7:00 morning brief
+src/companies.ts    the companies and their accounts      src/sources.ts   read-only access to GitHub, Vercel, Supabase, Stripe
+src/tickets.ts      the one ticket list      src/money.ts   payments, subscriptions, the ledger
+src/monitors.ts     the checks      src/alerts.ts   how loud      src/scheduler.ts   the one-minute heartbeat
+src/selfheal.ts     known fixes, repair tasks, the test gate, applying      mac/self-update.sh   rebuild, health check, rollback
+src/skills.ts       skills and schedules      skills/   the seed protocols      src/learn.ts   the nightly digest
+src/cleanup.ts      clearing finished task copies      src/homeTools.ts   TV, audio, network scan
+src/dashboard.ts    the payload behind the panel, /dash and status_board      src/opsTools.ts   the tools for all of the above
 mac/JarvisVoice/    the feather (SwiftUI Canvas peacock feather + Speech + Kokoro audio + Carbon hotkey), barge-in with Apple's
                     voice processing (echo cancellation) on speakers, and Hands.swift
                     (screenshots, CGEvent mouse/keyboard, Accessibility tree, menus, osascript)

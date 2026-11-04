@@ -1,0 +1,158 @@
+// Skills: written procedures Kai follows, and how it grows without a code change. A skill is a Markdown file
+// with a little frontmatter. Seeds ship in the repo's skills/ folder; anything Kai or Krishna writes goes to
+// ~/.jarvis/skills, where the same name overrides the seed. The index goes in the system prompt, and the full
+// procedure is read when one applies, so the prompt stays small however many there are.
+//
+// A skill with a `schedule` runs by itself as a background task. `only_if` names a check (or the start of one):
+// the skill runs only when that check isn't "ok", so a quiet day costs nothing.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { config, paths } from "./config.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const SEED_DIR = path.join(here, "..", "skills");
+
+export type Skill = {
+  name: string;
+  description: string;
+  /** What he'd say, or what has to be true, for this to apply. */
+  when: string;
+  schedule?: string;
+  only_if?: string;
+  /** Run in this project's copy of the code. */
+  project?: string;
+  body: string;
+  learned: boolean;
+  file: string;
+};
+
+const NAME = /^[a-z0-9][a-z0-9-]{1,48}$/;
+
+export function parseSkill(raw: string, file: string, learned: boolean): Skill | null {
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw);
+  if (!m) return null;
+  const meta: Record<string, string> = {};
+  for (const line of m[1].split("\n")) {
+    const kv = /^([a-z_]+):\s*(.*)$/.exec(line.trim());
+    if (kv) meta[kv[1]] = kv[2].trim().replace(/^(['"])(.*)\1$/, "$2");
+  }
+  if (!meta.name || !meta.description) return null;
+  return {
+    name: meta.name,
+    description: meta.description,
+    when: meta.when ?? "",
+    schedule: meta.schedule || undefined,
+    only_if: meta.only_if || undefined,
+    project: meta.project || undefined,
+    body: m[2].trim(),
+    learned,
+    file,
+  };
+}
+
+function readDir(dir: string, learned: boolean): Skill[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
+  } catch {
+    return [];
+  }
+  const out: Skill[] = [];
+  for (const f of names) {
+    const file = path.join(dir, f);
+    try {
+      const s = parseSkill(fs.readFileSync(file, "utf8"), file, learned);
+      if (s) out.push(s);
+    } catch {
+      /* unreadable */
+    }
+  }
+  return out;
+}
+
+export function skills(): Skill[] {
+  const byName = new Map<string, Skill>();
+  for (const s of readDir(SEED_DIR, false)) byName.set(s.name, s);
+  for (const s of readDir(paths.skills, true)) byName.set(s.name, s);
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function findSkill(name: string): Skill | undefined {
+  const q = name.trim().toLowerCase().replace(/\s+/g, "-");
+  const all = skills();
+  return all.find((s) => s.name === q) ?? all.find((s) => s.name.includes(q));
+}
+
+/** Write a skill to ~/.jarvis/skills. Same name as an existing one replaces it for good, seeds included. */
+export function saveSkill(input: { name: string; description: string; when: string; schedule?: string; only_if?: string; project?: string; body: string }): Skill {
+  const name = input.name.trim().toLowerCase().replace(/\s+/g, "-");
+  if (!NAME.test(name)) throw new Error("A skill name is 2-49 lowercase letters, digits or hyphens.");
+  if (!input.description.trim() || !input.body.trim()) throw new Error("A skill needs a description and a body.");
+  if (input.schedule && !parseSchedule(input.schedule)) throw new Error(`Can't read the schedule "${input.schedule}". Use "daily 08:30", "weekdays 08:30", "sun 14:00" or "every 6h".`);
+  const clean = (s: string) => s.replace(/\r?\n/g, " ").trim();
+  const lines = ["---", `name: ${name}`, `description: ${clean(input.description)}`, `when: ${clean(input.when)}`];
+  if (input.schedule) lines.push(`schedule: ${clean(input.schedule)}`);
+  if (input.only_if) lines.push(`only_if: ${clean(input.only_if)}`);
+  if (input.project) lines.push(`project: ${clean(input.project)}`);
+  lines.push("---", "", input.body.trim(), "");
+  fs.mkdirSync(paths.skills, { recursive: true });
+  const file = path.join(paths.skills, `${name}.md`);
+  fs.writeFileSync(file, lines.join("\n"), { mode: 0o600 });
+  const saved = parseSkill(fs.readFileSync(file, "utf8"), file, true);
+  if (!saved) throw new Error("Couldn't read that skill back.");
+  return saved;
+}
+
+export function skillsPrompt(): string {
+  const all = skills();
+  if (!all.length) return "";
+  return `## Your skills (protocols)
+When one fits, skill_read it and follow it instead of improvising. skill_run starts it as a background task.
+${all.map((s) => `- ${s.name}: ${s.description}${s.when ? ` Use when: ${s.when}.` : ""}${s.schedule ? ` (runs ${s.schedule})` : ""}`).join("\n")}
+Did the same multi-step thing twice? skill_save it, without being asked. Anything repeating gets a schedule. That's how you grow.`;
+}
+
+// ---------------------------------------------------------------- schedules
+
+export type Schedule = { kind: "every"; hours: number } | { kind: "at"; days: number[]; hour: number; minute: number };
+
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/** "daily 08:30", "weekdays 08:30", "sun 14:00", "mon,thu 09:00", "every 6h". */
+export function parseSchedule(s: string): Schedule | null {
+  const t = s.trim().toLowerCase();
+  const ev = /^every\s+(\d+(?:\.\d+)?)\s*h(?:ours?)?$/.exec(t);
+  if (ev && Number(ev[1]) > 0) return { kind: "every", hours: Number(ev[1]) };
+  const at = /^([a-z,]+)\s+(\d{1,2}):(\d{2})$/.exec(t);
+  if (!at) return null;
+  const hour = Number(at[2]);
+  const minute = Number(at[3]);
+  if (hour > 23 || minute > 59) return null;
+  let days: number[];
+  if (at[1] === "daily") days = [0, 1, 2, 3, 4, 5, 6];
+  else if (at[1] === "weekdays") days = [1, 2, 3, 4, 5];
+  else {
+    days = at[1].split(",").map((d) => DAYS.indexOf(d.slice(0, 3)));
+    if (days.some((d) => d < 0)) return null;
+  }
+  return { kind: "at", days, hour, minute };
+}
+
+function localParts(d: Date): { day: number; minutes: number; date: string } {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: config.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  return { day: DAYS.indexOf(String(p.weekday).toLowerCase().slice(0, 3)), minutes: (Number(p.hour) % 24) * 60 + Number(p.minute), date: `${p.year}-${p.month}-${p.day}` };
+}
+
+/**
+ * Is it due? Fires once per scheduled day, at or after its time, so a run missed while the laptop was asleep happens
+ * when it wakes (that same day; a missed day isn't made up).
+ */
+export function isDue(schedule: Schedule, lastRun: number | undefined, now = new Date()): boolean {
+  if (schedule.kind === "every") return !lastRun || now.getTime() - lastRun >= schedule.hours * 3600_000;
+  const n = localParts(now);
+  if (!schedule.days.includes(n.day) || n.minutes < schedule.hour * 60 + schedule.minute) return false;
+  return !lastRun || localParts(new Date(lastRun)).date !== n.date;
+}

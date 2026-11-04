@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Kairo">
+<meta name="apple-mobile-web-app-title" content="Kai">
 <meta name="theme-color" content="#070b1c">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.png">
-<title>Kairo</title>
+<title>Kai</title>
 <style>
   /* Krishna's colors: night blue, peacock teal and turquoise, gold; saffron while it works, lotus pink to ask. */
   :root {
@@ -158,8 +158,8 @@
 </svg>
 <aside>
   <div class="side-head">
-    <div class="brand"><svg class="mark" aria-hidden="true"><use href="#feather"/></svg><span id="brandName">Kairo</span></div>
-    <button id="newBtn" title="New thread (⌘N)">New</button>
+    <div class="brand"><svg class="mark" aria-hidden="true"><use href="#feather"/></svg><span id="brandName">Kai</span></div>
+    <span style="display:flex;gap:6px"><a href="/dash" title="Where everything stands"><button type="button">Board</button></a><button id="newBtn" title="New thread (⌘N)">New</button></span>
   </div>
   <div class="threads" id="threads"></div>
   <div class="tasks" id="tasks" hidden></div>
@@ -173,7 +173,7 @@
   <div id="log"><div class="wrap" id="logWrap"></div></div>
   <footer>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="Ask Kairo… (Enter to send, Shift+Enter for a new line)"></textarea>
+      <textarea id="input" rows="1" placeholder="Ask Kai… (Enter to send, Shift+Enter for a new line)"></textarea>
       <button class="primary" id="sendBtn">Send</button>
     </div>
     <div class="hint">
@@ -191,7 +191,7 @@
   let threads = store.get();
   let current = null;        // thread object
   let controller = null;     // AbortController for the running request
-  let me = { name: "Kairo", address: "sir" };   // from /api/status
+  let me = { name: "Kai", address: "sir" };   // from /api/status
   const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 
   // ---------- markdown (small, safe) ----------

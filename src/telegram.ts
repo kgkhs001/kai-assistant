@@ -1,8 +1,10 @@
 // Optional Telegram bridge so Jarvis is on Krishna's phone. Long-polling, no library.
 // Only the configured chat id is answered; approvals come through as inline buttons.
 
+import fs from "node:fs";
+import path from "node:path";
 import { runJarvis, type ApprovalRequest } from "./brain.js";
-import { config, log } from "./config.js";
+import { config, log, paths, setEnvValue } from "./config.js";
 import { resolveApproval, waitForApproval } from "./approvals.js";
 import { clearSession, getSession, touchSession } from "./sessions.js";
 
@@ -27,7 +29,8 @@ export async function sendTelegram(text: string, chatId = config.telegram.chatId
   }
 }
 
-async function sendApproval(req: ApprovalRequest, chatId: string): Promise<void> {
+export async function sendApproval(req: ApprovalRequest, chatId = config.telegram.chatId): Promise<void> {
+  if (!config.telegram.token || !chatId) return;
   await sendTelegram(`Okay to ${req.summary}?${req.detail && req.detail !== req.summary ? `\n\n${req.detail}` : ""}`, chatId, {
     reply_markup: {
       inline_keyboard: [[
@@ -74,7 +77,18 @@ async function handle(u: Update): Promise<void> {
   const chatId = String(u.message?.chat.id ?? u.callback_query?.message?.chat.id ?? "");
   if (!chatId) return;
   if (!config.telegram.chatId) {
-    log(`telegram: message from chat id ${chatId}. Put TELEGRAM_CHAT_ID=${chatId} in jarvis.env to allow it.`);
+    // Pairing: the first chat to send the code `jarvis phone <token>` printed becomes his. Nobody else gets answered.
+    const codeFile = path.join(paths.home, "telegram.pairing");
+    const code = fs.existsSync(codeFile) ? fs.readFileSync(codeFile, "utf8").trim() : "";
+    if (code && (u.message?.text ?? "").trim() === code) {
+      setEnvValue("TELEGRAM_CHAT_ID", chatId);
+      config.telegram.chatId = chatId;
+      fs.rmSync(codeFile, { force: true });
+      await sendTelegram("Paired. This chat is the only one I answer.", chatId);
+      log("telegram: paired");
+    } else {
+      log("telegram: ignored a message while waiting for the pairing code");
+    }
     return;
   }
   if (chatId !== config.telegram.chatId) {

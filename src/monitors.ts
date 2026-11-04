@@ -1,0 +1,330 @@
+// The checks: plain code on a timer, no model involved, so they cost nothing and can run all day. Each writes a result
+// to monitors.json. A check that gets worse alerts him once; a broken one reminds him daily. Things only Kai can fix
+// go to selfheal.ts. Everything shows on the dashboard.
+//
+// While the laptop sleeps nothing runs. It all catches up the moment it wakes.
+
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { alert } from "./alerts.js";
+import { companies } from "./companies.js";
+import { config, log, paths } from "./config.js";
+import { controlStatus } from "./control.js";
+import { calendarEvents } from "./mac.js";
+import { moneyReport, moneyText } from "./money.js";
+import { gitInfo, listProjects } from "./projects.js";
+import { allTasks } from "./tasks.js";
+import { refreshTickets, type Ticket } from "./tickets.js";
+
+const run = promisify(execFile);
+
+export type Level = "ok" | "info" | "warn" | "bad";
+export type CheckResult = {
+  id: string;
+  group: string;
+  title: string;
+  level: Level;
+  summary: string;
+  detail?: string;
+  /** The one thing only he can do, when that's what it takes. */
+  needs?: string;
+  /** A fault in Kai itself: if it stays, selfheal.ts gets a task to fix it. */
+  repairable?: boolean;
+};
+export type Check = CheckResult & { at: string; since: string; alertedAt?: string };
+type Store = { checks: Record<string, Check>; lastRun: Record<string, number> };
+
+const RANK: Record<Level, number> = { ok: 0, info: 1, warn: 2, bad: 3 };
+
+export function readChecks(): Store {
+  try {
+    return JSON.parse(fs.readFileSync(paths.monitors, "utf8")) as Store;
+  } catch {
+    return { checks: {}, lastRun: {} };
+  }
+}
+
+function writeChecks(s: Store): void {
+  fs.writeFileSync(paths.monitors, JSON.stringify(s, null, 2), { mode: 0o600 });
+}
+
+export function worst(levels: Level[]): Level {
+  return levels.reduce<Level>((a, b) => (RANK[b] > RANK[a] ? b : a), "ok");
+}
+
+/** One company's ticket check. */
+export function ticketsCheck(key: string, name: string, tickets: Ticket[]): CheckResult {
+  const n = (p: string) => tickets.filter((t) => t.priority === p).length;
+  const prs = tickets.filter((t) => t.source === "pr").length;
+  const sup = tickets.filter((t) => t.source === "support").length;
+  const hot = tickets.filter((t) => t.priority === "urgent" || t.priority === "high");
+  const level: Level = n("urgent") ? "bad" : n("high") || sup ? "warn" : tickets.length ? "info" : "ok";
+  const parts = [hot.length ? hot[0].title : "", sup ? `${sup} support` : "", prs ? `${prs} PR${prs === 1 ? "" : "s"}` : ""].filter(Boolean);
+  return { id: `company.${key}.tickets`, group: key, title: `${name} tickets`, level, summary: parts.join(" · ") || "Clear", detail: hot.map((t) => t.title).join("\n") };
+}
+
+/** What's going wrong in Kai's own log. A signature strips the parts that change, so repeats count together. */
+export function errorSignatures(lines: string[], nowMs = Date.now(), windowMs = 24 * 3600_000): { signature: string; count: number; last: string }[] {
+  const counts = new Map<string, { count: number; last: string }>();
+  for (const line of lines) {
+    const m = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) (.*)$/.exec(line);
+    if (!m || nowMs - Date.parse(m[1]) > windowMs) continue;
+    if (!/^(turn error|http error|mcp server .*: (failed|error)|tickets: sources failed|route failed|telegram (poll|handle) error|task listener failed|sdk: .*error)/i.test(m[2])) continue;
+    const signature = m[2]
+      .replace(/\b[0-9a-f]{8,}\b/gi, "#")
+      .replace(/\d+/g, "#")
+      .slice(0, 90);
+    const row = counts.get(signature) ?? { count: 0, last: m[2] };
+    row.count++;
+    row.last = m[2];
+    counts.set(signature, row);
+  }
+  return [...counts.entries()].map(([signature, v]) => ({ signature, ...v })).sort((a, b) => b.count - a.count);
+}
+
+/** The voice app's telemetry (VoiceEvents.swift documents the names) for the last day. */
+export function voiceStats(lines: string[], nowMs = Date.now()): { events: number; wakes: number; abandoned: number; faults: number; detail: string[] } {
+  const day = nowMs - 24 * 3600_000;
+  const rows = lines.flatMap((l) => {
+    try {
+      return [JSON.parse(l) as { ts?: string; type?: string; benign?: boolean; message?: string; reason?: string; stage?: string; state?: string }];
+    } catch {
+      return [];
+    }
+  }).filter((e) => Date.parse(e.ts ?? "") > day);
+  const faults = rows.filter((e) => (e.type === "recognizer_error" && !e.benign) || e.type === "engine_error" || e.type === "watchdog" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed"));
+  const echo = rows.filter((e) => e.type === "echo_cancel_state" && e.state === "failed");
+  return {
+    events: rows.length,
+    wakes: rows.filter((e) => e.type === "wake_accepted").length,
+    abandoned: rows.filter((e) => e.type === "wake_abandoned").length,
+    faults: faults.length,
+    detail: [...new Set([...faults, ...echo].map((e) => `${e.type}: ${e.message ?? e.reason ?? e.stage ?? e.state ?? ""}`))].slice(0, 12),
+  };
+}
+
+function tail(file: string, bytes = 256 * 1024): string[] {
+  try {
+    const size = fs.statSync(file).size;
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(Math.min(size, bytes));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    fs.closeSync(fd);
+    return buf.toString("utf8").split("\n");
+  } catch {
+    return [];
+  }
+}
+
+const isoDay = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: config.timezone });
+const localMinutes = (d = new Date()) => {
+  const [h, m] = d.toLocaleTimeString("en-GB", { timeZone: config.timezone, hour: "2-digit", minute: "2-digit" }).split(":").map(Number);
+  return (h % 24) * 60 + m;
+};
+
+type Monitor = { id: string; everyMin: number; run: () => Promise<CheckResult[]> };
+
+export const MONITORS: Monitor[] = [
+  {
+    id: "tickets",
+    everyMin: 10,
+    run: async () => {
+      const cache = await refreshTickets();
+      const out = companies().map((c) => ticketsCheck(c.key, c.name, cache.tickets.filter((t) => t.company === c.key)));
+      // Its own check, so answering tickets only runs when there are tickets to answer.
+      for (const c of companies().filter((x) => x.supabase?.supportTables)) {
+        const open = cache.tickets.filter((t) => t.company === c.key && t.source === "support").length;
+        out.push({ id: `company.${c.key}.support`, group: c.key, title: `${c.name} support`, level: open ? "warn" : "ok", summary: open ? `${open} open` : "None open" });
+      }
+      out.push({ id: "system.sources", group: "system", title: "Ticket sources", level: cache.errors.length ? "warn" : "ok", summary: cache.errors[0] ?? "All answering", detail: cache.errors.join("\n"), repairable: cache.errors.length > 0 });
+      return out;
+    },
+  },
+  {
+    id: "money",
+    everyMin: 30,
+    run: async () => {
+      const r = await moneyReport();
+      const level = worst(r.findings.map((f) => (f.level === "ok" ? "ok" : f.level)));
+      const top = r.findings.find((f) => f.level === level)?.text;
+      return [{ id: "money.status", group: "money", title: "Money", level: level === "ok" && !r.lines.length ? "info" : level, summary: top ?? r.lines[0] ?? "Nothing connected yet", detail: moneyText(r) }];
+    },
+  },
+  {
+    id: "hands",
+    everyMin: 5,
+    run: async () => {
+      const h = (await controlStatus()) as { running?: boolean; accessibility?: boolean; screenRecording?: boolean };
+      if (!h.running) return [{ id: "system.hands", group: "system", title: "Voice app", level: "bad", summary: "Not running" }];
+      const off = [!h.accessibility && "Accessibility", !h.screenRecording && "Screen Recording"].filter(Boolean);
+      return [{ id: "system.hands", group: "system", title: "Voice app", level: off.length ? "warn" : "ok", summary: off.length ? `${off.join(" and ")} off` : "Running", needs: off.length ? `Turn on ${off.join(" and ")} for ${config.name} in Privacy & Security` : undefined }];
+    },
+  },
+  {
+    id: "calendar",
+    everyMin: 60,
+    run: async () => {
+      try {
+        const ev = await calendarEvents(1);
+        return [{ id: "system.calendar", group: "system", title: "Calendar", level: "ok", summary: `${ev.length} event${ev.length === 1 ? "" : "s"} today` }];
+      } catch (e) {
+        return [{ id: "system.calendar", group: "system", title: "Calendar", level: "warn", summary: "Can't read it", detail: String(e), needs: `Privacy & Security → Calendars: turn on ${config.name}` }];
+      }
+    },
+  },
+  {
+    id: "disk",
+    everyMin: 180,
+    run: async () => {
+      const { stdout } = await run("df", ["-k", paths.home], { timeout: 10_000 });
+      const free = Number(stdout.trim().split("\n").pop()?.split(/\s+/)[3] ?? 0) / 1024 / 1024;
+      const du = await run("du", ["-sk", paths.worktrees], { timeout: 180_000 }).then((r) => Number(r.stdout.split(/\s+/)[0]) / 1024 / 1024, () => 0);
+      const level: Level = free < 15 ? "bad" : free < 40 || du > 15 ? "warn" : "ok";
+      return [{ id: "system.disk", group: "system", title: "Disk", level, summary: `${free.toFixed(0)} GB free, task copies ${du.toFixed(0)} GB` }];
+    },
+  },
+  {
+    id: "tasks",
+    everyMin: 5,
+    run: async () => {
+      const day = Date.now() - 24 * 3600_000;
+      const tasks = allTasks();
+      const failed = tasks.filter((t) => t.status === "failed" && Date.parse(t.endedAt ?? t.createdAt) > day && !/interrupted/.test(t.error ?? ""));
+      const stuck = tasks.filter((t) => t.status === "running" && t.startedAt && Date.now() - Date.parse(t.startedAt) > 3 * 3600_000);
+      const level: Level = failed.length ? "warn" : stuck.length ? "warn" : "ok";
+      return [
+        {
+          id: "system.tasks",
+          group: "system",
+          title: "Background tasks",
+          level,
+          summary: failed.length ? `${failed.length} failed today: ${failed[0].title}` : stuck.length ? `${stuck[0].title} has run for over 3 hours` : "Healthy",
+          detail: failed.map((t) => `#${t.id} ${t.title}: ${t.error}`).join("\n"),
+          repairable: failed.length >= 2,
+        },
+      ];
+    },
+  },
+  {
+    id: "routines",
+    everyMin: 30,
+    run: async () => {
+      const missing: string[] = [];
+      const has = (name: string) => fs.existsSync(path.join(paths.briefs, name));
+      const now = localMinutes();
+      if (now > 9 * 60 && !has(`${isoDay()}.md`)) missing.push("morning brief");
+      if (now > 22 * 60 + 30 && !has(`${isoDay()}-evening.md`)) missing.push("wrap-up");
+      return [{ id: "system.routines", group: "system", title: "Routines", level: missing.length ? "warn" : "ok", summary: missing.length ? `Didn't run: ${missing.join(", ")}` : "On schedule", repairable: missing.length > 0 }];
+    },
+  },
+  {
+    id: "errors",
+    everyMin: 15,
+    run: async () => {
+      const sigs = errorSignatures(tail(path.join(paths.logs, "jarvis.log"))).filter((s) => s.count >= 3);
+      return [{ id: "system.errors", group: "system", title: "Errors", level: sigs.length ? "warn" : "ok", summary: sigs.length ? `${sigs[0].count}× ${sigs[0].last.slice(0, 70)}` : "Quiet", detail: sigs.map((s) => `${s.count}× ${s.last}`).join("\n"), repairable: sigs.length > 0 }];
+    },
+  },
+  {
+    id: "voice",
+    everyMin: 15,
+    run: async () => {
+      const v = voiceStats(tail(path.join(paths.logs, "voice-events.jsonl"), 1024 * 1024));
+      if (!v.events) return [{ id: "system.voice", group: "system", title: "Voice", level: "info", summary: "No voice events today" }];
+      const level: Level = v.faults >= 10 ? "warn" : "ok";
+      return [{ id: "system.voice", group: "system", title: "Voice", level, summary: `${v.wakes} wake${v.wakes === 1 ? "" : "s"}, ${v.abandoned} false, ${v.faults} faults today`, detail: v.detail.join("\n"), repairable: v.faults >= 10 }];
+    },
+  },
+  {
+    id: "connections",
+    everyMin: 360,
+    run: async () => [
+      { id: "connect.phone", group: "connect", title: "Phone", level: config.telegram.token && config.telegram.chatId ? "ok" : "info", summary: config.telegram.token && config.telegram.chatId ? "Telegram on" : "Not connected", needs: config.telegram.token ? undefined : `Message @BotFather, /newbot, then: ${config.name.toLowerCase()} phone <token>` },
+      { id: "connect.stripe", group: "connect", title: "Stripe live data", level: config.stripeReadKey ? "ok" : "info", summary: config.stripeReadKey ? "Connected" : "Not connected", needs: config.stripeReadKey ? undefined : "Stripe → Developers → API keys → Create restricted key, read-only. Put it in jarvis.env as STRIPE_READ_KEY" },
+      { id: "connect.canvas", group: "connect", title: "Canvas", level: config.canvas.token ? "ok" : "info", summary: config.canvas.token ? "Connected" : "Not connected", needs: config.canvas.token ? undefined : "Canvas → Account → Settings → New Access Token. Put it in jarvis.env as CANVAS_TOKEN" },
+    ],
+  },
+  {
+    id: "code",
+    everyMin: 180,
+    run: async () => {
+      const piles: string[] = [];
+      for (const c of companies()) {
+        for (const key of c.projects) {
+          const p = listProjects().find((x) => x.key === key);
+          if (!p?.path) continue;
+          const g = await gitInfo(p.path).catch(() => null);
+          if (g && g.changed >= 15) piles.push(`${p.name}: ${g.changed} uncommitted`);
+        }
+      }
+      return [{ id: "code.local", group: "code", title: "Uncommitted work", level: piles.length ? "info" : "ok", summary: piles[0] ?? "Clean", detail: piles.join("\n") }];
+    },
+  },
+  {
+    id: "self",
+    everyMin: 360,
+    run: async () => {
+      const repo = listProjects().find((p) => /\/Developer\/jarvis\/?$/.test(p.path ?? ""))?.path;
+      if (!repo) return [];
+      const remote = await run("git", ["-C", repo, "remote"], { timeout: 5000 }).then((r) => r.stdout.trim(), () => "");
+      return [{ id: "system.backup", group: "system", title: "Kai's own code", level: remote ? "ok" : "warn", summary: remote ? "Backed up" : "No backup: this repo exists only on this Mac", needs: remote ? undefined : "Private GitHub repo for Kai's code: say the word" }];
+    },
+  },
+];
+
+let running = false;
+const listeners: ((changed: Check[], all: Check[]) => void | Promise<void>)[] = [];
+/** Called after each run with what got worse, so a fix can start. */
+export function onChecks(fn: (changed: Check[], all: Check[]) => void | Promise<void>): void {
+  listeners.push(fn);
+}
+
+/** Run whatever's due (or everything). One at a time, and a failure is a result rather than a crash. */
+export async function runMonitors(opts: { force?: boolean; only?: string } = {}): Promise<Check[]> {
+  if (running) return Object.values(readChecks().checks);
+  running = true;
+  const worse: Check[] = [];
+  try {
+    const store = readChecks();
+    const nowIso = new Date().toISOString();
+    for (const m of MONITORS) {
+      if (opts.only && m.id !== opts.only) continue;
+      const last = store.lastRun[m.id] ?? 0;
+      if (!opts.force && Date.now() - last < m.everyMin * 60_000) continue;
+      let results: CheckResult[];
+      try {
+        results = await m.run();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message.split("\n")[0].slice(0, 180) : String(e);
+        log("monitor failed", m.id, msg);
+        results = [{ id: `system.monitor.${m.id}`, group: "system", title: `The ${m.id} check`, level: "warn", summary: `Failed: ${msg}`, repairable: true }];
+      }
+      store.lastRun[m.id] = Date.now();
+      for (const r of results) {
+        const before = store.checks[r.id];
+        const changed = !before || before.level !== r.level;
+        const check: Check = { ...r, at: nowIso, since: changed ? nowIso : before.since, alertedAt: before?.alertedAt };
+        store.checks[r.id] = check;
+        const gotWorse = !before ? RANK[r.level] >= RANK.warn : RANK[r.level] > RANK[before.level];
+        const stale = r.level === "bad" && before?.alertedAt && Date.now() - Date.parse(before.alertedAt) > 24 * 3600_000;
+        if (gotWorse || stale) {
+          worse.push(check);
+          if (r.level === "bad" || r.level === "warn") {
+            check.alertedAt = nowIso;
+            await alert(r.level, `${r.title}: ${r.summary}`).catch(() => {});
+          }
+        }
+        // A check that's back to normal drops its alert stamp, so a relapse gets told again.
+        if (RANK[r.level] < RANK.warn) check.alertedAt = undefined;
+      }
+      writeChecks(store);
+    }
+    const all = Object.values(store.checks);
+    for (const fn of listeners) await Promise.resolve(fn(worse, all)).catch((e) => log("monitor listener failed", String(e)));
+    return all;
+  } finally {
+    running = false;
+  }
+}

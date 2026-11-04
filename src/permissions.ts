@@ -75,6 +75,33 @@ export const ALWAYS_ALLOW: string[] = [
     "tasks_list",
     "tasks_result",
     "tasks_cancel",
+    // Running the businesses: all reads, or bookkeeping in ~/.jarvis. These tools hold the credentials themselves, so
+    // the model gets results rather than keys. Nothing here can send, pay, push or merge.
+    "status_board",
+    "checks_run",
+    "company_info",
+    "tickets_list",
+    "ticket_read",
+    "ticket_work",
+    "money_status",
+    "money_expect",
+    "money_mark",
+    // Growing: skills live in ~/.jarvis; self-repairs run on a branch and go through selfheal.ts's gate.
+    "skills_list",
+    "skill_read",
+    "skill_save",
+    "skill_run",
+    "self_repair_request",
+    "self_status",
+    "cleanup_run",
+    // The things around him: reversible, and the phone only ever reaches him.
+    "tv",
+    "devices_scan",
+    "audio_devices",
+    "audio_route",
+    "bluetooth_devices",
+    "bluetooth_connect",
+    "phone_send",
   ].map((n) => `mcp__jarvis__${n}`),
 ];
 
@@ -106,6 +133,12 @@ export const BACKGROUND_OFF: string[] = [
   "code_task",
   "background_task",
   "tasks_cancel",
+  "ticket_work",
+  "skill_run",
+  "self_apply",
+  "tv",
+  "audio_route",
+  "bluetooth_connect",
 ].map((n) => `mcp__jarvis__${n}`);
 
 /** A shell command that would bring an app to the front or press keys (background tasks must not). */
@@ -124,7 +157,7 @@ export function grabsScreen(script: string): boolean {
 }
 
 /** Tools that always ask Krishna first, no matter what (they speak for him). */
-export const ALWAYS_ASK: string[] = ["mcp__jarvis__send_imessage", "mcp__jarvis__project_deploy"];
+export const ALWAYS_ASK: string[] = ["mcp__jarvis__send_imessage", "mcp__jarvis__project_deploy", "mcp__jarvis__self_apply"];
 
 const CATASTROPHIC: RegExp[] = [
   /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\s+("?(\/|~|\$HOME)"?\/?\*?)(\s|$)/, // rm -rf / ~ $HOME

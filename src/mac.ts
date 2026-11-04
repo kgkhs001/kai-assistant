@@ -39,7 +39,12 @@ async function helper(args: string[]): Promise<Record<string, unknown>[] | null>
     }
   }
   const err = rows.find((r) => typeof r.error === "string");
-  if (err) throw new Error(String(err.error));
+  if (err) {
+    // The helper is launched by the engine, which macOS won't show a permission prompt for. That used to end every
+    // calendar read, every day, so go through AppleScript in the app instead (it can ask).
+    if (/not granted|denied|access/i.test(String(err.error))) return null;
+    throw new Error(String(err.error));
+  }
   return rows;
 }
 

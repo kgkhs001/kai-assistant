@@ -20,7 +20,10 @@ final class ControlServer {
     private let workQueue = DispatchQueue(label: "jarvis.control.work")
     private var listener: NWListener?
     private var token = ""
+    private var failures = 0
     private let hands = Hands()
+    /// Bluetooth connects can take 20 seconds; the mouse and keyboard shouldn't wait for them.
+    private let audioQueue = DispatchQueue(label: "jarvis.control.audio")
 
     static var home: String {
         if let h = ProcessInfo.processInfo.environment["JARVIS_HOME"], !h.isEmpty { return h }
@@ -28,7 +31,10 @@ final class ControlServer {
     }
 
     func start() {
-        token = ControlServer.newToken()
+        // One secret per launch, written only once this copy owns the port. Writing it while another copy holds the
+        // port (as the retry loop used to, every 5 seconds) leaves that copy unreachable: the engine reads the new
+        // token, the listener still expects the old one, and everything gets a 403 ("hands running: false").
+        if token.isEmpty { token = ControlServer.newSecret() }
         let raw = UInt16(ProcessInfo.processInfo.environment["JARVIS_CONTROL_PORT"] ?? "") ?? 4142
         guard let port = NWEndpoint.Port(rawValue: raw) else { return }
         let params = NWParameters.tcp
@@ -38,23 +44,76 @@ final class ControlServer {
             let l = try NWListener(using: params, on: port)
             l.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
             l.stateUpdateHandler = { [weak self] state in
-                if case .failed(let error) = state {
-                    NSLog("Hands: listener failed (\(error)); retrying in 5 seconds")
-                    self?.listener?.cancel()
-                    self?.listener = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.start() }
+                switch state {
+                case .ready:
+                    guard let self else { return }
+                    ControlServer.writeToken(self.token)
+                    self.failures = 0
+                    NSLog("Hands: listening on port \(raw)")
+                    VoiceEvents.log("hands_listener", ["state": "ready", "port": Int(raw)])
+                case .failed(let error):
+                    guard let self else { return }
+                    self.failures += 1
+                    let delay = min(5.0, Double(self.failures))
+                    NSLog("Hands: listener failed (\(error)); retrying in \(Int(delay)) seconds")
+                    if self.failures == 1 { ControlServer.reportHolder(port: raw, error: "\(error)") }
+                    self.listener?.cancel()
+                    self.listener = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.start() }
+                default:
+                    break
                 }
             }
             l.start(queue: netQueue)
             listener = l
         } catch {
             NSLog("Hands: couldn't listen on port \(raw): \(error)")
+            VoiceEvents.log("hands_listener", ["state": "failed", "port": Int(raw), "error": "\(error)"])
         }
     }
 
-    /// A fresh secret for this launch, readable only by this user.
-    static func newToken() -> String {
-        let t = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    /// Say who owns the port, so "address already in use" can be explained afterwards.
+    private static func reportHolder(port: UInt16, error: String) {
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+            p.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fpc"]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            var holder = ""
+            if (try? p.run()) != nil {
+                holder = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .split(separator: "\n").joined(separator: " ")
+                p.waitUntilExit()
+            }
+            VoiceEvents.log("hands_listener", ["state": "failed", "port": Int(port), "error": error, "holder": holder])
+        }
+    }
+
+    /// Only one copy of the app should be listening to the microphone and holding the port. A copy left over
+    /// from before an update is asked to quit, then made to.
+    static func evictOtherInstances() {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != me }
+        for other in others {
+            VoiceEvents.log("instance_evicted", ["pid": Int(other.processIdentifier)])
+            other.terminate()
+        }
+        guard !others.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            for other in others where !other.isTerminated { other.forceTerminate() }
+        }
+    }
+
+    /// A fresh secret for this launch.
+    static func newSecret() -> String {
+        (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    }
+
+    /// Hand the secret to the engine in a file readable only by this user.
+    static func writeToken(_ t: String) {
         let dir = home
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let path = dir + "/jarvis.control-token"
@@ -64,7 +123,6 @@ final class ControlServer {
         } catch {
             NSLog("Hands: couldn't write the control token: \(error)")
         }
-        return t
     }
 
     static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
@@ -148,6 +206,16 @@ final class ControlServer {
         let action = req["action"] as? String ?? ""
         if action == "status" {
             respond(conn, 200, hands.status())
+            return
+        }
+        if AudioRoutes.handles(action) {
+            audioQueue.async { [weak self] in
+                guard let self else {
+                    conn.cancel()
+                    return
+                }
+                self.respond(conn, 200, AudioRoutes.perform(action, req))
+            }
             return
         }
         workQueue.async { [weak self] in

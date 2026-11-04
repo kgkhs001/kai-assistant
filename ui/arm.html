@@ -51,7 +51,7 @@
     <canvas class="dial" id="dial" width="240" height="240"></canvas>
   </div>
   <div class="note">
-    Say <code>“Kairo, wave the arm”</code>, <code>“point”</code>, <code>“open the gripper”</code> or <code>“rest”</code>.
+    Say <code>“Kai, wave the arm”</code>, <code>“point”</code>, <code>“open the gripper”</code> or <code>“rest”</code>.
     The same plumbing drives a real arm (e.g. an SO-101 through its MCP server): see <code>~/.jarvis/devices.json</code>.
   </div>
 </aside>
@@ -60,7 +60,7 @@
   const NAMES = ["base", "shoulder", "elbow", "wrist", "roll", "gripper"];
   const LIMITS = { base: [-150, 150], shoulder: [-90, 90], elbow: [-135, 135], wrist: [-110, 110], roll: [-180, 180], gripper: [0, 100] };
   const REST = { base: 0, shoulder: -10, elbow: 135, wrist: 45, roll: 0, gripper: 0 };
-  let state = null, offset = 0, assistant = "Kairo";
+  let state = null, offset = 0, assistant = "Kai";
 
   function jointsAt(s, now) {
     const k = s && s.keyframes && s.keyframes.length ? s.keyframes : [{ t: 0, joints: REST }];

@@ -90,11 +90,13 @@ export function route(prompt: string, opts: { voice?: boolean } = {}): Route {
 }
 
 /** Background tasks: code work and anything that needs judgment gets Opus; research and drafts get Sonnet. */
-export function routeTask(t: { instructions: string; title?: string; project?: string }): Route {
+export function routeTask(t: { instructions: string; title?: string; project?: string; origin?: "auto" }): Route {
   const text = `${t.title ?? ""}\n${t.instructions}`;
   const make = (lane: Lane, why: string): Route => ({ lane, model: modelFor(lane), effort: lane === "deep" ? "high" : "medium", why });
   if (!config.routing) return { lane: "standard", model: config.model, effort: config.effort, why: "routing off" };
   if (t.project) return make("deep", "code in one of his projects");
+  // Routine work Kai started by itself: skill text is full of words that look like engineering, and his plan pays for it.
+  if (t.origin) return make("standard", "routine work it started itself");
   if (DEEP_ASK.test(text) || DEEP.test(text)) return make("deep", "engineering or a real decision");
   return make("standard", "research or drafting");
 }

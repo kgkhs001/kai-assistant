@@ -9,6 +9,11 @@ import { fileURLToPath } from "node:url";
 import { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
+import { ensureCompanies } from "./companies.js";
+import { dashboard } from "./dashboard.js";
+import { runMonitors } from "./monitors.js";
+import { runSkill } from "./scheduler.js";
+import { findSkill } from "./skills.js";
 import { canvas } from "./canvas.js";
 import { config, log, paths, wakeWords, type Effort } from "./config.js";
 import { devices } from "./devices.js";
@@ -26,7 +31,7 @@ const UI_DIR = path.join(here, "..", "ui");
 export { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
 
 /** Prepended to spoken requests. The engine also drops any text Claude writes before a tool call. */
-const VOICE_NOTE = `[Voice. ${config.user} is talking out loud and hears your reply spoken. Talk like a person in a conversation: one or two short sentences, contractions, plain words, no lists, no markdown, and never file paths, URLs, commands, IDs or code. Lead with the answer or the result. If the work will take more than a few seconds, you can open with a very short heads-up ("Yeah, one sec.") once; otherwise no preamble or narration. If what he said sounds cut off, say "Go on?" instead of guessing. Anything that takes more than a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
+const VOICE_NOTE = `[Voice. ${config.user} hears your reply spoken. One short sentence, two at most: the answer, in plain words. No lists, markdown, paths, URLs, commands, IDs or code, and no preamble. Only speak after the work is done, except one very short heads-up ("One sec.") if it'll take more than a few seconds. Anything over a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
 
 /**
  * Voice: carry on the spoken thread only if it was used in the last couple of hours (JARVIS_VOICE_THREAD_HOURS).
@@ -116,6 +121,7 @@ function armState(): unknown {
 
 export function startServer(port = config.port): http.Server {
   ensurePersonalFiles();
+  ensureCompanies();
   initTasks();
   const server = http.createServer(async (req, res) => {
     try {
@@ -126,6 +132,22 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && (p === "/" || p === "/index.html")) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(fs.readFileSync(path.join(UI_DIR, "index.html")));
+      }
+      if (req.method === "GET" && (p === "/dash" || p === "/dash.html")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(fs.readFileSync(path.join(UI_DIR, "dash.html")));
+      }
+      if (req.method === "GET" && p === "/api/dashboard") return json(res, 200, dashboard());
+      if (req.method === "POST" && p === "/api/checks/run") {
+        const body = await readBody(req);
+        await runMonitors({ force: true, only: typeof body.only === "string" ? body.only : undefined });
+        return json(res, 200, dashboard());
+      }
+      if (req.method === "POST" && p === "/api/skills/run") {
+        const body = await readBody(req);
+        const skill = findSkill(String(body.name ?? ""));
+        if (!skill) return json(res, 404, { error: "no such skill" });
+        return json(res, 200, { taskId: await runSkill(skill, undefined) });
       }
       if (req.method === "GET" && (p === "/arm" || p === "/arm.html")) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });

@@ -17,10 +17,20 @@
 //   jarvis setup           create ~/.jarvis and template files
 //   jarvis task "…" [--project X]   do something in the background while you work (you're told when it's done)
 //   jarvis tasks [stop N]  background tasks: running, waiting for your okay, finished today
+//   jarvis board           where everything stands (jarvis doctor runs every check first)
+//   jarvis as <company> <command>   run a command with that company's accounts: jarvis as kanha gh pr list
+//   jarvis tickets [company]  everything that needs fixing or answering, in one list
+//   jarvis money           payments, subscriptions and bills
+//   jarvis skills [run <name>]  what Kai knows how to do
+//   jarvis heal            self-repairs; jarvis heal apply <id> ships a waiting one
+//   jarvis learn           run the learning pass now
+//   jarvis cleanup [--dry-run]  clear finished task copies of the repos
+//   jarvis phone <token>   connect Telegram: sets the bot token and prints a one-time pairing code
 //   jarvis update          rebuild and restart everything from the source folder (after editing it)
 //   jarvis restart | logs  restart the engine / follow its log
 
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -30,7 +40,16 @@ import { stdin, stdout } from "node:process";
 import { runJarvis, type ApprovalAnswer, type ApprovalRequest } from "./brain.js";
 import { runBrief } from "./brief.js";
 import { canvas } from "./canvas.js";
-import { config, ensureHome, paths, wakeWords } from "./config.js";
+import { cleanupCopies, cleanupText } from "./cleanup.js";
+import { companyEnv, ensureCompanies, findCompany } from "./companies.js";
+import { config, ensureHome, paths, setEnvValue, wakeWords } from "./config.js";
+import { boardText } from "./dashboard.js";
+import { moneyReport, moneyText } from "./money.js";
+import { runMonitors } from "./monitors.js";
+import { runSkill, startScheduler } from "./scheduler.js";
+import { applyRepair, selfText } from "./selfheal.js";
+import { findSkill, skills } from "./skills.js";
+import { ticketsText } from "./tickets.js";
 import { devices } from "./devices.js";
 import { memory } from "./memory.js";
 import { ensurePersonalFiles } from "./personal.js";
@@ -45,16 +64,109 @@ import { prewarmTts, synthesize, ttsEnabled, ttsInstalled, VOICE_LIST } from "./
 const [, , cmd = "", ...rest] = process.argv;
 const arg = rest.join(" ").trim();
 
+/** Run a command with a company's accounts. Nothing global changes, and it's gone when the command ends. */
+async function asCmd(args: string[]): Promise<void> {
+  const [who, command, ...cmdArgs] = args;
+  const c = findCompany(who ?? "");
+  if (!c || !command) {
+    console.log("Usage: jarvis as <company> <command> [args…]   e.g. jarvis as kanha gh pr list");
+    process.exitCode = 2;
+    return;
+  }
+  const env = await companyEnv(c);
+  const child = spawn(command, cmdArgs, { stdio: "inherit", env: { ...process.env, ...env } });
+  await new Promise<void>((resolve) => {
+    child.on("error", (e) => {
+      console.error(e.message);
+      process.exitCode = 127;
+      resolve();
+    });
+    child.on("close", (code) => {
+      process.exitCode = code ?? 1;
+      resolve();
+    });
+  });
+}
+
+/** Ask the running engine to start a skill (it owns the task queue). */
+async function postTask(skill: string): Promise<void> {
+  const res = await fetch(`http://127.0.0.1:${config.port}/api/skills/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: skill }) });
+  const data = (await res.json()) as { taskId?: number; error?: string };
+  console.log(data.taskId ? `Started task ${data.taskId}.` : `Couldn't start it: ${data.error ?? res.status}`);
+}
+
+/** Connect Telegram without digging a chat id out of a log. */
+async function phoneCmd(token: string): Promise<void> {
+  if (!/^\d+:[\w-]{20,}$/.test(token)) {
+    console.log(`In Telegram: message @BotFather, send /newbot, then run: ${config.name.toLowerCase()} phone <the token it gives you>`);
+    return;
+  }
+  const code = `kai-${randomBytes(3).toString("hex")}`;
+  setEnvValue("TELEGRAM_BOT_TOKEN", token);
+  fs.writeFileSync(path.join(paths.home, "telegram.pairing"), code, { mode: 0o600 });
+  console.log(`Saved. Restart with: ${config.name.toLowerCase()} restart. Then send your bot this message: ${code}`);
+}
+
 async function main(): Promise<void> {
   const { created } = ensureHome();
   created.push(...ensurePersonalFiles());
+  ensureCompanies();
   switch (cmd) {
     case "serve":
       startServer();
       prewarmTts();
       console.log(`${config.name} is at http://localhost:${config.port}`);
       void startTelegram();
+      startScheduler();
       return;
+    case "as":
+      return asCmd(rest);
+    case "board":
+      console.log(boardText());
+      return;
+    case "doctor": {
+      const all = await runMonitors({ force: true, only: rest[0] });
+      for (const c of all.sort((a, b) => a.group.localeCompare(b.group))) console.log(`${c.level.padEnd(4)} ${c.title}: ${c.summary}${c.needs ? `\n     → ${c.needs}` : ""}`);
+      return;
+    }
+    case "tickets":
+      console.log(await ticketsText(arg || undefined, true));
+      return;
+    case "money":
+      console.log(moneyText(await moneyReport()));
+      return;
+    case "skills": {
+      if (rest[0] === "run") {
+        const s = findSkill(rest[1] ?? "");
+        if (!s) throw new Error(`No skill called "${rest[1] ?? ""}".`);
+        await postTask(s.name);
+        return;
+      }
+      for (const s of skills()) console.log(`${s.learned ? "*" : " "} ${s.name.padEnd(18)} ${s.description}${s.schedule ? ` [${s.schedule}]` : ""}`);
+      return;
+    }
+    case "heal":
+      if (rest[0] === "apply" && rest[1]) {
+        // A person at a keyboard, on purpose: Kai's own shell has no terminal, so it can't approve its own repair this way.
+        if (!stdin.isTTY) {
+          console.error("heal apply needs a person at a terminal.");
+          process.exitCode = 1;
+          return;
+        }
+        const rl = readline.createInterface({ input: stdin, output: stdout });
+        const yes = (await rl.question(`Apply self-repair ${rest[1]}? Type yes: `)).trim().toLowerCase() === "yes";
+        rl.close();
+        console.log(yes ? await applyRepair(rest[1]) : "Left as it is.");
+      } else console.log(selfText());
+      return;
+    case "learn":
+      await postTask("learn");
+      return;
+    case "cleanup":
+      console.log(cleanupText(await cleanupCopies({ dryRun: rest.includes("--dry-run") })));
+      return;
+    case "phone":
+      return phoneCmd(rest[0] ?? "");
     case "brief":
       console.log(await runBrief());
       return;

@@ -17,6 +17,7 @@ import { config, log, paths } from "./config.js";
 import { notify } from "./mac.js";
 import { findProject, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
+import { sendApproval, sendTelegram } from "./telegram.js";
 
 const run = promisify(execFile);
 
@@ -45,13 +46,17 @@ export type Task = {
   /** Waiting for his okay on this. */
   approval?: { id: string; summary: string };
   costUsd?: number;
+  /** "auto": Kai started this on its own (a check, a schedule, a self-repair). It yields to anything he asked for. */
+  origin?: "auto";
+  /** Set for self-repairs, so the result can be tested and applied. */
+  repair?: string;
 };
 
 /** Something the voice app should say (or ask) when he isn't busy; removed once it has. */
 export type Notice = {
   id: string;
   taskId: number;
-  kind: "done" | "failed" | "approval";
+  kind: "done" | "failed" | "approval" | "alert";
   /** Spoken as is for done/failed; for approvals, what the notification says. */
   text: string;
   /** Approvals: said before "Shall I …?", and what to ask. */
@@ -90,7 +95,7 @@ function load(): Store {
 
 function save(): void {
   const s = load();
-  s.tasks = s.tasks.slice(0, 60);
+  s.tasks = s.tasks.slice(0, 80);
   s.notices = s.notices.slice(-20);
   fs.mkdirSync(path.dirname(paths.tasks), { recursive: true });
   fs.writeFileSync(paths.tasks, JSON.stringify(s, null, 2), { mode: 0o600 });
@@ -130,13 +135,16 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+/** Is this ~/Developer/jarvis, the assistant's own code? */
+export const isSelfRepo = (repo?: string) => Boolean(repo) && /\/Developer\/jarvis\/?$/.test(repo ?? "");
+
 /** Start a task (or queue it, if config.tasksMax are already running). Returns at once. */
-export async function startTask(input: { title?: string; instructions: string; project?: string }): Promise<Task> {
+export async function startTask(input: { title?: string; instructions: string; project?: string; origin?: "auto"; repair?: string }): Promise<Task> {
   const instructions = input.instructions.trim();
   if (!instructions) throw new Error("Say what the task is.");
   const s = load();
   const title = (input.title?.trim() || instructions.split(/[.!?\n]/)[0]).slice(0, 80).trim();
-  const task: Task = { id: s.next, title, instructions, status: "queued", createdAt: nowIso() };
+  const task: Task = { id: s.next, title, instructions, status: "queued", createdAt: nowIso(), origin: input.origin, repair: input.repair };
   if (input.project) {
     const p = findProject(input.project);
     if (!p?.path) throw new Error(`No project matches "${input.project}".`);
@@ -159,6 +167,8 @@ export async function startTask(input: { title?: string; instructions: string; p
       }
       fs.mkdirSync(paths.worktrees, { recursive: true });
       await git(p.path, ["worktree", "add", "-q", "-b", task.branch, task.cwd, task.base]);
+      // Its own code: tests run straight away, and these copies don't each cost a gigabyte of dependencies.
+      if (isSelfRepo(p.path) && fs.existsSync(path.join(p.path, "node_modules"))) fs.symlinkSync(path.join(p.path, "node_modules"), path.join(task.cwd, "node_modules"));
     }
   }
   s.next++;
@@ -172,13 +182,36 @@ export async function startTask(input: { title?: string; instructions: string; p
 /** Start queued tasks while there's room. */
 function pump(): void {
   const s = load();
-  let free = config.tasksMax - s.tasks.filter((t) => t.status === "running" || t.status === "waiting").length;
-  for (const t of [...s.tasks].reverse()) {
-    if (free <= 0) break;
-    if (t.status !== "queued") continue;
+  const busy = s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
+  let free = config.tasksMax - busy.length;
+  // What he asked for goes first. Kai's own work takes one slot at a time, and only with nothing of his waiting.
+  const queued = [...s.tasks].reverse().filter((t) => t.status === "queued");
+  for (const t of queued.filter((x) => !x.origin)) {
+    if (free <= 0) return;
     free--;
     void execute(t);
   }
+  const autoBusy = busy.filter((t) => t.origin).length;
+  const nextAuto = queued.find((x) => x.origin);
+  if (free > 0 && autoBusy === 0 && nextAuto) void execute(nextAuto);
+}
+
+const taskEndListeners: ((t: Task) => void)[] = [];
+/** Called when a task finishes or fails. */
+export function onTaskEnd(fn: (t: Task) => void): void {
+  taskEndListeners.push(fn);
+}
+
+/** Say something to him the next time he isn't busy (the voice app), the same way tasks do. */
+export function pushAlert(text: string): void {
+  const s = load();
+  if (s.notices.some((n) => n.kind === "alert" && n.text === text)) return;
+  pushNotice({ taskId: 0, kind: "alert", text });
+}
+
+/** Every task, newest first (the dashboard). */
+export function allTasks(): Task[] {
+  return load().tasks;
 }
 
 async function execute(task: Task): Promise<void> {
@@ -239,7 +272,14 @@ async function execute(task: Task): Promise<void> {
   task.resultFile = writeResult(task, changes);
   save();
   log(`task ${task.status}`, `#${task.id}`, task.title, `$${result.costUsd.toFixed(3)}`);
-  tellHim(task);
+  if (!task.origin) tellHim(task);
+  for (const fn of taskEndListeners) {
+    try {
+      fn(task);
+    } catch (e) {
+      log("task listener failed", String(e));
+    }
+  }
   pump();
 }
 
@@ -259,7 +299,8 @@ function taskPrompt(t: Task): string {
 - Think before you start: work out the actual goal, the fastest reliable way to get there, and how you'll check it worked. Then do it. Check current facts on the web instead of relying on memory.
 - If the result is long (research, drafts, reports), put it in a Markdown file in ${tildify(config.taskOutputDir)}/ with a clear name and say where it is. Short answers go straight in your report.
 - If a step needs his okay, call the tool anyway: he'll be asked when he's free. If he says no or doesn't answer, skip that step and say so.
-- End with a short report for him, two to four sentences. The first sentence is read aloud to him, so make it the answer or outcome in plain everyday words (no file paths, code or symbols). Then what you did or changed, and anything he needs to decide.]
+- End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
+- Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him, and say exactly what that is.]
 
 ${t.instructions}`;
 }
@@ -271,6 +312,8 @@ async function askLater(t: Task, req: ApprovalRequest, signal: AbortSignal): Pro
   const text = `${cap(t.title)} needs your okay: ${req.summary}.`;
   const n = pushNotice({ taskId: t.id, kind: "approval", text, preface: addressed(`${t.title} needs your okay.`), ask: req.summary, approvalId: req.id });
   notify(config.name, text, `Task ${t.id}`).catch(() => {});
+  // On the phone too, with Yes and No buttons, so a task isn't stuck because he's away from the Mac.
+  sendApproval(req).catch((e) => log("task approval telegram", String(e)));
   try {
     return await waitForApproval(req, signal, undefined, config.taskApprovalTimeoutMs);
   } finally {
@@ -302,6 +345,7 @@ function tellHim(t: Task): void {
       : `${cap(t.title)} didn't finish: ${firstSentence(t.error ?? "something went wrong", 140).replace(/[.!?]$/, "")}.`;
   pushNotice({ taskId: t.id, kind: t.status === "done" ? "done" : "failed", text: addressed(text) });
   notify(config.name, text, `Task ${t.id}`).catch(() => {});
+  sendTelegram(text).catch((e) => log("task telegram", String(e)));
 }
 
 function pushNotice(n: Omit<Notice, "id" | "at">): Notice {

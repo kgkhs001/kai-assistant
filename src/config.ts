@@ -35,6 +35,23 @@ export const paths = {
   tasks: path.join(HOME, "tasks.json"),
   taskResults: path.join(HOME, "tasks"),
   worktrees: path.join(HOME, "worktrees"),
+  /** How to work with Krishna: the working-style lens read into every conversation. */
+  profile: path.join(HOME, "PROFILE.md"),
+  /** The companies he runs and which accounts each one uses. */
+  companies: path.join(HOME, "companies.json"),
+  /** Skills Kai learned (seeds ship in the repo's skills/ folder; a file here with the same name wins). */
+  skills: path.join(HOME, "skills"),
+  skillsState: path.join(HOME, "skills.state.json"),
+  /** The last result of every automatic check. */
+  monitors: path.join(HOME, "monitors.json"),
+  /** The consolidated ticket list (support, issues, PRs, CI, deploys). */
+  tickets: path.join(HOME, "tickets.json"),
+  /** Money he expects to receive and bills he has to pay. */
+  money: path.join(HOME, "money.json"),
+  /** Self-repairs: what broke, what was tried, what was applied. */
+  selfHeal: path.join(HOME, "selfheal.json"),
+  /** One file a day: what the nightly pass learned. */
+  learned: path.join(HOME, "learned"),
 };
 
 /** Keys that came from jarvis.env (so they're passed through to the engine even if they look internal). */
@@ -151,7 +168,29 @@ export const config = {
     chatId: env("TELEGRAM_CHAT_ID"),
   },
   hasAnthropicKey: Boolean(env("ANTHROPIC_API_KEY")),
+  /** A Stripe restricted key with read-only scopes (rk_live_…). Money checks use it; nothing here can move money. */
+  stripeReadKey: env("STRIPE_READ_KEY"),
+  /**
+   * What happens to a self-repair. auto: tests pass and no protected file changed, so it's merged and applied when he's idle.
+   * ask: the branch waits for his okay. off: no self-repairs at all.
+   */
+  selfHeal: (/^(off|ask|auto)$/i.test(env("JARVIS_SELF_HEAL")) ? env("JARVIS_SELF_HEAL").toLowerCase() : "auto") as "off" | "ask" | "auto",
+  /** Self-repairs a day (each one is an Opus task, and they count toward his plan). */
+  selfHealPerDay: Math.min(5, Math.max(1, Math.round(num("JARVIS_SELF_HEAL_PER_DAY", 2)))),
+  /** JARVIS_ALERTS=off: nothing pushes, it all just shows on the dashboard. */
+  alerts: !/^(off|false|0|no)$/i.test(env("JARVIS_ALERTS", "on")),
+  /** Quiet hours for alerts, local time: only something actually broken gets through. */
+  quietFrom: num("JARVIS_QUIET_FROM", 23),
+  quietTo: num("JARVIS_QUIET_TO", 7),
 };
+
+/** Set one value in jarvis.env, keeping everything else as it is. */
+export function setEnvValue(key: string, value: string, file = paths.envFile): void {
+  const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const re = new RegExp(`^${key}=.*$`, "m");
+  fs.writeFileSync(file, re.test(raw) ? raw.replace(re, `${key}=${value}`) : `${raw.replace(/\n*$/, "\n")}${key}=${value}\n`, { mode: 0o600 });
+  process.env[key] = value;
+}
 
 /** Spellings the speech recognizer tends to produce for a name, so the wake word still triggers. */
 const WAKE_VARIANTS: Record<string, string[]> = {
@@ -262,10 +301,16 @@ JARVIS_LOCAL_MODEL=qwen3.5:2b-q4_K_M
 CANVAS_BASE_URL=https://canvas.wpi.edu
 CANVAS_TOKEN=
 
-# Optional: Telegram, so the assistant is on your phone. Token from @BotFather.
-# Leave TELEGRAM_CHAT_ID empty, message the bot once, and read your chat id from logs/jarvis.log.
+# Optional: Telegram, so the assistant is on your phone. Run: jarvis phone <token from @BotFather>
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
+
+# Optional: Stripe restricted key, read-only (Dashboard → Developers → API keys → Create restricted key).
+# Money checks use it for balance, payouts, subscriptions, invoices and disputes. It can't move money.
+STRIPE_READ_KEY=
+
+# Self-repair: auto (tests pass, no protected file touched: applied when you're idle), ask, or off.
+JARVIS_SELF_HEAL=auto
 `;
 
 const DEVICES_TEMPLATE = `{

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#06091a">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>Kai</title>
+<style>
+  /* The voice pill's colours, meaning the same things: amber working, pink needs an okay, teal listening, red broken. */
+  :root {
+    --ink: #06091a; --ink2: #0b1230;
+    --glass: rgba(20, 28, 62, .55); --glass-hi: rgba(32, 42, 84, .6);
+    --edge: rgba(255, 255, 255, .08); --edge-hi: rgba(255, 255, 255, .16);
+    --text: #f4f1e8; --dim: #a3acc6; --faint: #6d7692;
+    --teal: #3fd0c9; --gold: #e8c670; --amber: #f2b33d; --pink: #ed6996; --ok: #4cc38a; --bad: #ff5f5f;
+    --aura: var(--teal);
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  body[data-mood="working"] { --aura: var(--amber); }
+  body[data-mood="attention"] { --aura: var(--pink); }
+  body[data-mood="alert"] { --aura: var(--bad); }
+  * { box-sizing: border-box; }
+  html { background: var(--ink); }
+  body {
+    margin: 0; min-height: 100dvh; color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+    background: linear-gradient(180deg, var(--ink2), var(--ink) 480px) no-repeat;
+  }
+  /* The room takes the colour of how things are going. */
+  .aura {
+    position: fixed; inset: -30vh -10vw auto -10vw; height: 80vh; pointer-events: none; z-index: 0;
+    background: radial-gradient(60% 60% at 18% 30%, color-mix(in srgb, var(--aura) 34%, transparent), transparent 70%),
+                radial-gradient(45% 50% at 85% 10%, rgba(79, 125, 255, .16), transparent 70%);
+    transition: background .6s ease;
+  }
+  .wrap { position: relative; z-index: 1; max-width: 1240px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 16px 64px; }
+  @media (min-width: 720px) { .wrap { padding-inline: 32px; } }
+  header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 28px; }
+  .who { flex: 1; min-width: 0; }
+  .eyebrow { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--dim); letter-spacing: .01em; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--aura); box-shadow: 0 0 10px var(--aura); flex: none; }
+  h1 { margin: 8px 0 0; font-size: clamp(32px, 6vw, 54px); line-height: 1.04; letter-spacing: -.03em; font-weight: 700; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--aura); }
+  .actions { display: flex; gap: 8px; flex: none; padding-top: 2px; }
+  .btn {
+    font: inherit; font-size: 13px; font-weight: 600; color: var(--text); text-decoration: none; cursor: pointer;
+    background: var(--glass-hi); border: 1px solid var(--edge-hi); border-radius: 10px; padding: 8px 13px; min-height: 36px;
+    display: inline-flex; align-items: center; gap: 6px; transition: transform .1s ease-out, background .15s, opacity .15s;
+  }
+  .btn:hover { background: rgba(60, 72, 124, .7); }
+  .btn:active { transform: scale(.97); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.yes { background: color-mix(in srgb, var(--ok) 26%, transparent); border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+  .btn.no { background: transparent; }
+  main { display: grid; gap: 14px; grid-template-columns: 1fr; align-items: start; }
+  @media (min-width: 900px) { main { grid-template-columns: 1.15fr 1fr; } }
+  .col { display: grid; gap: 14px; min-width: 0; }
+  section {
+    background: var(--glass); border: 1px solid var(--edge); border-radius: 18px; padding: 16px 18px 12px; min-width: 0;
+    backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  }
+  section.hot { border-color: color-mix(in srgb, var(--pink) 46%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--pink) 13%, transparent), var(--glass) 70px); }
+  .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.005em; }
+  .count { font-size: 13px; color: var(--dim); }
+  .pill { margin-left: auto; font-size: 11.5px; font-weight: 650; padding: 2px 8px; border-radius: 99px; background: var(--edge); color: var(--dim); }
+  .pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+  .pill.warn { color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent); }
+  .pill.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); }
+  .row { display: grid; grid-template-columns: 3px 1fr auto; gap: 11px; padding: 9px 0; border-top: 1px solid var(--edge); align-items: start; min-width: 0; }
+  .row:first-of-type { border-top: 0; }
+  .bar { width: 3px; align-self: stretch; min-height: 18px; border-radius: 3px; background: var(--edge-hi); }
+  .bar.bad { background: var(--bad); } .bar.warn { background: var(--gold); } .bar.info { background: var(--teal); } .bar.ok { background: var(--ok); } .bar.run { background: var(--amber); }
+  .txt { min-width: 0; }
+  .t { font-weight: 550; overflow-wrap: anywhere; }
+  a.t { color: inherit; text-decoration: none; }
+  a.t:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .s { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; margin-top: 1px; }
+  .side { font-size: 13px; color: var(--dim); white-space: nowrap; padding-top: 1px; }
+  .btns { display: flex; gap: 6px; padding-top: 8px; }
+  .empty { color: var(--faint); font-size: 14px; padding: 6px 0 8px; }
+  .learn { margin: 0; padding: 0; list-style: none; }
+  .learn li { padding: 7px 0; border-top: 1px solid var(--edge); font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+  .learn li:first-child { border-top: 0; }
+  footer { margin-top: 18px; font-size: 12.5px; color: var(--faint); }
+  .offline { color: var(--bad); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (prefers-reduced-transparency: reduce) { section { background: var(--ink2); backdrop-filter: none; -webkit-backdrop-filter: none; } .aura { display: none; } }
+</style>
+</head>
+<body data-mood="quiet">
+<div class="aura" aria-hidden="true"></div>
+<div class="wrap">
+  <header>
+    <div class="who">
+      <div class="eyebrow"><span class="dot"></span><span id="name">Kai</span><span id="checked"></span></div>
+      <h1 id="headline" aria-live="polite">Looking…</h1>
+    </div>
+    <div class="actions">
+      <button class="btn" id="run">Check now</button>
+      <a class="btn" href="/">Talk</a>
+    </div>
+  </header>
+  <main>
+    <div class="col" id="left"></div>
+    <div class="col" id="right"></div>
+  </main>
+  <footer id="foot"></footer>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  // Everything on this page comes from outside at some point (ticket titles, PR titles, task reports), and the page can
+  // approve actions, so nothing goes in as HTML unescaped, and only http(s) links get through.
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+  const ago = (iso) => {
+    if (!iso) return "";
+    const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+  };
+  const mins = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`);
+
+  const row = (r, side = "") => {
+    const url = safeUrl(r.url);
+    const title = url ? `<a class="t" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(r.text)}</a>` : `<div class="t">${esc(r.text)}</div>`;
+    return `<div class="row"><span class="bar ${esc(r.level || "")}"></span><div class="txt">${title}${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>${side ? `<div class="side">${esc(side)}</div>` : ""}</div>`;
+  };
+  const card = (title, rows, opts = {}) => {
+    const pill = opts.pill ? `<span class="pill ${esc(opts.pillClass || "")}">${esc(opts.pill)}</span>` : "";
+    const count = opts.count ? `<span class="count">${esc(opts.count)}</span>` : "";
+    return `<section class="${opts.hot ? "hot" : ""}"><div class="head"><h2>${esc(title)}</h2>${count}${pill}</div>${rows || `<div class="empty">${esc(opts.empty || "Nothing here.")}</div>`}</section>`;
+  };
+  const pillFor = (level) => (level === "bad" ? ["Broken", "bad"] : level === "warn" ? ["Attention", "warn"] : level === "info" ? ["Open items", ""] : ["Clear", "ok"]);
+
+  function headline(d) {
+    const asks = d.needsYou.filter((n) => n.kind !== "connect").length;
+    const run = d.now.length;
+    const parts = [];
+    if (asks) parts.push(`<em>${asks} need${asks === 1 ? "s" : ""} you.</em>`);
+    if (run) parts.push(`${run} running.`);
+    const broken = d.companies.filter((c) => c.level === "bad").map((c) => c.name);
+    if (broken.length) parts.unshift(`<em>${broken.map(esc).join(" and ")} on fire.</em>`);
+    return parts.join(" ") || "All clear.";
+  }
+
+  function render(d) {
+    document.body.dataset.mood = d.mood;
+    document.title = `${d.name}${d.now.length ? ` · ${d.now.length} running` : ""}`;
+    $("name").textContent = d.name;
+    $("checked").textContent = d.checkedAt ? `· checked ${ago(d.checkedAt)}` : "";
+    $("headline").innerHTML = headline(d);
+
+    const left = [];
+    const asks = d.needsYou.filter((n) => n.kind !== "connect");
+    if (asks.length) {
+      left.push(card("Needs you", asks.map((n) => {
+        const base = row(n);
+        return n.approvalId
+          ? base.replace("</div></div>", `</div><div class="btns"><button class="btn yes" data-ok="${esc(n.approvalId)}">Approve</button><button class="btn no" data-no="${esc(n.approvalId)}">Don't</button></div></div>`)
+          : base;
+      }).join(""), { hot: true, count: String(asks.length) }));
+    }
+    left.push(card("Running", d.now.map((n) => row({ ...n, level: "run", sub: [n.auto ? "On its own" : "", n.sub].filter(Boolean).join(" · ") }, mins(n.minutes))).join("") + d.queued.map((q) => row({ ...q, sub: "Queued" })).join(""), { count: d.now.length ? String(d.now.length) : "", empty: "Nothing running." }));
+    for (const c of d.companies.filter((x) => !(x.key === "clients" && !x.rows.length))) {
+      const [p, cls] = pillFor(c.level);
+      left.push(card(c.name, c.rows.map((r) => row(r)).join(""), { pill: p, pillClass: cls, empty: "No open tickets, PRs or failures." }));
+    }
+    $("left").innerHTML = left.join("");
+
+    const right = [];
+    const [mp, mc] = pillFor(d.money.level);
+    right.push(card("Money", d.money.rows.map((r) => row(r)).join(""), { pill: mp, pillClass: mc, empty: "Nothing connected yet." }));
+    const [sp, sc] = pillFor(d.system.level);
+    right.push(card("Kai itself", d.system.rows.map((r) => row(r)).join("") + d.fixes.map((r) => row(r)).join(""), { pill: sp, pillClass: sc, empty: "Healthy." }));
+    if (d.done.length) right.push(card("Done lately", d.done.map((r) => row({ ...r, level: "ok" })).join("")));
+    if (d.learned.length) right.push(card("Learned", `<ul class="learn">${d.learned.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`));
+    const connect = d.needsYou.filter((n) => n.kind === "connect");
+    if (connect.length) right.push(card("Not connected yet", connect.map((n) => row({ ...n, text: n.text.replace(/^Connect /, ""), level: "" })).join("")));
+    $("right").innerHTML = right.join("");
+
+    $("foot").textContent = `${d.skills} skills · updates by itself`;
+    $("foot").classList.remove("offline");
+  }
+
+  async function refresh() {
+    try {
+      render(await (await fetch("/api/dashboard", { cache: "no-store" })).json());
+    } catch {
+      $("foot").textContent = "The engine isn't answering.";
+      $("foot").classList.add("offline");
+    }
+  }
+  async function post(url, body) {
+    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  }
+  document.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-ok],[data-no]");
+    if (!t) return;
+    t.disabled = true;
+    await post("/api/approve", { id: t.dataset.ok ?? t.dataset.no, approve: Boolean(t.dataset.ok) });
+    refresh();
+  });
+  $("run").addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = "Checking…";
+    try {
+      render(await (await post("/api/checks/run", {})).json());
+    } finally {
+      b.disabled = false;
+      b.textContent = "Check now";
+    }
+  });
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+</script>
+</body>
+</html>

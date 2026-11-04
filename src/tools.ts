@@ -15,6 +15,7 @@ import * as mac from "./mac.js";
 import { lifeTools } from "./lifeTools.js";
 import { memory } from "./memory.js";
 import { localLlm, ocrDocument } from "./ocr.js";
+import { opsTools } from "./opsTools.js";
 
 const run = promisify(execFile);
 
@@ -427,7 +428,7 @@ end tell`);
     );
   }
 
-  return [...tools, ...lifeTools()];
+  return [...tools, ...lifeTools(), ...opsTools()];
 }
 
 /** `without`: tool names (mcp__jarvis__…) left out entirely, so the model never sees them (background tasks). */
