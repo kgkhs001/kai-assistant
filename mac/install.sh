@@ -23,7 +23,13 @@ agent() { # agent <label> <template>: (re)install a LaunchAgent
   local plist="$HOME/Library/LaunchAgents/$1.plist"
   launchctl bootout "gui/$UID_/$1" >/dev/null 2>&1 || true
   render "$2" > "$plist"
-  launchctl bootstrap "gui/$UID_" "$plist" 2>/dev/null || launchctl load -w "$plist"
+  # bootout returns before the old service has gone, and bootstrap fails with an I/O error until it has. Falling through
+  # to a plain launch would leave the app running with nothing to restart it, so wait it out.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    launchctl bootstrap "gui/$UID_" "$plist" 2>/dev/null && return 0
+    sleep 1
+  done
+  launchctl load -w "$plist"
 }
 
 [ "$(uname)" = "Darwin" ] || { echo "This installer is for macOS."; exit 1; }
