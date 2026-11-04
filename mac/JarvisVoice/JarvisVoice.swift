@@ -228,8 +228,10 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         let now = Date()
         let dt = min(0.5, now.timeIntervalSince(lastHeardAt))
         lastHeardAt = now
-        // Only while the pill is showing it. Publishing every mic buffer redraws the whole pill all day for nothing.
-        let shown: Float = state == .idle || state == .offline ? 0 : min(r.rms * 8, 1)
+        // Only when it means something. While it waits for its name the pill sits in .listening, and following room noise
+        // there redrew the pill all day (8-10% CPU on this Mac) for no one.
+        let quiet = state == .idle || state == .offline || (state == .listening && !(r.speech || capturing || interrupting || continuing))
+        let shown: Float = quiet ? 0 : min(r.rms * 8, 1)
         if level != shown { level = shown }
         noiseFloorDB = r.floorDB
         if r.speech { lastVoiceAt = now }
@@ -2795,8 +2797,8 @@ struct VoiceBars: View {
     let color: Color
 
     var body: some View {
-        // Paused when idle: the bars are flat then, and a pinned pill otherwise redraws 30 times a second all day.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state == .idle || state == .offline)) { timeline in
+        // Paused when nothing's happening: a pinned pill otherwise redraws 30 times a second all day.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state == .idle || state == .offline || (state == .listening && level == 0))) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<5, id: \.self) { i in
