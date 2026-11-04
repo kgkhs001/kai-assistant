@@ -522,6 +522,20 @@ test("voice telemetry: benign recognizer errors don't count, real faults do, old
   assert.equal(voiceStats([], now).events, 0);
 });
 
+test("voice telemetry: repeat stalls the recognizer couldn't help and a port handover that healed aren't faults", () => {
+  const now = Date.parse("2026-11-04T12:00:00Z");
+  const e = (type: string, extra: Record<string, unknown>, ts: string) => JSON.stringify({ ts: `2026-11-04T${ts}Z`, type, ...extra });
+  const stall = (ts: string, streak: number) => e("watchdog", { reason: "watchdog_stalled", action: "new_session", streak, benign: streak > 1 }, ts);
+  const lines = [
+    e("hands_listener", { state: "failed", error: "Address already in use" }, "05:51:20"),
+    e("hands_listener", { state: "ready" }, "05:51:29"),
+    ...[1, 2, 3, 4].map((n) => stall(`11:3${n + 5}:00`, n)),
+  ];
+  assert.equal(voiceStats(lines, now).faults, 1);
+  // A listener that never came back is still a fault.
+  assert.equal(voiceStats([...lines, e("hands_listener", { state: "failed", error: "Address already in use" }, "11:50:00")], now).faults, 2);
+});
+
 test("the learning pass sees repeated mishearings, not one-offs", () => {
   const f = path.join(home, "voice.jsonl");
   const ts = new Date().toISOString();

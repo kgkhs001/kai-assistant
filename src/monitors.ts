@@ -94,7 +94,9 @@ export function voiceStats(lines: string[], nowMs = Date.now()): { events: numbe
       return [];
     }
   }).filter((e) => Date.parse(e.ts ?? "") > day);
-  const faults = rows.filter((e) => (e.type === "recognizer_error" && !e.benign) || e.type === "engine_error" || e.type === "watchdog" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed"));
+  // A listener that failed while the old copy let go of the port, then came up, healed itself: only the last word counts.
+  const lastReady = rows.map((e) => e.type === "hands_listener" && e.state === "ready").lastIndexOf(true);
+  const faults = rows.filter((e, i) => ((e.type === "recognizer_error" || e.type === "watchdog") && !e.benign) || e.type === "engine_error" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed" && i > lastReady));
   const echo = rows.filter((e) => e.type === "echo_cancel_state" && e.state === "failed");
   return {
     events: rows.length,

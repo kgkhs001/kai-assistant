@@ -155,8 +155,7 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
     private var lastVoiceAt = Date.distantPast
     private var lastHeardAt = Date.distantPast
     private var voicedSeconds = 0.0, heardSeconds = 0.0, statsAt = Date()
-    private var voicedSinceChange = 0.0  // seconds of voice since the transcript last changed
-    private var lastStallFixAt = Date.distantPast
+    private var stall = StallGuard()     // is the recognizer deaf, or is the room just not saying words?
     private var noiseFloorDB: Float = -60
     // Talking over it with no echo cancellation.
     private var echoGate = EchoGate()
@@ -238,7 +237,7 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         heardSeconds += dt
         if r.speech {
             voicedSeconds += dt
-            voicedSinceChange += dt
+            stall.noteVoice(dt, at: now.timeIntervalSinceReferenceDate)
         }
         if now.timeIntervalSince(statsAt) >= 300 {
             VoiceEvents.log("vad_stats", ["floor_db": r.floorDB, "speech_ratio": heardSeconds > 0 ? voicedSeconds / heardSeconds : 0, "device": AudioRoutes.snapshot().input])
@@ -881,7 +880,7 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         let now = Date()
         if text != lastText {
             lastChangeAt = now
-            voicedSinceChange = 0
+            stall.noteChange()
             isolationChecked = false
         }
         lastText = text
@@ -889,6 +888,7 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         if count > lastWordCount {
             lastGrowthAt = now
             recognizerFailStreak = 0
+            stall.noteWords()
         }
         lastWordCount = count
         if !capturing, !interrupting, !continuing {
@@ -1153,11 +1153,11 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
                 problem = "watchdog_no_session"
             } else if now.timeIntervalSince(sessionStartedAt) > 3, now.timeIntervalSince(duplex.mic.lastBufferAt) > 3 {
                 problem = "watchdog_no_audio"
-            } else if voicedSinceChange > 8, voiceWithin(1.5), now.timeIntervalSince(lastStallFixAt) > 30 {
-                // Eight seconds of voice and the recognizer hasn't written a word: give it a new session (the mic is fine).
-                lastStallFixAt = now
-                voicedSinceChange = 0
-                VoiceEvents.log("watchdog", ["reason": "watchdog_stalled", "action": "new_session", "backoff_s": 0])
+            } else if stall.shouldRestart(at: now.timeIntervalSinceReferenceDate, recentVoice: voiceWithin(1.5)) {
+                // Eight seconds of talking and the recognizer hasn't written a word: give it a new session (the mic is fine).
+                // If the last new session didn't bring a word back either, it's the sound, not the recognizer: benign.
+                VoiceEvents.log("watchdog", ["reason": "watchdog_stalled", "action": "new_session", "backoff_s": stall.cooldown,
+                                             "streak": stall.streak, "benign": stall.streak > 1])
                 VoiceEvents.log("recognizer_restart", ["reason": "watchdog_stalled", "backend": session?.backend ?? ""])
                 if continuing || interrupting || capturing { continueListening() } else if bargeIn { restartBargeIn() } else { restartIdleListening() }
                 return
