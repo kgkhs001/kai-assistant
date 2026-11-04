@@ -238,6 +238,42 @@ struct WakeGuard {
     func isStrict(at now: TimeInterval) -> Bool { now < strictUntil }
 }
 
+/// "The recognizer stalled" means about eight seconds of talking in one stretch with no new word. A pause of more than
+/// 3 s starts a new stretch, so the odd cough or click over a quiet hour doesn't add up to a stall (it did: one
+/// restart at a 1% speech ratio). And a new session that hears the same nothing wasn't a fix: the sound isn't words
+/// (music, a game, a call through the wall), so the next try waits longer (30 s, doubling to 10 min) and is a repeat.
+struct StallGuard {
+    static let needVoice = 8.0, stretchGap = 3.0, baseCooldown = 30.0, maxCooldown = 600.0
+
+    private(set) var voiced = 0.0   // seconds of voice in this stretch since the transcript last changed
+    private(set) var streak = 0     // new sessions since the recognizer last wrote a new word
+    private var lastVoice: TimeInterval = -.infinity
+    private var lastFix: TimeInterval = -.infinity
+
+    var cooldown: Double { min(Self.maxCooldown, Self.baseCooldown * pow(2, Double(max(0, streak - 1)))) }
+
+    mutating func noteVoice(_ dt: Double, at now: TimeInterval) {
+        if now - lastVoice > Self.stretchGap { voiced = 0 }
+        voiced += dt
+        lastVoice = now
+    }
+
+    /// The transcript changed.
+    mutating func noteChange() { voiced = 0 }
+
+    /// A new word: whatever came before, the recognizer works.
+    mutating func noteWords() { streak = 0 }
+
+    /// Time for a new session? Afterwards `streak > 1` means the last one didn't help.
+    mutating func shouldRestart(at now: TimeInterval, recentVoice: Bool) -> Bool {
+        guard voiced > Self.needVoice, recentVoice, now - lastFix > cooldown else { return false }
+        lastFix = now
+        voiced = 0
+        streak += 1
+        return true
+    }
+}
+
 // MARK: - Endpoint (is he done talking?)
 
 enum EndpointPolicy: Equatable {
