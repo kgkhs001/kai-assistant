@@ -435,31 +435,8 @@ final class DashboardPanel: NSObject {
         guard panel == nil else { return }
         model = DashboardModel(base: base)
 
-        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.isFloatingPanel = true
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        p.backgroundColor = .clear
-        p.isOpaque = false
-        p.hasShadow = false
-        p.hidesOnDeactivate = false
-        p.becomesKeyOnlyIfNeeded = true
-        p.sharingType = .none // money and tickets stay out of screen shares, recordings and Kai's own screenshots
-        p.contentView = NSHostingView(rootView: DashboardHost(model: model))
-        panel = p
-
-        let s = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        s.level = .statusBar
-        s.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        s.backgroundColor = .clear
-        s.isOpaque = false
-        s.hasShadow = false
-        s.ignoresMouseEvents = true
-        s.hidesOnDeactivate = false
-        s.contentView = NSView()
-        s.contentView?.wantsLayer = true
-        s.contentView?.layer?.cornerRadius = 2
-        sliver = s
+        panel = makeContentPanel()
+        sliver = makeSliver()
 
         tick = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.watchMouse() }
@@ -482,6 +459,61 @@ final class DashboardPanel: NSObject {
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateSliver() }
+        }
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepOnThisDesktop() }
+            }
+        }
+    }
+
+    private func makeContentPanel() -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
+        p.sharingType = .none // money and tickets stay out of screen shares, recordings and Kai's own screenshots
+        p.contentView = NSHostingView(rootView: DashboardHost(model: model))
+        return p
+    }
+
+    private func makeSliver() -> NSPanel {
+        let s = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        s.level = .statusBar
+        s.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        s.backgroundColor = .clear
+        s.isOpaque = false
+        s.hasShadow = false
+        s.ignoresMouseEvents = true
+        s.hidesOnDeactivate = false
+        s.sharingType = .none
+        s.contentView = NSView()
+        s.contentView?.wantsLayer = true
+        s.contentView?.layer?.cornerRadius = 2
+        return s
+    }
+
+    /// Windows can fall off a desktop while the app runs, and only a new window brings them back. See AppDelegate.keepPillOnThisDesktop.
+    private func keepOnThisDesktop() {
+        if model.visible, !panel.isOnActiveSpace {
+            let frame = panel.frame
+            let old = panel
+            panel = makeContentPanel()
+            panel.setFrame(frame, display: true)
+            panel.orderFrontRegardless()
+            old?.orderOut(nil)
+            old?.contentView = nil
+        }
+        if sliver.isVisible, !sliver.isOnActiveSpace {
+            let old = sliver
+            sliver = makeSliver()
+            old?.orderOut(nil)
+            updateSliver()
         }
     }
 
@@ -539,10 +571,11 @@ final class DashboardPanel: NSObject {
         let w = Self.width + Self.gutter * 2
         panel.setFrame(NSRect(x: v.maxX - w, y: v.minY, width: w, height: v.height), display: true)
         panel.orderFrontRegardless()
+        model.visible = true
+        keepOnThisDesktop()
         edgeSince = nil
         awaySince = nil
         sliver.orderOut(nil)
-        model.visible = true
         Task { await model.refresh() }
     }
 

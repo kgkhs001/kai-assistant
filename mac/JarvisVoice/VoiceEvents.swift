@@ -43,6 +43,7 @@
 //   hands_listener       state, port, error, holder        state: ready | failed. holder: what owned the port (lsof).
 //   instance_evicted     pid                               An older copy of the app was asked to quit at launch.
 //   audio_control        action, target, ok, error         A Hands audio or Bluetooth action ran.
+//   pill_rebuilt                                           The pill had dropped off this desktop, so it got a new window.
 
 import Foundation
 

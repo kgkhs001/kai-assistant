@@ -2936,6 +2936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         control.start()
         controller.start()
         DashboardPanel.shared.start(base: serverBase)
+        watchDesktops()
         // After the microphone/speech prompts, ask for the two permissions the hands need.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Hands.requestPermissionsIfNeeded() }
     }
@@ -2961,6 +2962,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if controller.visible { showFeather(true) }
     }
 
+    /// Whenever the desktop, the display or the machine's state changes, make sure the pill is where he is.
+    func watchDesktops() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepPillOnThisDesktop() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.positionPanel()
+                self?.keepPillOnThisDesktop()
+            }
+        }
+    }
+
+    /// A long-running window can end up on only some desktops, even with canJoinAllSpaces set. Ordering it front, hiding
+    /// and showing it, and setting the behaviour again all fail to bring it back (tested); a new window does. Checked
+    /// again a moment later, because the answer can lag behind the desktop-switch animation.
+    func keepPillOnThisDesktop(recheck: Bool = true) {
+        if controller.visible, !panel.isOnActiveSpace {
+            let old = panel
+            makePanel()
+            old?.orderOut(nil)
+            old?.contentView = nil
+            VoiceEvents.log("pill_rebuilt", [:])
+        }
+        guard recheck else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            MainActor.assumeIsolated { self?.keepPillOnThisDesktop(recheck: false) }
+        }
+    }
+
     /// Top center of the screen he's using, just under the menu bar (or the notch).
     func positionPanel() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
@@ -2977,6 +3011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !panel.isVisible {
                 positionPanel()
                 panel.orderFrontRegardless()
+                keepPillOnThisDesktop(recheck: false)
             }
             trackMouse(true)
             return
