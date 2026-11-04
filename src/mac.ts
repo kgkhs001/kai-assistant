@@ -28,7 +28,14 @@ export async function osascript(script: string, timeoutMs = 90_000): Promise<str
 
 async function helper(args: string[]): Promise<Record<string, unknown>[] | null> {
   if (!isMac || !fs.existsSync(HELPER)) return null;
-  const { stdout } = await run(HELPER, args, { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+  let stdout = "";
+  try {
+    ({ stdout } = await run(HELPER, args, { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 }));
+  } catch (e) {
+    // It exits non-zero with the reason on stdout, and the reason decides what happens next.
+    stdout = String((e as { stdout?: string }).stdout ?? "");
+    if (!stdout.trim()) throw e;
+  }
   const rows: Record<string, unknown>[] = [];
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;

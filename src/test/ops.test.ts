@@ -37,12 +37,12 @@ ensureHome();
 fs.writeFileSync(paths.projects, JSON.stringify({ projects: { kai: { name: "Kai", aliases: ["kai"], path: selfDir, description: "x" } } }));
 const { ensurePersonalFiles, profilePrompt, personalPrompt } = await import("../personal.js");
 ensurePersonalFiles();
-const { capSpoken, systemPrompt } = await import("../brain.js");
+const { capSpoken, systemPrompt, taskReport } = await import("../brain.js");
 const { companies, envFileValue, findCompany, ensureCompanies, companyOfProject } = await import("../companies.js");
 ensureCompanies();
 const { openEnvelope, siteStatus } = await import("../sources.js");
 const { supportTicket, prTicket, byPriority } = await import("../tickets.js");
-const { ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats } = await import("../monitors.js");
+const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats } = await import("../monitors.js");
 const { addExpected, advance, ledgerFindings, markPaid, payoutFindings, readLedger, usd } = await import("../money.js");
 const { parseSchedule, isDue, parseSkill, saveSkill, skills, findSkill, skillsPrompt } = await import("../skills.js");
 const { conditionMet } = await import("../scheduler.js");
@@ -51,7 +51,7 @@ const { judgeCopy, cleanupCopies } = await import("../cleanup.js");
 const { cleanUserText, misheard, readExchanges, buildDigest, transcriptDir } = await import("../learn.js");
 const { isQuiet } = await import("../alerts.js");
 const { audioText, isPrivateIp, neighbours, rememberedRokus } = await import("../homeTools.js");
-const { dashboard, boardText } = await import("../dashboard.js");
+const { dashboard, boardText, outcome } = await import("../dashboard.js");
 const { allTasks, cancelTask, initTasks, startTask } = await import("../tasks.js");
 const { ALWAYS_ALLOW, ALWAYS_ASK, BACKGROUND_OFF } = await import("../permissions.js");
 const { jarvisTools } = await import("../tools.js");
@@ -477,6 +477,26 @@ test("checks store results and don't need the network for the local ones", async
   assert.match(c["connect.phone"].needs ?? "", /BotFather/);
   assert.equal(worst(["ok", "warn", "info"]), "warn");
   assert.equal(worst([]), "ok");
+});
+
+test("a task's report is its last message, never the narration on the way there", () => {
+  assert.equal(taskReport("Backups run.", "Checking the workflow now.\n\nBackups run."), "Backups run.");
+  assert.equal(taskReport("  ", "Sorry, something went wrong: x"), "Sorry, something went wrong: x");
+  const old = "Checking the backup workflow now.\n\nPulling Vercel's env.\n\nBackups are ready, and two steps are left.\n\nSources: [a](b)";
+  assert.equal(outcome(old), "Backups are ready, and two steps are left.");
+  assert.equal(outcome("Done. It's live."), "Done.");
+  assert.equal(outcome(""), "");
+});
+
+test("a fix that's live stops counting: errors are read from the last restart on", () => {
+  const lines = ["2026-11-04T01:00:00.000Z turn error x", "2026-11-04T02:00:00.000Z Kai scheduler running", "2026-11-04T03:00:00.000Z turn error y"];
+  assert.deepEqual(sinceRestart(lines), lines.slice(1));
+  assert.deepEqual(sinceRestart(lines.slice(0, 1)), lines.slice(0, 1));
+});
+
+test("alerts go out together, not one notification per check", () => {
+  assert.equal(alertText([{ title: "Disk", summary: "low" }]), "Disk: low");
+  assert.equal(alertText([{ title: "Disk", summary: "low" }, { title: "CI", summary: "red" }]), "2 things need a look. Disk: low · CI: red");
 });
 
 test("voice telemetry: benign recognizer errors don't count, real faults do, old events age out", () => {

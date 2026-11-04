@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { alert } from "./alerts.js";
+import { alert, isQuiet } from "./alerts.js";
 import { companies } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { controlStatus } from "./control.js";
@@ -103,6 +103,18 @@ export function voiceStats(lines: string[], nowMs = Date.now()): { events: numbe
     faults: faults.length,
     detail: [...new Set([...faults, ...echo].map((e) => `${e.type}: ${e.message ?? e.reason ?? e.stage ?? e.state ?? ""}`))].slice(0, 12),
   };
+}
+
+/** Only what happened since the engine last started: a fix that's now live shouldn't keep looking broken. */
+export function sinceRestart(lines: string[]): string[] {
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].includes("scheduler running")) return lines.slice(i);
+  return lines;
+}
+
+/** One message for everything that's new, instead of a notification per check. */
+export function alertText(checks: { title: string; summary: string }[]): string {
+  if (checks.length === 1) return `${checks[0].title}: ${checks[0].summary}`;
+  return `${checks.length} things need a look. ${checks.map((c) => `${c.title}: ${c.summary}`).join(" · ")}`;
 }
 
 function tail(file: string, bytes = 256 * 1024): string[] {
@@ -223,7 +235,7 @@ export const MONITORS: Monitor[] = [
     id: "errors",
     everyMin: 15,
     run: async () => {
-      const sigs = errorSignatures(tail(path.join(paths.logs, "jarvis.log"))).filter((s) => s.count >= 3);
+      const sigs = errorSignatures(sinceRestart(tail(path.join(paths.logs, "jarvis.log")))).filter((s) => s.count >= 3);
       return [{ id: "system.errors", group: "system", title: "Errors", level: sigs.length ? "warn" : "ok", summary: sigs.length ? `${sigs[0].count}× ${sigs[0].last.slice(0, 70)}` : "Quiet", detail: sigs.map((s) => `${s.count}× ${s.last}`).join("\n"), repairable: sigs.length > 0 }];
     },
   },
@@ -311,10 +323,7 @@ export async function runMonitors(opts: { force?: boolean; only?: string } = {})
         const stale = r.level === "bad" && before?.alertedAt && Date.now() - Date.parse(before.alertedAt) > 24 * 3600_000;
         if (gotWorse || stale) {
           worse.push(check);
-          if (r.level === "bad" || r.level === "warn") {
-            check.alertedAt = nowIso;
-            await alert(r.level, `${r.title}: ${r.summary}`).catch(() => {});
-          }
+          check.alertedAt = undefined;
         }
         // A check that's back to normal drops its alert stamp, so a relapse gets told again.
         if (RANK[r.level] < RANK.warn) check.alertedAt = undefined;
@@ -322,6 +331,14 @@ export async function runMonitors(opts: { force?: boolean; only?: string } = {})
       writeChecks(store);
     }
     const all = Object.values(store.checks);
+    // Whatever hasn't been told yet goes out together. In quiet hours only what's actually broken, and the rest waits for morning.
+    const quiet = isQuiet();
+    const due = all.filter((c) => (c.level === "bad" || (c.level === "warn" && !quiet)) && !c.alertedAt && c.group !== "connect");
+    if (due.length && config.alerts) {
+      await alert(due.some((c) => c.level === "bad") ? "bad" : "warn", alertText(due)).catch(() => {});
+      for (const c of due) c.alertedAt = nowIso;
+      writeChecks(store);
+    }
     for (const fn of listeners) await Promise.resolve(fn(worse, all)).catch((e) => log("monitor listener failed", String(e)));
     return all;
   } finally {

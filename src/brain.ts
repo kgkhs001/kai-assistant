@@ -875,7 +875,16 @@ export async function runBackground(prompt: string, opts: RunOptions): Promise<R
   } finally {
     opts.abort?.signal.removeEventListener("abort", onAbort);
   }
-  return finish(acc, sessionId, Boolean(opts.abort?.signal.aborted));
+  const result = finish(acc, sessionId, Boolean(opts.abort?.signal.aborted));
+  return { ...result, text: taskReport(acc.finalText, result.text) };
+}
+
+/**
+ * A task's report is its last message, not everything it said along the way. He hears the first sentence out loud,
+ * and with the whole stream that sentence was narration ("Checking the backup workflow now…").
+ */
+export function taskReport(finalText: string, everything: string): string {
+  return finalText.trim() || everything;
 }
 
 export function closeLiveSession(): void {

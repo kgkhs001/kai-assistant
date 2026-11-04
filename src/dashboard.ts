@@ -36,7 +36,9 @@ const when = (iso?: string) => {
   return m < 60 ? `${m}m` : m < 2880 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
 const firstSentence = (s = "") => (/^(.+?[.!?])(\s|$)/.exec(s.replace(/\s+/g, " ").trim())?.[1] ?? s).slice(0, 140);
-const taskRow = (t: Task): Row => ({ id: String(t.id), text: t.title.replace(/^the /, ""), sub: t.status === "done" ? firstSentence(t.summary) : t.error });
+/** Older reports hold everything a task said along the way: the outcome is in the last paragraph, not the first. */
+export const outcome = (report = "") => firstSentence(report.trim().split(/\n\s*\n/).filter((p) => !/^(sources?:|\[)/i.test(p.trim())).pop() ?? "");
+const taskRow = (t: Task): Row => ({ id: String(t.id), text: t.title.replace(/^the /, ""), sub: t.status === "done" ? outcome(t.summary) : t.error });
 
 export function dashboard(): Dashboard {
   const store = readChecks();
@@ -79,7 +81,7 @@ export function dashboard(): Dashboard {
     .slice(0, 5)
     .map((r) => ({ id: r.id, text: r.title, sub: `${r.status}${r.note ? `: ${r.note}` : ""}`, level: r.status === "failed" || r.status === "rolled-back" ? "warn" : r.status === "applied" ? "ok" : "info" }));
 
-  const done = tasks.filter((t) => t.status === "done" && minutes(t.endedAt) < 2880).slice(0, 6).map((t) => ({ ...taskRow(t), sub: `${when(t.endedAt)} ago${t.summary ? ` · ${firstSentence(t.summary)}` : ""}` }));
+  const done = tasks.filter((t) => t.status === "done" && minutes(t.endedAt) < 2880).slice(0, 6).map((t) => ({ ...taskRow(t), sub: `${when(t.endedAt)} ago${t.summary ? ` · ${outcome(t.summary)}` : ""}` }));
 
   const hot = [...companyRows.map((c) => c.level), moneyCheck?.level ?? "ok", sysLevel];
   const overall = worst(hot);

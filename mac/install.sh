@@ -396,14 +396,15 @@ bold "Done."
 cat <<EOF
   Talk to it:     say "$NAME, …" or press ⌥Space and speak. It works quietly and answers in a sentence.
                   While it works: "$NAME, stop" or ⌥Space cancels.
-                  A peacock feather rises while it listens, works and talks, then sinks away. Drag it anywhere.
+                  A pill at the top of the screen shows it listening, working and talking.
   First run:      macOS may ask you to allow $NAME a few things; allow all of them:
                     Microphone and Speech Recognition (click Allow),
                     Accessibility and Screen & System Audio Recording (turn on "$NAME" in the list
                     that opens; if it offers "Quit & Reopen", click it).
                   The first time $NAME controls an app (Music, Safari, Messages…), click OK once.
                   Anything $NAME still asks about, answer "yes", "no" or "always".
-  Menu bar:       the feather icon: talk, listening mode, keep the feather on screen, flute chimes, new topic…
+  Dashboard:      push the mouse against the right edge of the screen, or http://localhost:4141/dash
+  Menu bar:       the icon: talk, listening mode, keep the pill on screen, the dashboard, new topic…
   Update:         $LOWER update (after editing ~/Developer/jarvis, or to rebuild everything)
   If you'd rather type: http://localhost:$PORT   ·   Terminal: $LOWER "what's due this week"
   Devices:        $JHOME/devices.json (a simulated robot arm to start: http://localhost:$PORT/arm) · $LOWER devices
