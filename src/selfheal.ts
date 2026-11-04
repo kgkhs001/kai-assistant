@@ -108,6 +108,8 @@ export async function requestRepair(input: { title: string; evidence: string; si
   const same = s.repairs.filter((r) => r.signature === signature);
   const week = Date.now() - 7 * 24 * 3600_000;
   if (same.some((r) => ["working", "testing", "ready", "needs-okay", "applying"].includes(r.status))) return { started: false, text: "Already on it." };
+  // Checks run on their own timers, so right after a restart one can still be showing what the fix just fixed.
+  if (same.some((r) => r.status === "applied" && Date.now() - Date.parse(r.updatedAt) < 6 * 3600_000)) return { started: false, text: "Just fixed this. Giving the fix time to show." };
   if (same.filter((r) => Date.parse(r.createdAt) > week).length >= 2) return { started: false, text: "Tried this twice this week. It needs a person." };
   if (s.repairs.filter((r) => sameDay(r.createdAt)).length >= config.selfHealPerDay) return { started: false, text: `Today's ${config.selfHealPerDay} repairs are used up. It waits until tomorrow.` };
   const p = findProject("kai");
@@ -213,7 +215,7 @@ export async function applyReadyRepairs(): Promise<void> {
   await applyRepair(next.id).catch((e) => log("self-repair apply deferred", String(e)));
 }
 
-/** After a restart: how did the self-update go? */
+/** How did the self-update go? Nothing happens until self-update.sh has written its result. */
 export async function readUpdateResult(): Promise<void> {
   const file = RESULT_FILE();
   let result: { id?: string; status?: string; note?: string } | null = null;
@@ -228,12 +230,22 @@ export async function readUpdateResult(): Promise<void> {
   if (!r) return;
   if (r.status === "applied") {
     log("self-repair applied", r.title);
+    // Say what changed. The title is only the symptom that set it off.
+    const what = r.repo && r.branch ? await git(r.repo, ["log", "-1", "--format=%s", r.branch]).catch(() => "") : "";
+    if (what) update(r.id, { note: what });
     if (r.repo && r.cwd) await git(r.repo, ["worktree", "remove", "--force", r.cwd]).catch(() => "");
     if (r.repo && r.branch) await git(r.repo, ["branch", "-d", r.branch]).catch(() => "");
-    await alert("warn", `Fixed myself: ${r.title}.`).catch(() => {});
+    await alert("warn", `Fixed myself: ${what || r.title}.`).catch(() => {});
   } else {
     await alert("bad", `Self-repair rolled back: ${r.title}. ${result.note ?? ""}`.trim()).catch(() => {});
   }
+}
+
+/** self-update.sh writes its result only after its health check, which needs this engine up, so it always lands after start. */
+export function watchUpdateResult(everyMs = 15_000): NodeJS.Timeout {
+  const timer = setInterval(() => void readUpdateResult().catch((e) => log("self-repair result", String(e))), everyMs);
+  timer.unref();
+  return timer;
 }
 
 // ---------------------------------------------------------------- reacting to checks
@@ -260,6 +272,7 @@ const fixedAt = new Map<string, number>();
 /** Set up the loop: fix what's known at once, and give whatever stays broken to a repair task. */
 export function startSelfHeal(): void {
   void readUpdateResult();
+  watchUpdateResult();
   onTaskEnd((t) => {
     if (!t.repair) return;
     const r = load().repairs.find((x) => x.id === t.repair);

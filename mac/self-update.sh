@@ -1,7 +1,7 @@
 #!/bin/bash
 # Applies a self-repair that's already merged. Runs detached, because installing restarts the engine that started it.
 # Usage: self-update.sh <previous sha> <repair id> <result file> <port>
-# Writes how it went to the result file; the engine reads that when it comes back up. If the new build fails or the
+# Writes how it went to the result file, which the running engine watches for. If the new build fails or the
 # engine isn't healthy within two minutes, the repo goes back to the previous commit and that gets rebuilt.
 set -u
 PREV="$1"; ID="$2"; RESULT="$3"; PORT="$4"

@@ -6,6 +6,7 @@
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { alert, isQuiet } from "./alerts.js";
@@ -85,7 +86,17 @@ export function errorSignatures(lines: string[], nowMs = Date.now(), windowMs = 
 }
 
 /** The voice app's telemetry (VoiceEvents.swift documents the names) for the last day. */
-export function voiceStats(lines: string[], nowMs = Date.now()): { events: number; wakes: number; abandoned: number; faults: number; detail: string[] } {
+/** When the voice app was last built. Not when it last started, so a crash loop can't wipe its own faults. */
+function voiceBuiltAt(): number {
+  try {
+    return fs.statSync(path.join(os.homedir(), "Applications", `${config.name}.app`, "Contents", "MacOS", config.name)).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** Faults only count from `builtMs` on: what an older build did says nothing about this one, and a live fix shouldn't look broken. */
+export function voiceStats(lines: string[], nowMs = Date.now(), builtMs = 0): { events: number; wakes: number; abandoned: number; faults: number; detail: string[] } {
   const day = nowMs - 24 * 3600_000;
   const rows = lines.flatMap((l) => {
     try {
@@ -96,7 +107,7 @@ export function voiceStats(lines: string[], nowMs = Date.now()): { events: numbe
   }).filter((e) => Date.parse(e.ts ?? "") > day);
   // A listener that failed while the old copy let go of the port, then came up, healed itself: only the last word counts.
   const lastReady = rows.map((e) => e.type === "hands_listener" && e.state === "ready").lastIndexOf(true);
-  const faults = rows.filter((e, i) => ((e.type === "recognizer_error" || e.type === "watchdog") && !e.benign) || e.type === "engine_error" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed" && i > lastReady));
+  const faults = rows.filter((e, i) => Date.parse(e.ts ?? "") > builtMs && (((e.type === "recognizer_error" || e.type === "watchdog") && !e.benign) || e.type === "engine_error" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed" && i > lastReady)));
   const echo = rows.filter((e) => e.type === "echo_cancel_state" && e.state === "failed");
   return {
     events: rows.length,
@@ -245,10 +256,10 @@ export const MONITORS: Monitor[] = [
     id: "voice",
     everyMin: 15,
     run: async () => {
-      const v = voiceStats(tail(path.join(paths.logs, "voice-events.jsonl"), 1024 * 1024));
+      const v = voiceStats(tail(path.join(paths.logs, "voice-events.jsonl"), 1024 * 1024), Date.now(), voiceBuiltAt());
       if (!v.events) return [{ id: "system.voice", group: "system", title: "Voice", level: "info", summary: "No voice events today" }];
       const level: Level = v.faults >= 10 ? "warn" : "ok";
-      return [{ id: "system.voice", group: "system", title: "Voice", level, summary: `${v.wakes} wake${v.wakes === 1 ? "" : "s"}, ${v.abandoned} false, ${v.faults} faults today`, detail: v.detail.join("\n"), repairable: v.faults >= 10 }];
+      return [{ id: "system.voice", group: "system", title: "Voice", level, summary: `${v.wakes} wake${v.wakes === 1 ? "" : "s"}, ${v.abandoned} false today, ${v.faults} faults on this build`, detail: v.detail.join("\n"), repairable: v.faults >= 10 }];
     },
   },
   {

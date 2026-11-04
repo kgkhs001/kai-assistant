@@ -32,7 +32,7 @@ function repo(dir: string, pkg = '{"scripts":{"test":"node -e 0"}}'): string {
 }
 const selfDir = repo(path.join(dev, "jarvis"));
 
-const { ensureHome, paths, setEnvValue, loadEnvFile } = await import("../config.js");
+const { config, ensureHome, paths, setEnvValue, loadEnvFile } = await import("../config.js");
 ensureHome();
 fs.writeFileSync(paths.projects, JSON.stringify({ projects: { kai: { name: "Kai", aliases: ["kai"], path: selfDir, description: "x" } } }));
 const { ensurePersonalFiles, profilePrompt, personalPrompt } = await import("../personal.js");
@@ -46,7 +46,7 @@ const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, rea
 const { addExpected, advance, ledgerFindings, markPaid, payoutFindings, readLedger, usd } = await import("../money.js");
 const { parseSchedule, isDue, parseSkill, saveSkill, skills, findSkill, skillsPrompt } = await import("../skills.js");
 const { conditionMet } = await import("../scheduler.js");
-const { protectedChange, requestRepair, repairs, testAndJudge } = await import("../selfheal.js");
+const { protectedChange, requestRepair, repairs, testAndJudge, watchUpdateResult } = await import("../selfheal.js");
 const { judgeCopy, cleanupCopies } = await import("../cleanup.js");
 const { cleanUserText, misheard, readExchanges, buildDigest, transcriptDir } = await import("../learn.js");
 const { isQuiet } = await import("../alerts.js");
@@ -534,6 +534,46 @@ test("voice telemetry: repeat stalls the recognizer couldn't help and a port han
   assert.equal(voiceStats(lines, now).faults, 1);
   // A listener that never came back is still a fault.
   assert.equal(voiceStats([...lines, e("hands_listener", { state: "failed", error: "Address already in use" }, "11:50:00")], now).faults, 2);
+});
+
+test("voice telemetry: faults from before this build don't count, and neither do they hide the day's wakes", () => {
+  const now = Date.parse("2026-11-04T12:00:00Z");
+  const e = (type: string, ts: string, extra: Record<string, unknown> = {}) => JSON.stringify({ ts: `2026-11-04T${ts}Z`, type, ...extra });
+  const lines = [e("watchdog", "11:00:00", { reason: "watchdog_stalled" }), e("wake_accepted", "11:05:00"), e("engine_error", "11:40:00", { stage: "start" })];
+  assert.equal(voiceStats(lines, now).faults, 2);
+  const v = voiceStats(lines, now, Date.parse("2026-11-04T11:30:00Z"));
+  assert.deepEqual([v.faults, v.wakes], [1, 1]);
+  assert.ok(!v.detail.some((d) => d.includes("watchdog_stalled")));
+});
+
+test("a self-repair's result that lands after the engine is back gets read, and the fix gets time to show", async () => {
+  const { r } = await fakeRepair("landed", (cwd) => fs.writeFileSync(path.join(cwd, "fix.txt"), "x"));
+  sh(r.repo, "merge", "-q", "--no-ff", "-m", "Self-repair", r.branch);
+  const store = JSON.parse(fs.readFileSync(paths.selfHeal, "utf8"));
+  store.repairs.find((x: { id: string }) => x.id === "landed").status = "applying";
+  fs.writeFileSync(paths.selfHeal, JSON.stringify(store));
+
+  const alerts = config.alerts;
+  config.alerts = false;
+  const timer = watchUpdateResult(10);
+  try {
+    // Written after the watch began, the way self-update.sh writes it after its health check.
+    fs.writeFileSync(path.join(home, "selfheal-result.json"), JSON.stringify({ id: "landed", status: "applied", note: "Live." }));
+    for (let i = 0; i < 300 && sh(r.repo, "branch", "--list", r.branch); i++) await new Promise((done) => setTimeout(done, 10));
+  } finally {
+    clearInterval(timer);
+    config.alerts = alerts;
+  }
+  const after = repairs().find((x) => x.id === "landed");
+  assert.equal(after?.status, "applied");
+  assert.equal(after?.note, "fix");
+  assert.equal(sh(r.repo, "branch", "--list", r.branch), "");
+  assert.ok(!fs.existsSync(r.cwd));
+  assert.ok(!fs.existsSync(path.join(home, "selfheal-result.json")));
+
+  const again = await requestRepair({ title: "landed", evidence: "e", signature: "landed" });
+  assert.equal(again.started, false);
+  assert.match(again.text, /time to show/);
 });
 
 test("the learning pass sees repeated mishearings, not one-offs", () => {
