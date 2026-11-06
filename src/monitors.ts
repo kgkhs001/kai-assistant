@@ -2,7 +2,8 @@
 // to monitors.json. A check that gets worse alerts him once; a broken one reminds him daily. Things only Kai can fix
 // go to selfheal.ts. Everything shows on the dashboard.
 //
-// While the laptop sleeps nothing runs. It all catches up the moment it wakes.
+// While the laptop sleeps nothing runs. It all catches up the moment it wakes. A check the Mac slept through partway
+// (a few-second dark wake starts it, then it's back asleep) is thrown away: its timeouts are the sleep, not the source.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -299,6 +300,11 @@ export const MONITORS: Monitor[] = [
   },
 ];
 
+/** When the Mac last went to sleep. If this changes while a check runs, the check slept through and proves nothing. */
+async function lastSleep(): Promise<string> {
+  return process.platform === "darwin" ? run("sysctl", ["-n", "kern.sleeptime"], { timeout: 3000 }).then((r) => r.stdout.trim(), () => "") : "";
+}
+
 let running = false;
 const listeners: ((changed: Check[], all: Check[]) => void | Promise<void>)[] = [];
 /** Called after each run with what got worse, so a fix can start. */
@@ -307,7 +313,8 @@ export function onChecks(fn: (changed: Check[], all: Check[]) => void | Promise<
 }
 
 /** Run whatever's due (or everything). One at a time, and a failure is a result rather than a crash. */
-export async function runMonitors(opts: { force?: boolean; only?: string } = {}): Promise<Check[]> {
+export async function runMonitors(opts: { force?: boolean; only?: string; sleptAt?: () => Promise<string> } = {}): Promise<Check[]> {
+  const sleptAt = opts.sleptAt ?? lastSleep;
   if (running) return Object.values(readChecks().checks);
   running = true;
   const worse: Check[] = [];
@@ -319,12 +326,19 @@ export async function runMonitors(opts: { force?: boolean; only?: string } = {})
       const last = store.lastRun[m.id] ?? 0;
       if (!opts.force && Date.now() - last < m.everyMin * 60_000) continue;
       let results: CheckResult[];
+      const sleepBefore = await sleptAt();
       try {
         results = await m.run();
       } catch (e) {
         const msg = e instanceof Error ? e.message.split("\n")[0].slice(0, 180) : String(e);
         log("monitor failed", m.id, msg);
         results = [{ id: `system.monitor.${m.id}`, group: "system", title: `The ${m.id} check`, level: "warn", summary: `Failed: ${msg}`, repairable: true }];
+      }
+      const sleepAfter = await sleptAt();
+      if (sleepBefore !== sleepAfter) {
+        // Not stamped as run, so it runs again on the next tick once the Mac is properly awake.
+        log("monitor slept through, result dropped", m.id);
+        continue;
       }
       store.lastRun[m.id] = Date.now();
       for (const r of results) {

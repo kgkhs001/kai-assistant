@@ -42,7 +42,7 @@ const { companies, envFileValue, findCompany, ensureCompanies, companyOfProject 
 ensureCompanies();
 const { openEnvelope, siteStatus } = await import("../sources.js");
 const { supportTicket, prTicket, byPriority } = await import("../tickets.js");
-const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats } = await import("../monitors.js");
+const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats, MONITORS } = await import("../monitors.js");
 const { addExpected, advance, ledgerFindings, markPaid, payoutFindings, readLedger, usd } = await import("../money.js");
 const { parseSchedule, isDue, parseSkill, saveSkill, skills, findSkill, skillsPrompt } = await import("../skills.js");
 const { conditionMet } = await import("../scheduler.js");
@@ -477,6 +477,21 @@ test("checks store results and don't need the network for the local ones", async
   assert.match(c["connect.phone"].needs ?? "", /BotFather/);
   assert.equal(worst(["ok", "warn", "info"]), "warn");
   assert.equal(worst([]), "ok");
+});
+
+test("a check the Mac slept through partway is dropped, not reported as sources timing out", async () => {
+  // A dark wake starts the check, the Mac sleeps again mid-flight, and every request comes back "aborted due to timeout".
+  MONITORS.push({ id: "sleepy", everyMin: 10, run: async () => [{ id: "test.sleepy", group: "system", title: "Ticket sources", level: "warn", summary: "deploy of truckday: The operation was aborted due to timeout" }] });
+  try {
+    let n = 0;
+    await runMonitors({ force: true, only: "sleepy", sleptAt: async () => `sleep ${n++}` });
+    assert.equal(readChecks().checks["test.sleepy"], undefined);
+    assert.equal(readChecks().lastRun.sleepy, undefined);
+    await runMonitors({ force: true, only: "sleepy", sleptAt: async () => "sleep 0" });
+    assert.equal(readChecks().checks["test.sleepy"]?.level, "warn");
+  } finally {
+    MONITORS.splice(MONITORS.findIndex((m) => m.id === "sleepy"), 1);
+  }
 });
 
 test("a task's report is its last message, never the narration on the way there", () => {
