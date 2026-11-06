@@ -494,6 +494,28 @@ test("a check the Mac slept through partway is dropped, not reported as sources 
   }
 });
 
+test("a check that goes online waits for the network instead of calling every site down", async () => {
+  // A dark wake with no network: every fetch says "fetch failed", every gh call fails, and the check finishes before sleep.
+  let ran = 0;
+  MONITORS.push({ id: "online", everyMin: 10, net: true, run: async () => (ran++, [{ id: "test.online", group: "system", title: "Ticket sources", level: "warn", summary: "Kanha support: fetch failed" }]) });
+  try {
+    await runMonitors({ force: true, only: "online", sleptAt: async () => "sleep 0", online: async () => false });
+    assert.equal(ran, 0);
+    assert.equal(readChecks().checks["test.online"], undefined);
+    assert.equal(readChecks().lastRun.online, undefined);
+    await runMonitors({ force: true, only: "online", sleptAt: async () => "sleep 0", online: async () => true });
+    assert.equal(ran, 1);
+    assert.equal(readChecks().checks["test.online"]?.level, "warn");
+  } finally {
+    MONITORS.splice(MONITORS.findIndex((m) => m.id === "online"), 1);
+  }
+});
+
+test("the ticket and money checks are the ones that wait for the network", () => {
+  const net = MONITORS.filter((m) => m.net).map((m) => m.id).sort();
+  assert.deepEqual(net, ["money", "tickets"]);
+});
+
 test("a task's report is its last message, never the narration on the way there", () => {
   assert.equal(taskReport("Backups run.", "Checking the workflow now.\n\nBackups run."), "Backups run.");
   assert.equal(taskReport("  ", "Sorry, something went wrong: x"), "Sorry, something went wrong: x");
