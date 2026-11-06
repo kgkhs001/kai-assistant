@@ -1156,8 +1156,13 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
             } else if stall.shouldRestart(at: now.timeIntervalSinceReferenceDate, recentVoice: voiceWithin(1.5)) {
                 // Eight seconds of talking and the recognizer hasn't written a word: give it a new session (the mic is fine).
                 // If the last new session didn't bring a word back either, it's the sound, not the recognizer: benign.
-                VoiceEvents.log("watchdog", ["reason": "watchdog_stalled", "action": "new_session", "backoff_s": stall.cooldown,
-                                             "streak": stall.streak, "benign": stall.streak > 1])
+                // So is a stretch the recognizer's own detector didn't take for speech: it heard the room and rightly wrote
+                // nothing. The new session still happens (a stuck analyzer stops reporting too), it just isn't a fault.
+                let heard = session?.heardSpeech(within: StallGuard.needVoice + 2)
+                var fields: [String: Any] = ["reason": "watchdog_stalled", "action": "new_session", "backoff_s": stall.cooldown,
+                                             "streak": stall.streak, "benign": stall.streak > 1 || heard == false]
+                if let heard { fields["recognizer_heard_speech"] = heard }
+                VoiceEvents.log("watchdog", fields)
                 VoiceEvents.log("recognizer_restart", ["reason": "watchdog_stalled", "backend": session?.backend ?? ""])
                 if continuing || interrupting || capturing { continueListening() } else if bargeIn { restartBargeIn() } else { restartIdleListening() }
                 return

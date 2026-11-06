@@ -26,6 +26,14 @@ protocol VoiceRecognizerSession: AnyObject {
     /// Called on the audio thread.
     func append(_ buffer: AVAudioPCMBuffer)
     func cancel()
+    /// Did the recognizer's own speech detector hear speech in the last `seconds`? nil when it can't say (no detector,
+    /// or it hasn't reported yet this session). The app's level meter calls a fan, a game or a call through the wall
+    /// "voice"; the recognizer knows better, and its word decides whether no new words means it went deaf.
+    func heardSpeech(within seconds: TimeInterval) -> Bool?
+}
+
+extension VoiceRecognizerSession {
+    func heardSpeech(within seconds: TimeInterval) -> Bool? { nil }
 }
 
 // MARK: - SFSpeechRecognizer
@@ -74,6 +82,9 @@ final class AnalyzerSession: VoiceRecognizerSession, @unchecked Sendable {
     private var analyzer: SpeechAnalyzer?
     private var runner: Task<Void, Never>?
     private var reader: Task<Void, Never>?
+    private var detectorReader: Task<Void, Never>?
+    private var detectorReported = false
+    private var speechAt = Date.distantPast
 
     private static var assetsChecked = false
 
@@ -96,7 +107,7 @@ final class AnalyzerSession: VoiceRecognizerSession, @unchecked Sendable {
                                                attributeOptions: [])
         // Lets the transcriber skip silence (a quarter of the CPU when nobody's talking). High sensitivity so it
         // doesn't clip a quiet, one-syllable name.
-        let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .high), reportResults: false)
+        let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .high), reportResults: true)
         let modules: [any SpeechModule] = [transcriber, detector]
         do {
             try await AnalyzerSession.ensureAssets(modules, locale: locale)
@@ -107,6 +118,11 @@ final class AnalyzerSession: VoiceRecognizerSession, @unchecked Sendable {
             try await a.prepareToAnalyze(in: target)
             setAnalyzer(a)
             if isCancelled { await a.cancelAndFinishNow(); return }
+            setDetectorReader(Task { [weak self] in
+                do {
+                    for try await r in detector.results { self?.noteDetector(speech: r.speechDetected) }
+                } catch {}
+            })
             setReader(Task {
                 var finalized = ""
                 var volatile = ""
@@ -162,6 +178,28 @@ final class AnalyzerSession: VoiceRecognizerSession, @unchecked Sendable {
         lock.unlock()
     }
 
+    private func setDetectorReader(_ t: Task<Void, Never>) {
+        lock.lock()
+        detectorReader = t
+        let stop = cancelled
+        lock.unlock()
+        if stop { t.cancel() }
+    }
+
+    private func noteDetector(speech: Bool) {
+        lock.lock()
+        detectorReported = true
+        if speech { speechAt = Date() }
+        lock.unlock()
+    }
+
+    func heardSpeech(within seconds: TimeInterval) -> Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard detectorReported else { return nil }
+        return Date().timeIntervalSince(speechAt) <= seconds
+    }
+
     private func setReader(_ t: Task<Void, Never>) {
         lock.lock()
         reader = t
@@ -204,9 +242,11 @@ final class AnalyzerSession: VoiceRecognizerSession, @unchecked Sendable {
         cancelled = true
         let a = analyzer
         let r = reader
+        let d = detectorReader
         lock.unlock()
         feed.finish()
         r?.cancel()
+        d?.cancel()
         if let a { Task.detached { await a.cancelAndFinishNow() } }
     }
 }

@@ -537,7 +537,7 @@ test("voice telemetry: benign recognizer errors don't count, real faults do, old
   assert.equal(voiceStats([], now).events, 0);
 });
 
-test("voice telemetry: repeat stalls the recognizer couldn't help and a port handover that healed aren't faults", () => {
+test("voice telemetry: stalls a new session couldn't help, the room's noise, and a port handover that healed aren't faults", () => {
   const now = Date.parse("2026-11-04T12:00:00Z");
   const e = (type: string, extra: Record<string, unknown>, ts: string) => JSON.stringify({ ts: `2026-11-04T${ts}Z`, type, ...extra });
   const stall = (ts: string, streak: number) => e("watchdog", { reason: "watchdog_stalled", action: "new_session", streak, benign: streak > 1 }, ts);
@@ -546,9 +546,13 @@ test("voice telemetry: repeat stalls the recognizer couldn't help and a port han
     e("hands_listener", { state: "ready" }, "05:51:29"),
     ...[1, 2, 3, 4].map((n) => stall(`11:3${n + 5}:00`, n)),
   ];
-  assert.equal(voiceStats(lines, now).faults, 1);
+  assert.equal(voiceStats(lines, now).faults, 0);
+  // A stall whose new session brought words back was the recognizer: that one counts.
+  assert.equal(voiceStats([...lines, stall("11:45:00", 1)], now).faults, 1);
+  // A stall the recognizer's own detector didn't take for speech is the room, not a fault.
+  assert.equal(voiceStats([...lines, e("watchdog", { reason: "watchdog_stalled", streak: 1, benign: true, recognizer_heard_speech: false }, "11:45:00")], now).faults, 0);
   // A listener that never came back is still a fault.
-  assert.equal(voiceStats([...lines, e("hands_listener", { state: "failed", error: "Address already in use" }, "11:50:00")], now).faults, 2);
+  assert.equal(voiceStats([...lines, e("hands_listener", { state: "failed", error: "Address already in use" }, "11:50:00")], now).faults, 1);
 });
 
 test("voice telemetry: faults from before this build don't count, and neither do they hide the day's wakes", () => {
