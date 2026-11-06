@@ -31,10 +31,11 @@
 //   engine_start         source, device, sample_rate, channels, policy
 //                                                          source: main | duplex. The microphone engine came up.
 //   engine_error         stage, code, message              stage: no_input_device | invalid_format | start
-//   watchdog             reason, action, backoff_s, streak?, benign?
+//   watchdog             reason, action, backoff_s, streak?, benign?, recognizer_heard_speech?
 //                                                          The watchdog found the pipeline unhealthy and acted. A stall
 //                                                          repeated with no word since the last new session is benign:
-//                                                          the sound wasn't words, the recognizer is fine.
+//                                                          the sound wasn't words, the recognizer is fine. So is one where
+//                                                          the recognizer's own detector heard no speech (false).
 //   audio_route_change   trigger, input, output, input_transport, output_transport, input_rate, changed
 //   echo_cancel_state    state, reason, attempt, code, message, input, output, input_format
 //                                                          state: on | off | skipped | failed

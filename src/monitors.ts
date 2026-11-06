@@ -101,14 +101,17 @@ export function voiceStats(lines: string[], nowMs = Date.now(), builtMs = 0): { 
   const day = nowMs - 24 * 3600_000;
   const rows = lines.flatMap((l) => {
     try {
-      return [JSON.parse(l) as { ts?: string; type?: string; benign?: boolean; message?: string; reason?: string; stage?: string; state?: string }];
+      return [JSON.parse(l) as { ts?: string; type?: string; benign?: boolean; message?: string; reason?: string; stage?: string; state?: string; streak?: number }];
     } catch {
       return [];
     }
   }).filter((e) => Date.parse(e.ts ?? "") > day);
   // A listener that failed while the old copy let go of the port, then came up, healed itself: only the last word counts.
   const lastReady = rows.map((e) => e.type === "hands_listener" && e.state === "ready").lastIndexOf(true);
-  const faults = rows.filter((e, i) => Date.parse(e.ts ?? "") > builtMs && (((e.type === "recognizer_error" || e.type === "watchdog") && !e.benign) || e.type === "engine_error" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed" && i > lastReady)));
+  // A stall's new session that stalled again (streak 2) didn't help, so the first one was the sound too, not the recognizer.
+  const stalls = rows.flatMap((e, i) => (e.type === "watchdog" && e.reason === "watchdog_stalled" ? [i] : []));
+  const noHelp = new Set(stalls.filter((i, k) => k + 1 < stalls.length && (rows[stalls[k + 1]].streak ?? 0) > 1));
+  const faults = rows.filter((e, i) => Date.parse(e.ts ?? "") > builtMs && (((e.type === "recognizer_error" || e.type === "watchdog") && !e.benign && !noHelp.has(i)) || e.type === "engine_error" || e.type === "recognizer_unavailable" || e.type === "backend_fallback" || (e.type === "hands_listener" && e.state === "failed" && i > lastReady)));
   const echo = rows.filter((e) => e.type === "echo_cancel_state" && e.state === "failed");
   return {
     events: rows.length,
