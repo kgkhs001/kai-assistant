@@ -4,8 +4,11 @@
 //
 // While the laptop sleeps nothing runs. It all catches up the moment it wakes. A check the Mac slept through partway
 // (a few-second dark wake starts it, then it's back asleep) is thrown away: its timeouts are the sleep, not the source.
+// A dark wake usually has no working network at all, so the checks that go online wait until a name resolves:
+// otherwise every site reads as down and every source as failed, and the check finishes before the Mac sleeps again.
 
 import { execFile } from "node:child_process";
+import dns from "node:dns";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -153,12 +156,14 @@ const localMinutes = (d = new Date()) => {
   return (h % 24) * 60 + m;
 };
 
-type Monitor = { id: string; everyMin: number; run: () => Promise<CheckResult[]> };
+/** net: it reaches the internet, so it only runs when the network is up. */
+type Monitor = { id: string; everyMin: number; net?: boolean; run: () => Promise<CheckResult[]> };
 
 export const MONITORS: Monitor[] = [
   {
     id: "tickets",
     everyMin: 10,
+    net: true,
     run: async () => {
       const cache = await refreshTickets();
       const out = companies().map((c) => ticketsCheck(c.key, c.name, cache.tickets.filter((t) => t.company === c.key)));
@@ -174,6 +179,7 @@ export const MONITORS: Monitor[] = [
   {
     id: "money",
     everyMin: 30,
+    net: true,
     run: async () => {
       const r = await moneyReport();
       const level = worst(r.findings.map((f) => (f.level === "ok" ? "ok" : f.level)));
@@ -308,6 +314,13 @@ async function lastSleep(): Promise<string> {
   return process.platform === "darwin" ? run("sysctl", ["-n", "kern.sleeptime"], { timeout: 3000 }).then((r) => r.stdout.trim(), () => "") : "";
 }
 
+/** Whether the network is up: a dark wake (and a dead Wi-Fi) can't even resolve a name. */
+async function networkUp(): Promise<boolean> {
+  const lookup = dns.promises.lookup("api.github.com").then(() => true, () => false);
+  const timeout = new Promise<boolean>((r) => setTimeout(() => r(false), 5000).unref());
+  return Promise.race([lookup, timeout]);
+}
+
 let running = false;
 const listeners: ((changed: Check[], all: Check[]) => void | Promise<void>)[] = [];
 /** Called after each run with what got worse, so a fix can start. */
@@ -316,18 +329,25 @@ export function onChecks(fn: (changed: Check[], all: Check[]) => void | Promise<
 }
 
 /** Run whatever's due (or everything). One at a time, and a failure is a result rather than a crash. */
-export async function runMonitors(opts: { force?: boolean; only?: string; sleptAt?: () => Promise<string> } = {}): Promise<Check[]> {
+export async function runMonitors(opts: { force?: boolean; only?: string; sleptAt?: () => Promise<string>; online?: () => Promise<boolean> } = {}): Promise<Check[]> {
   const sleptAt = opts.sleptAt ?? lastSleep;
+  const online = opts.online ?? networkUp;
   if (running) return Object.values(readChecks().checks);
   running = true;
   const worse: Check[] = [];
   try {
     const store = readChecks();
     const nowIso = new Date().toISOString();
+    let up: boolean | undefined;
     for (const m of MONITORS) {
       if (opts.only && m.id !== opts.only) continue;
       const last = store.lastRun[m.id] ?? 0;
       if (!opts.force && Date.now() - last < m.everyMin * 60_000) continue;
+      if (m.net && !(up ??= await online())) {
+        // Not stamped as run: it goes the moment the network is back, instead of calling every site down.
+        log("monitor waiting for the network", m.id);
+        continue;
+      }
       let results: CheckResult[];
       const sleepBefore = await sleptAt();
       try {
