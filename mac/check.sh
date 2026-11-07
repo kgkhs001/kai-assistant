@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.." || exit 1
     echo "SWIFT_EXIT=noswiftc"
   fi
   echo "== tests"
-  npm test 2>&1 | grep -E "^(# |not ok|  ---|    (error|expected|actual))" | head -60
+  npm test 2>&1 | grep -E "^(# |ℹ |not ok|  ---|    (error|expected|actual))|✖|reply nobody asked|never stamps|replies are given whole" | head -60
   echo "TEST_EXIT=${PIPESTATUS[0]}"
 } > .check.log 2>&1
 cat .check.log

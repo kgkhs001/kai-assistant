@@ -203,6 +203,11 @@ export function onTaskEnd(fn: (t: Task) => void): void {
 }
 
 /** Say something to him the next time he isn't busy (the voice app), the same way tasks do. */
+/** Something the live conversation said that no request was waiting for (a background job it started finishing): said when he's free. */
+export function pushFollowUp(text: string): void {
+  pushNotice({ taskId: 0, kind: "done", text });
+}
+
 export function pushAlert(text: string): void {
   const s = load();
   if (s.notices.some((n) => n.kind === "alert" && n.text === text)) return;

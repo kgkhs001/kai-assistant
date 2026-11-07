@@ -31,7 +31,7 @@ const UI_DIR = path.join(here, "..", "ui");
 export { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
 
 /** Prepended to spoken requests. The engine also drops any text Claude writes before a tool call. */
-const VOICE_NOTE = `[Voice. ${config.user} hears your reply spoken. One short sentence, two at most: the answer, in plain words. No lists, markdown, paths, URLs, commands, IDs or code, and no preamble. Only speak after the work is done, except one very short heads-up ("One sec.") if it'll take more than a few seconds. Anything over a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
+const VOICE_NOTE = `[Voice. ${config.user} hears your reply spoken. Say the whole answer in plain spoken words, as long as it needs and no longer: never cut it short or offer the rest for later. No markdown, paths, URLs, commands, IDs or code read aloud (say list items in a sentence), and no preamble. Only speak after the work is done, except one very short heads-up ("One sec.") if it'll take more than a few seconds. Anything over a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
 
 /**
  * Voice: carry on the spoken thread only if it was used in the last couple of hours (JARVIS_VOICE_THREAD_HOURS).

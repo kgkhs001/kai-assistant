@@ -37,7 +37,7 @@ ensureHome();
 fs.writeFileSync(paths.projects, JSON.stringify({ projects: { kai: { name: "Kai", aliases: ["kai"], path: selfDir, description: "x" } } }));
 const { ensurePersonalFiles, profilePrompt, personalPrompt } = await import("../personal.js");
 ensurePersonalFiles();
-const { capSpoken, systemPrompt, taskReport } = await import("../brain.js");
+const { TurnFilter, systemPrompt, taskReport } = await import("../brain.js");
 const { companies, envFileValue, findCompany, ensureCompanies, companyOfProject } = await import("../companies.js");
 ensureCompanies();
 const { openEnvelope, siteStatus } = await import("../sources.js");
@@ -64,24 +64,51 @@ after(() => {
 
 // ---------------------------------------------------------------- how it talks
 
-test("spoken replies get a hard cap, at a sentence boundary", () => {
-  assert.deepEqual(capSpoken("Done."), { spoken: "Done.", rest: "" });
-  assert.deepEqual(capSpoken("Done. It's live."), { spoken: "Done. It's live.", rest: "" });
-  const long = capSpoken("One thing. Two things. Three things. Four things. Five things.");
-  assert.equal(long.spoken, "One thing. Two things. Three things. There's more if you want it.");
-  assert.equal(long.rest, "Four things. Five things.");
-  // Never empty, however long the first sentence is.
-  const rambling = capSpoken(`${"word ".repeat(80).trim()}. Then more.`);
-  assert.match(rambling.spoken, /^word word/);
-  assert.equal(rambling.rest, "Then more.");
-  // A 40-word sentence plus another 40-word one is over budget even though it's only two.
-  const twoLong = capSpoken(`${"a ".repeat(40).trim()}. ${"b ".repeat(40).trim()}.`);
-  assert.ok(twoLong.rest.startsWith("b b"));
+test("replies are given whole: no length cap, no 'there's more'", () => {
+  const p = systemPrompt();
+  assert.match(p, /complete answer in one go/);
+  assert.match(p, /there's more/); // named as banned
+  assert.doesNotMatch(p, /one sentence, two at most/i);
+  assert.doesNotMatch(p, /under four lines/i);
 });
 
-test("the prompt demands brevity and outcomes, and doesn't teach Kai to dodge safety", () => {
+// ---------------------------------------------------------------- which reply answers which request
+
+// Minimal engine frames: a text delta, the turn's first assistant frame, a result.
+const delta = (text: string, stamp?: string) =>
+  ({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text } }, ...(stamp ? { user_message_uuid: stamp } : {}) }) as never;
+const result = (text: string, stamp?: string) => ({ type: "result", subtype: "success", result: text, ...(stamp ? { user_message_uuid: stamp } : {}) }) as never;
+
+test("a reply nobody asked for is never taken as the answer to the next request", () => {
+  const engine = { seen: true };
+  const f = new TurnFilter("ask-2", engine);
+  // A turn the engine started on its own (a background job finishing): unstamped, before ours began.
+  assert.equal(f.classify(delta("The build finished.")), "stale");
+  assert.equal(f.classify(result("The build finished.")), "stale");
+  // The answer to an earlier request that was cut off.
+  assert.equal(f.classify(delta("Old answer.", "ask-1")), "stale");
+  assert.equal(f.classify(result("Old answer.", "ask-1")), "stale");
+  // Ours: the first frame is stamped, the rest of the turn isn't.
+  assert.equal(f.classify(delta("It's 2:10.", "ask-2")), "ours");
+  assert.equal(f.classify(delta(" Sunny.")), "ours");
+  assert.equal(f.classify(result("It's 2:10. Sunny.", "ask-2")), "result");
+});
+
+test("an unstamped result after our turn started is ours", () => {
+  const f = new TurnFilter("ask-3", { seen: true });
+  assert.equal(f.classify(delta("Done.", "ask-3")), "ours");
+  assert.equal(f.classify(result("Done.")), "result");
+});
+
+test("an engine that never stamps keeps the old behavior", () => {
+  const f = new TurnFilter("ask-4", { seen: false });
+  assert.equal(f.classify(delta("Hi.")), "ours");
+  assert.equal(f.classify(result("Hi.")), "result");
+});
+
+test("the prompt demands complete answers without filler, and outcomes, and doesn't teach Kai to dodge safety", () => {
   const p = systemPrompt();
-  assert.match(p, /## Say less/);
+  assert.match(p, /## The whole answer, no filler/);
   assert.match(p, /Never answer with what you can't do/);
   assert.match(p, /## Assume/);
   assert.match(p, /Never hunt for a sneakier way/);
