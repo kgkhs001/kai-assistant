@@ -12,6 +12,7 @@ process.env.JARVIS_HOME = home;
 process.env.JARVIS_PROJECT_ROOTS = dev;
 process.env.TZ = "America/New_York";
 delete process.env.JARVIS_ROUTINES;
+delete process.env.JARVIS_TASKS_MAX;
 // Don't let this machine's git identity (or commit signing) leak into the scratch repos.
 fs.writeFileSync(path.join(home, "gitconfig"), "");
 process.env.GIT_CONFIG_GLOBAL = path.join(home, "gitconfig");
@@ -65,6 +66,17 @@ test("first run writes ME.md, WORK.md and projects.json, and the prompt carries 
   assert.match(p, /code_task/);
   assert.ok(!/birth|marriage/i.test(p), "nothing sensitive about other people");
   assert.ok(vocabulary().includes("Kanha") && vocabulary().includes("TruckDay"));
+});
+
+test("separate asks become separate background tasks that run side by side", async () => {
+  const { config } = await import("../config.js");
+  assert.equal(config.tasksMax, 4, "four at once by default, not two in a line");
+  const p = personalPrompt();
+  assert.match(p, /one background_task per ask, all in the same turn/);
+  assert.match(p, /never fold a new ask into a running task or hold it until one finishes/);
+  const bg = jarvisTools().find((t) => (t as { name: string }).name === "background_task") as { description: string };
+  assert.match(bg.description, /side by side \(up to 4 at once\)/);
+  assert.match(bg.description, /call this once per ask in the same turn/);
 });
 
 test("projects: the scan finds repos (not node_modules), and spoken names resolve, including mishearings", async () => {
