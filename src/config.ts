@@ -138,8 +138,8 @@ export const config = {
   /** The voice conversation stays loaded longer, so a spoken request rarely waits for the engine to start. */
   voiceIdleCloseMs: num("JARVIS_VOICE_SESSION_IDLE_MS", 30 * 60 * 1000),
   approvalTimeoutMs: num("JARVIS_APPROVAL_TIMEOUT_MS", 10 * 60 * 1000),
-  /** Background tasks that may run at once (each is its own Claude process; 2 is comfortable on 8 GB). */
-  tasksMax: Math.min(4, Math.max(1, Math.round(num("JARVIS_TASKS_MAX", 2)))),
+  /** Background tasks that may run at once (each is its own Claude process; 4 runs fine on 8 GB). Separate asks run side by side, not in a line. */
+  tasksMax: Math.min(4, Math.max(1, Math.round(num("JARVIS_TASKS_MAX", 4)))),
   /** How long a background task waits for his okay before skipping that step. */
   taskApprovalTimeoutMs: num("JARVIS_TASK_APPROVAL_TIMEOUT_MS", 60 * 60 * 1000),
   /** Where background tasks put what they make for him (research, drafts, reports). */

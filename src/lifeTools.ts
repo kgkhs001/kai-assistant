@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { config } from "./config.js";
 import { fitness, SESSIONS } from "./fitness.js";
 import { JOB_STATUSES, jobs } from "./jobs.js";
 import { codeTask, deployProject, listProjects, openProject, refreshScan, runScript, serverLogs, statusReport, stopServer, tildify } from "./projects.js";
@@ -276,7 +277,7 @@ export function lifeTools() {
     // ---- background tasks ----
     tool(
       "background_task",
-      "Start a task that runs in the background while he keeps working: research, drafts and reports, going through files, email or his projects, code changes, anything that takes more than a minute. It works on its own and can't ask him questions, so give it complete instructions. It can't use the screen, mouse or keyboard. For work on one of his code projects, set project: it works in a separate copy on its own branch, never in his checkout. Returns at once; he's told when it's done (or if it needs his okay).",
+      `Start a task that runs in the background while he keeps working: research, drafts and reports, going through files, email or his projects, code changes, anything that takes more than a minute. It works on its own and can't ask him questions, so give it complete instructions. It can't use the screen, mouse or keyboard. For work on one of his code projects, set project: it works in a separate copy on its own branch, never in his checkout. Returns at once; he's told when it's done (or if it needs his okay). Tasks run side by side (up to ${config.tasksMax} at once): for several independent asks, call this once per ask in the same turn, even while other tasks are running.`,
       {
         title: z.string().min(1).describe("A short spoken name in plain words, starting with 'the' (no paths or symbols), that he'll recognize when he hears it: 'the cottage pricing research', 'the promos bug fix'"),
         instructions: z.string().min(1).describe("Everything it needs: the goal, where to look, what to make and where, and what done looks like"),
@@ -285,7 +286,7 @@ export function lifeTools() {
       async ({ title, instructions, project }) =>
         guard(async () => {
           const t = await startTask({ title, instructions, project });
-          const when = t.status === "queued" ? " It starts when one of the tasks already running finishes." : "";
+          const when = t.status === "queued" ? ` ${config.tasksMax} are already running, so it starts on its own the moment one finishes; tell him that plainly.` : "";
           return `Started task ${t.id} (${t.title})${t.branch ? ` on the branch ${t.branch}` : ""}.${when} Tell him in one short sentence that you're on it; he'll hear when it's done.`;
         }),
     ),
