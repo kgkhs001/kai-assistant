@@ -171,7 +171,7 @@ export function jarvisTools() {
         return "Copied to clipboard.";
       }),
     ),
-    tool("frontmost_app", "Which app and window Krishna is looking at right now.", {}, async () =>
+    tool("frontmost_app", "Which app and window Krishna is looking at right now. In an editor, the window title names the open file and project (\"database-stack.ts — raser-backend\"): check it before explaining \"this file\".", {}, async () =>
       guard(async () => {
         const f = await mac.frontmostApp();
         return f.app ? `${f.app}${f.window ? " — " + f.window : ""}` : "Unknown.";

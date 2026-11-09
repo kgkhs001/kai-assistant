@@ -79,6 +79,17 @@ test("separate asks become separate background tasks that run side by side", asy
   assert.match(bg.description, /call this once per ask in the same turn/);
 });
 
+test("code walkthroughs: explain only the file he points at, and check which file is open first", async () => {
+  const p = personalPrompt();
+  assert.match(p, /Code walkthroughs/);
+  assert.match(p, /Explain only the file or lines he just named or pointed at, and only when he asks/);
+  assert.match(p, /never narrate, tour or pre-explain other files/);
+  assert.match(p, /call frontmost_app and read the file named in the editor's window title/);
+  assert.match(p, /never go by which file came up earlier in the conversation/);
+  const fa = jarvisTools().find((t) => (t as { name: string }).name === "frontmost_app") as { description: string };
+  assert.match(fa.description, /window title names the open file/);
+});
+
 test("projects: the scan finds repos (not node_modules), and spoken names resolve, including mishearings", async () => {
   const cache = await refreshScan(true);
   assert.ok(cache.repos.some((r) => r.path === kanhaDir));
