@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
-import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, warmUp, type ApprovalAnswer } from "./brain.js";
+import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
 import { ensureCompanies } from "./companies.js";
 import { dashboard } from "./dashboard.js";
@@ -29,9 +29,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(here, "..", "ui");
 
 export { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
-
-/** Prepended to spoken requests. The engine also drops any text Claude writes before a tool call. */
-const VOICE_NOTE = `[Voice. ${config.user} hears your reply spoken. Say the whole answer in plain spoken words, as long as it needs and no longer: never cut it short or offer the rest for later. No markdown, paths, URLs, commands, IDs or code read aloud (say list items in a sentence), and no preamble. Only speak after the work is done, except one very short heads-up ("One sec.") if it'll take more than a few seconds. Anything over a minute, or more than a quick step while he's working, goes to background_task. If a step needs his approval, just call the tool; he'll be asked.]`;
 
 /**
  * Voice: carry on the spoken thread only if it was used in the last couple of hours (JARVIS_VOICE_THREAD_HOURS).
@@ -239,7 +236,7 @@ export function startServer(port = config.port): http.Server {
         const r = route(prompt, { voice });
         const asked = effortOf(body.effort);
         const effort = asked ?? r.effort;
-        const fullPrompt = voice ? `${VOICE_NOTE}\n\n${prompt}` : prompt;
+        const fullPrompt = voice ? `${voiceNote()}\n\n${prompt}` : prompt;
 
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
