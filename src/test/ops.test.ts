@@ -37,7 +37,7 @@ ensureHome();
 fs.writeFileSync(paths.projects, JSON.stringify({ projects: { kai: { name: "Kai", aliases: ["kai"], path: selfDir, description: "x" } } }));
 const { ensurePersonalFiles, profilePrompt, personalPrompt } = await import("../personal.js");
 ensurePersonalFiles();
-const { TurnFilter, systemPrompt, taskReport } = await import("../brain.js");
+const { TurnFilter, systemPrompt, taskReport, voiceNote, localSystemPrompt } = await import("../brain.js");
 const { companies, envFileValue, findCompany, ensureCompanies, companyOfProject } = await import("../companies.js");
 ensureCompanies();
 const { openEnvelope, siteStatus } = await import("../sources.js");
@@ -64,9 +64,10 @@ after(() => {
 
 // ---------------------------------------------------------------- how it talks
 
-test("replies are given whole: no length cap, no 'there's more'", () => {
+test("replies cover everything asked, with no hard cut-off and no 'there's more'", () => {
   const p = systemPrompt();
-  assert.match(p, /complete answer in one go/);
+  assert.match(p, /Short still covers everything he asked about/);
+  assert.match(p, /If he asked for a list, every item/);
   assert.match(p, /there's more/); // named as banned
   assert.doesNotMatch(p, /one sentence, two at most/i);
   assert.doesNotMatch(p, /under four lines/i);
@@ -108,13 +109,29 @@ test("an engine that never stamps keeps the old behavior", () => {
 
 test("the prompt demands complete answers without filler, and outcomes, and doesn't teach Kai to dodge safety", () => {
   const p = systemPrompt();
-  assert.match(p, /## The whole answer, no filler/);
+  assert.match(p, /## Short first, then stop/);
   assert.match(p, /Never answer with what you can't do/);
   assert.match(p, /## Assume/);
   assert.match(p, /Never hunt for a sneakier way/);
   assert.match(p, /Needs your yes/);
   assert.match(p, /Never end by offering/);
   assert.ok(!/\bButler\b/i.test(p.split("##")[1]));
+});
+
+test("every reply is held to a short length, not just deploy turns: outcome, the one decision, detail to a file", () => {
+  const p = systemPrompt();
+  const style = p.split("## Short first, then stop")[1].split("\n## ")[0];
+  assert.match(style, /Lead with the outcome, then the one thing he has to decide/);
+  assert.match(style, /under about 60 words/);
+  assert.match(style, /details are in the file/);
+  assert.ok(!/\bdeploys?\b/i.test(style), "the length rule must not be scoped to deploys");
+  // The old wording told Kai to run as long as it liked, which is what made replies run 150-340 words.
+  for (const t of [p, voiceNote(), localSystemPrompt()]) {
+    assert.ok(!/as long as it (actually )?needs/i.test(t));
+    assert.ok(!/never cut it short|nothing held back/i.test(t));
+  }
+  assert.match(voiceNote(), /^\[Voice\./);
+  assert.match(voiceNote(), /under 60 words/);
 });
 
 test("the profile shapes behaviour and carries nothing private about anyone", () => {
