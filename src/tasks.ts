@@ -13,9 +13,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { resolveApproval, waitForApproval } from "./approvals.js";
 import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
+import { companyEnv, companyOfProject, type Company } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { notify } from "./mac.js";
-import { findProject, tildify } from "./projects.js";
+import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 
@@ -43,6 +44,9 @@ export type Task = {
   cwd?: string;
   branch?: string;
   base?: string;
+  /** What the copy was cut from ("ggcweb/main"), and the branch his checkout was on. */
+  baseRef?: string;
+  checkout?: string;
   /** Waiting for his okay on this. */
   approval?: { id: string; summary: string };
   costUsd?: number;
@@ -130,9 +134,37 @@ export function initTasks(): void {
   if (changed || before !== s.notices.length) save();
 }
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", ["-C", cwd, ...args], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const { stdout } = await run("git", ["-C", cwd, ...args], { timeout: 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" } });
   return stdout.trim();
+}
+
+/**
+ * Where a task's copy starts: the latest default branch on the company's remote, fetched fresh, not whatever
+ * his checkout happens to be on (that can be a feature branch weeks behind main). No remote, or Kai's own code
+ * (repairs are rebased onto and merged into his checkout): his HEAD.
+ */
+export async function taskBase(repo: string, company?: Company | null): Promise<{ sha: string; ref: string }> {
+  const local = async () => ({ sha: await git(repo, ["rev-parse", "HEAD"]), ref: "HEAD" });
+  if (isSelfRepo(repo)) return local();
+  const remotes = (await git(repo, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+  if (!remotes.length) return local();
+  const urls = await Promise.all(remotes.map(async (r) => [r, (await git(repo, ["remote", "get-url", r]).catch(() => "")).toLowerCase()] as const));
+  const gh = company?.github;
+  const owner = gh?.account.toLowerCase();
+  const remote =
+    (gh && urls.find(([, u]) => gh.repos.some((s) => u.replace(/\.git$/, "").endsWith(`/${s.toLowerCase()}`) || u.replace(/\.git$/, "").endsWith(`:${s.toLowerCase()}`)))?.[0]) ??
+    (owner && urls.find(([, u]) => u.includes(`/${owner}/`) || u.includes(`:${owner}/`))?.[0]) ??
+    (remotes.includes("origin") ? "origin" : remotes[0]);
+  // The company's own GitHub login for this one command (as `kai as <company>` does), so a private repo fetches.
+  const env = { ...projectEnv(), ...(company ? await companyEnv(company).catch(() => ({})) : {}) };
+  await git(repo, ["fetch", "--quiet", "--no-tags", remote], env).catch((e) => log("task fetch", remote, e instanceof Error ? e.message.split("\n")[0] : String(e)));
+  const head = await git(repo, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`]).catch(() => "");
+  for (const ref of [head, `${remote}/main`, `${remote}/master`].filter(Boolean)) {
+    const sha = await git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "");
+    if (sha) return { sha, ref };
+  }
+  return local();
 }
 
 /** Is this ~/Developer/jarvis, the assistant's own code? */
@@ -152,7 +184,10 @@ export async function startTask(input: { title?: string; instructions: string; p
     task.repo = p.path;
     if (fs.existsSync(path.join(p.path, ".git"))) {
       // A copy of the repo on its own branch: the task's work never touches his checkout.
-      task.base = await git(p.path, ["rev-parse", "HEAD"]);
+      const base = await taskBase(p.path, companyOfProject(p.key));
+      task.base = base.sha;
+      task.baseRef = base.ref;
+      task.checkout = (await git(p.path, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")) || undefined;
       task.branch = `kairo/${slug(title)}-${task.id}`;
       task.cwd = path.join(paths.worktrees, `${p.key}-${task.id}`);
       // (If the task list was ever reset, an old branch or copy may already have this name.)
@@ -289,9 +324,18 @@ async function execute(task: Task): Promise<void> {
 }
 
 /** What a background task is told on top of what he asked. */
+/** What the copy started from, so the task can sanity-check it's reading current code. */
+function baseNote(t: Task): string {
+  if (!t.base) return "";
+  const at = t.base.slice(0, 8);
+  if (!t.baseRef || t.baseRef === "HEAD") return ` It starts from his checkout${t.checkout && t.checkout !== "HEAD" ? ` (branch ${t.checkout})` : ""} at ${at}.`;
+  const his = t.checkout && t.checkout !== "HEAD" ? ` His checkout is on ${t.checkout}; that isn't where this copy started.` : "";
+  return ` It starts from ${t.baseRef} at ${at}, fetched just now (the latest merged code).${his}`;
+}
+
 function taskPrompt(t: Task): string {
   const code = t.cwd
-    ? `\n- You're working in a separate copy of ${t.project} (a git worktree on the branch ${t.branch}). His own checkout at ${tildify(t.repo ?? "")} is off-limits: change nothing there. Commit your work on this branch with clear messages. The copy has no node_modules or build output: install or build here if you need to run anything.`
+    ? `\n- You're working in a separate copy of ${t.project} (a git worktree on the branch ${t.branch}). His own checkout at ${tildify(t.repo ?? "")} is off-limits: change nothing there. Commit your work on this branch with clear messages. The copy has no node_modules or build output: install or build here if you need to run anything.${baseNote(t)}`
     : t.repo
       ? `\n- ${t.project} isn't a git repo, so don't change its files: write what you'd change as a patch file in ${tildify(config.taskOutputDir)}.`
       : "";
