@@ -33,7 +33,7 @@ const curated = JSON.parse(JSON.stringify(PROJECTS_TEMPLATE)) as typeof PROJECTS
 for (const p of Object.values(curated.projects) as { path?: string }[]) if (p.path) p.path = p.path.replace("~/Developer", dev);
 fs.writeFileSync(paths.projects, JSON.stringify(curated));
 
-const { startTask, listTasks, findTask, cancelTask, taskResult, pendingNotices, ackNotice, initTasks, taskCounts } = await import("../tasks.js");
+const { startTask, listTasks, findTask, cancelTask, taskResult, pendingNotices, ackNotice, initTasks, taskCounts, taskBase } = await import("../tasks.js");
 const { resolveApproval, pendingApprovals } = await import("../approvals.js");
 const { stealsFocus, grabsScreen, BACKGROUND_OFF, ALWAYS_ALLOW, activity } = await import("../permissions.js");
 const { jarvisTools } = await import("../tools.js");
@@ -172,6 +172,40 @@ test("an old branch with the same name is left alone", async () => {
   assert.equal(t.id, next);
   assert.match(t.branch ?? "", new RegExp(`^kairo/menu-update-${next}-[0-9a-f]{4}$`), "a fresh name instead");
   assert.ok(t.cwd && fs.existsSync(path.join(t.cwd, "README.md")));
+  await until("an answer or a question", () => ["done", "waiting"].includes(task(t.id).status));
+  if (task(t.id).status === "waiting") resolveApproval(task(t.id).approval!.id, true);
+  await until("done", () => task(t.id).status === "done");
+  for (const x of pendingNotices()) ackNotice(x.id);
+});
+
+test("a code task starts from the latest main on the company's remote, not his stale local branch", async () => {
+  const k = (...a: string[]) => execFileSync("git", ["-C", kanhaDir, "-c", "user.email=k@example.com", "-c", "user.name=K", ...a]).toString().trim();
+  // No remote: his HEAD is all there is.
+  assert.deepEqual(await taskBase(kanhaDir), { sha: k("rev-parse", "HEAD"), ref: "HEAD" });
+  // A fork (origin) and the company's repo (ggcweb), where twenty PRs got merged since he branched off.
+  const fork = path.join(home, "remotes/kgkhs001/reservation.git");
+  const upstream = path.join(home, "remotes/ggcweb/Kanha.git");
+  for (const r of [fork, upstream]) execFileSync("git", ["init", "-q", "--bare", "-b", "main", r]);
+  k("remote", "add", "origin", fork);
+  k("remote", "add", "ggcweb", upstream);
+  k("push", "-q", "origin", "main");
+  fs.writeFileSync(path.join(kanhaDir, "README.md"), "# kanha\nmerged on GitHub\n");
+  k("commit", "-q", "-am", "merged PRs");
+  k("push", "-q", "ggcweb", "main");
+  const latest = k("rev-parse", "HEAD");
+  k("checkout", "-q", "-b", "channex-auto-onboarding", "HEAD~1");
+  fs.writeFileSync(path.join(kanhaDir, "local.txt"), "his work in progress\n");
+  k("add", ".");
+  k("commit", "-q", "-m", "wip");
+  k("update-ref", "-d", "refs/remotes/ggcweb/main"); // (his checkout hasn't fetched it yet)
+
+  const t = await startTask({ title: "the channex audit", instructions: "Audit the Channex sync.", project: "kanha" });
+  assert.equal(t.base, latest, "cut from the remote's main, fetched fresh");
+  assert.equal(t.baseRef, "ggcweb/main", "the company's repo, not his fork");
+  assert.equal(t.checkout, "channex-auto-onboarding");
+  assert.match(fs.readFileSync(path.join(t.cwd!, "README.md"), "utf8"), /merged on GitHub/);
+  assert.ok(!fs.existsSync(path.join(t.cwd!, "local.txt")), "none of his local branch");
+  assert.equal(k("rev-parse", "--abbrev-ref", "HEAD"), "channex-auto-onboarding", "his checkout untouched");
   await until("an answer or a question", () => ["done", "waiting"].includes(task(t.id).status));
   if (task(t.id).status === "waiting") resolveApproval(task(t.id).approval!.id, true);
   await until("done", () => task(t.id).status === "done");
