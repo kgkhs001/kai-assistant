@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { gate } from "./policy.js";
 import { config } from "./config.js";
 import { fitness, SESSIONS } from "./fitness.js";
 import { JOB_STATUSES, jobs } from "./jobs.js";
@@ -71,11 +72,12 @@ export async function findFiles(query: string, kind = "any", folder?: string, li
 export function lifeTools() {
   const deploy = tool(
     "project_deploy",
-    "Deploy one of Krishna's projects to production with its configured deploy command (e.g. the Merrill Farm Inn site: build + rsync to SiteGround). Runs in a Terminal window and waits for it to finish. He is always asked first.",
+    "Deploy one of Krishna's projects to production with its configured deploy command (e.g. the Merrill Farm Inn site: build + rsync to SiteGround). Runs in a Terminal window and waits for it to finish. Check it's live afterwards.",
     { project: z.string().min(1) },
     async ({ project }) => guard(() => deployProject(project)),
   );
-  (deploy as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
+  // Only at the level where a deploy waits for his yes.
+  if (gate("mcp__jarvis__project_deploy", {})) (deploy as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
 
   return [
     // ---- projects ----
@@ -277,17 +279,20 @@ export function lifeTools() {
     // ---- background tasks ----
     tool(
       "background_task",
-      `Start a task that runs in the background while he keeps working: research, drafts and reports, going through files, email or his projects, code changes, anything that takes more than a minute. It works on its own and can't ask him questions, so give it complete instructions. It can't use the screen, mouse or keyboard. For work on one of his code projects, set project: it works in a separate copy on its own branch, never in his checkout. Returns at once; he's told when it's done (or if it needs his okay). Tasks run side by side (up to ${config.tasksMax} at once): for several independent asks, call this once per ask in the same turn, even while other tasks are running.`,
+      `Start a task that runs in the background while he keeps working: research, drafts and reports, going through files, email or his projects, code changes, anything that takes more than a minute. It works on its own and can't ask him questions, so give it complete instructions. It can't use the screen, mouse or keyboard. For work on one of his code projects, set project: it works in a separate copy on its own branch, never in his checkout. Returns at once; he's told when it's done. It never sits waiting for him: a step that needs his yes is parked and the rest gets finished. Tasks run side by side (up to ${config.tasksMax} at once): for several independent asks, call this once per ask in the same turn, even while other tasks are running. Every task lands in a thread (a number and name he can refer to); a follow-up to earlier work goes in that work's thread.`,
       {
         title: z.string().min(1).describe("A short spoken name in plain words, starting with 'the' (no paths or symbols), that he'll recognize when he hears it: 'the cottage pricing research', 'the promos bug fix'"),
-        instructions: z.string().min(1).describe("Everything it needs: the goal, where to look, what to make and where, and what done looks like"),
+        instructions: z.string().min(1).describe("Everything it needs: the goal, where to look, what to make and where, and what done looks like. For a follow-up, name the earlier task (\"task 340\") so the two are linked"),
         project: z.string().optional().describe("For code work: one of his projects, by name or the way he says it"),
+        thread: z.string().optional().describe("For a follow-up: the thread it continues (its number, or words from its name). Leave out for new work"),
+        cleared_money: z.string().max(300).optional().describe("Only if he said yes to it in this conversation: the exact money step he okayed (\"refund $149 to the Expedia guest on booking X\"), so the task doesn't stop for it"),
+        cleared_delete: z.string().max(300).optional().describe("Only if he said yes to it in this conversation: exactly what he okayed deleting"),
       },
-      async ({ title, instructions, project }) =>
+      async ({ title, instructions, project, thread, cleared_money, cleared_delete }) =>
         guard(async () => {
-          const t = await startTask({ title, instructions, project });
+          const t = await startTask({ title, instructions, project, thread, cleared: { money: cleared_money || undefined, delete: cleared_delete || undefined } });
           const when = t.status === "queued" ? ` ${config.tasksMax} are already running, so it starts on its own the moment one finishes; tell him that plainly.` : "";
-          return `Started task ${t.id} (${t.title})${t.branch ? ` on the branch ${t.branch}` : ""}.${when} Tell him in one short sentence that you're on it; he'll hear when it's done.`;
+          return `Started task ${t.id} (${t.title}) in thread ${t.thread ?? "?"}${t.branch ? `, on the branch ${t.branch}` : ""}.${when} Tell him in one short sentence that you're on it, with the thread number; he'll hear when it's done.`;
         }),
     ),
     tool("tasks_list", "His background tasks: what's running and what it's doing, what's waiting for his okay, and what finished today.", {}, async () =>

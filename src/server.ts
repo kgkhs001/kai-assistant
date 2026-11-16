@@ -6,7 +6,10 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
+import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.js";
+import { awayState, lookSeq } from "./away.js";
+import { allowBlocked, askThread, board, recentShows, threadDetail } from "./board.js";
+import { renameThread } from "./threads.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
 import { ensureCompanies } from "./companies.js";
@@ -23,12 +26,13 @@ import { presence } from "./presence.js";
 import { route } from "./router.js";
 import { prewarmTts, speculate, speech, ttsEnabled, VOICE_LIST } from "./tts.js";
 import { clearSession, getSession, recentSessions, touchSession } from "./sessions.js";
-import { ackNotice, cancelTask, initTasks, pendingNotices, startTask, taskCounts, tasksForApi } from "./tasks.js";
+import { ackNotice, cancelTask, comeBack, goAway, initTasks, pendingNotices, startTask, taskCounts, tasksForApi, watchForReturn } from "./tasks.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(here, "..", "ui");
 
 export { pendingApprovals, resolveApproval, waitForApproval } from "./approvals.js";
+
 
 /**
  * Voice: carry on the spoken thread only if it was used in the last couple of hours (JARVIS_VOICE_THREAD_HOURS).
@@ -94,6 +98,8 @@ export async function status() {
     voice: ttsEnabled() ? config.tts.voice : "system",
     hands: await controlStatus(),
     permissions: config.brain === "claude" ? config.permissions : "smart",
+    autonomy: config.autonomy,
+    away: awayState().on,
     permissionModeInEffect: permissionModeInEffect() || null,
     pending: pendingApprovals().length,
     tasks: taskCounts(),
@@ -120,6 +126,7 @@ export function startServer(port = config.port): http.Server {
   ensurePersonalFiles();
   ensureCompanies();
   initTasks();
+  watchForReturn();
   const server = http.createServer(async (req, res) => {
     try {
       if (!isLocal(req)) return json(res, 403, { error: `${config.name} only answers to this Mac.` });
@@ -130,11 +137,44 @@ export function startServer(port = config.port): http.Server {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(fs.readFileSync(path.join(UI_DIR, "index.html")));
       }
-      if (req.method === "GET" && (p === "/dash" || p === "/dash.html")) {
+      // The board: threads side by side. (/dash is the old address; the voice app and bookmarks still use it.)
+      if (req.method === "GET" && (p === "/board" || p === "/dash" || p === "/dash.html")) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(fs.readFileSync(path.join(UI_DIR, "board.html")));
+      }
+      // Everything else that used to be on the dashboard: every company's tickets, Kai's own health, what it learned.
+      if (req.method === "GET" && p === "/more") {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(fs.readFileSync(path.join(UI_DIR, "dash.html")));
       }
       if (req.method === "GET" && p === "/api/dashboard") return json(res, 200, dashboard());
+      if (req.method === "GET" && p === "/api/board") return json(res, 200, board());
+      if (req.method === "GET" && p === "/api/look") return json(res, 200, { seq: lookSeq() });
+      if (req.method === "GET" && p === "/api/shows") return json(res, 200, recentShows(20));
+      const th = /^\/api\/threads\/(\d+)(\/ask|\/rename)?$/.exec(p);
+      if (th && req.method === "GET" && !th[2]) {
+        const d = threadDetail(Number(th[1]));
+        return d ? json(res, 200, d) : json(res, 404, { error: "no such thread" });
+      }
+      if (th && req.method === "POST" && th[2] === "/ask") {
+        const body = await readBody(req);
+        return json(res, 200, { answer: await askThread(Number(th[1]), String(body.question ?? "")) });
+      }
+      if (th && req.method === "POST" && th[2] === "/rename") {
+        const body = await readBody(req);
+        const t = renameThread(Number(th[1]), String(body.name ?? ""));
+        return t ? json(res, 200, { ok: true, name: t.name }) : json(res, 400, { error: "couldn't rename it" });
+      }
+      if (req.method === "POST" && p === "/api/blocked/allow") {
+        const body = await readBody(req);
+        return json(res, 200, { rule: allowBlocked(String(body.id ?? ""), typeof body.sentence === "string" ? body.sentence : undefined) });
+      }
+      if (req.method === "POST" && p === "/api/away") {
+        const body = await readBody(req);
+        if (body.on === true) return json(res, 200, { text: goAway(typeof body.note === "string" ? body.note : undefined), away: true });
+        const d = comeBack();
+        return json(res, 200, { text: d?.text ?? "You weren't marked as away.", away: false });
+      }
       if (req.method === "POST" && p === "/api/checks/run") {
         const body = await readBody(req);
         await runMonitors({ force: true, only: typeof body.only === "string" ? body.only : undefined });
@@ -217,7 +257,8 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "POST" && p === "/api/approve") {
         const body = await readBody(req);
         const answer: ApprovalAnswer = body.approve === true ? (body.always === true ? "always" : true) : false;
-        const ok = resolveApproval(String(body.id ?? ""), answer);
+        // A live question, or a parked step ("parked:<id>"): the same buttons answer both.
+        const ok = await answerApproval(String(body.id ?? ""), answer);
         return json(res, ok ? 200 : 404, { ok });
       }
 

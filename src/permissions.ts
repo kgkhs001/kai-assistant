@@ -5,10 +5,12 @@
 //   - the tools that never need review (ALWAYS_ALLOW),
 //   - catastrophic shell commands that are refused outright (isCatastrophic, enforced by a hook),
 //   - rules Krishna made by answering "always" (remembered in jarvis.permissions.json).
+// What still waits for his yes (money, deleting data, and whatever his level adds) is decided in policy.ts.
 // Local brain (no auto mode): smartDecide() plays the classifier's role with simple rules.
 
 import fs from "node:fs";
-import { paths } from "./config.js";
+import { config, paths } from "./config.js";
+import { alwaysAsk, gate, runnable, type Gate } from "./policy.js";
 
 export type Decision = "allow" | "ask" | "deny";
 
@@ -75,6 +77,15 @@ export const ALWAYS_ALLOW: string[] = [
     "tasks_list",
     "tasks_result",
     "tasks_cancel",
+    // Threads (the history of every ask), pictures for him, away mode, and the list of steps parked for his yes.
+    // parked_answer only passes on what he said; the step itself still runs through the gate.
+    "threads_list",
+    "thread_history",
+    "thread_rename",
+    "show",
+    "away_mode",
+    "parked_list",
+    "parked_answer",
     // Running the businesses: all reads, or bookkeeping in ~/.jarvis. These tools hold the credentials themselves, so
     // the model gets results rather than keys. Nothing here can send, pay, push or merge.
     "status_board",
@@ -139,7 +150,18 @@ export const BACKGROUND_OFF: string[] = [
   "tv",
   "audio_route",
   "bluetooth_connect",
+  // Only the conversation he's in speaks for him: a task can't say he's away, or answer for him.
+  "away_mode",
+  "parked_answer",
 ].map((n) => `mcp__jarvis__${n}`);
+
+/** Tools his level lets run without a question (they'd otherwise go to review). */
+export function levelAllowed(level = config.autonomy): string[] {
+  const out: string[] = [];
+  if (level !== "careful") out.push("mcp__jarvis__project_deploy", "mcp__jarvis__self_apply");
+  if (level === "money") out.push("mcp__jarvis__send_imessage");
+  return out;
+}
 
 /** A shell command that would bring an app to the front or press keys (background tasks must not). */
 export function stealsFocus(command: string): boolean {
@@ -156,23 +178,24 @@ export function grabsScreen(script: string): boolean {
   return /\bactivate\b|\bkeystroke\b|\bkey code\b|\bclick\b|set frontmost\b/i.test(script);
 }
 
-/** Tools that always ask Krishna first, no matter what (they speak for him). */
-export const ALWAYS_ASK: string[] = ["mcp__jarvis__send_imessage", "mcp__jarvis__project_deploy", "mcp__jarvis__self_apply"];
+/** Tools that always put a question to Krishna at his level (policy.ts). At "money": none; money and deletion are caught by what they do. */
+export const ALWAYS_ASK: string[] = alwaysAsk();
 
+/** Only what wrecks the Mac. Everything else is his call, or the safety check's. */
 const CATASTROPHIC: RegExp[] = [
   /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\s+("?(\/|~|\$HOME)"?\/?\*?)(\s|$)/, // rm -rf / ~ $HOME
-  /\bsudo\b/,
   /\bmkfs\b|\bdiskutil\s+(erase|partition|reformat|zerodisk|secureerase)/i,
   /\bdd\s+if=.*\bof=\/dev\//,
-  /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/, // download | shell
   /:\(\)\s*\{\s*:\|:&\s*\};:/, // fork bomb
-  /\bkillall\s+(Finder|WindowServer|loginwindow|Dock)\b/,
+  /\bkillall\s+(WindowServer|loginwindow)\b/,
   /\bdefaults\s+(write|delete)\s+com\.apple\.security/i,
   /\bcsrutil\b|\bspctl\s+--master-disable/i,
 ];
 
 /** Things the local brain should confirm first (auto mode handles these for the Claude brain). */
 const RISKY_BASH: RegExp[] = [
+  /(^|[;&|]\s*)sudo\s/,
+  /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/, // download | shell
   /(^|[;&|]\s*)(rm|rmdir|unlink|shred|srm)\s/,
   /(^|[;&|]\s*)(kill|killall|pkill)\s/,
   /(^|[;&|]\s*)(shutdown|reboot|halt)\b/,
@@ -185,24 +208,50 @@ const RISKY_BASH: RegExp[] = [
   /\bchmod\s+-R\b|\bchown\s+-R\b/,
 ];
 
+/**
+ * Would this wreck the Mac? Judged on what the command actually runs here: a word inside a file it's writing, a
+ * quoted string, or a command meant for a container doesn't count.
+ */
 export function isCatastrophic(command: string): boolean {
-  return CATASTROPHIC.some((re) => re.test(command));
+  const bare = runnable(command);
+  return CATASTROPHIC.some((re) => re.test(bare));
 }
 
-export function smartDecide(toolName: string, input: Record<string, unknown>): Decision {
-  if (ALWAYS_ASK.includes(toolName)) return "ask";
+/** What an approval question says for a gated action ("Okay to …?"). */
+export function gateSummary(g: Gate, toolName: string, input: Record<string, unknown>): string {
+  switch (g.kind) {
+    case "money":
+      return `move money: ${g.why}`;
+    case "delete":
+      return /^(delete|reset|drop|truncate)/.test(g.why) ? g.why : `delete data: ${g.why}`;
+    default:
+      return summarize(toolName, input);
+  }
+}
+
+/** Asked at every level when there's no safety classifier to judge them. */
+const RISKY_ALWAYS: RegExp[] = [/(^|[;&|]\s*)sudo\s/, /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/, /(^|[;&|]\s*)(shutdown|reboot|halt)\b/];
+
+/**
+ * The stand-in for the safety classifier (local brain, or auto mode unavailable). What needs his yes at his level
+ * asks; at "careful" so does anything hard to undo; the rest runs.
+ */
+export function smartDecide(toolName: string, input: Record<string, unknown>, level = config.autonomy): Decision {
+  if (toolName === "Bash" && isCatastrophic(String(input.command ?? ""))) return "deny";
+  if (alwaysAsk(level).includes(toolName) || gate(toolName, input, { level })) return "ask";
   if (toolName === "NotebookEdit") return "deny";
+  const careful = level === "careful";
   if (toolName === "Bash") {
     const cmd = String(input.command ?? "");
     if (isCatastrophic(cmd)) return "deny";
-    if (RISKY_BASH.some((re) => re.test(cmd))) return "ask";
+    if ((careful ? RISKY_BASH : RISKY_ALWAYS).some((re) => re.test(cmd))) return "ask";
     return "allow";
   }
   if (toolName === "mcp__jarvis__applescript") {
     const script = String(input.script ?? "");
-    return /\b(send|delete|empty trash|do shell script|quit)\b/i.test(script) ? "ask" : "allow";
+    return careful && /\b(send|delete|empty trash|do shell script|quit)\b/i.test(script) ? "ask" : "allow";
   }
-  if (toolName === "mcp__jarvis__memory_forget") return "ask";
+  if (toolName === "mcp__jarvis__memory_forget") return careful ? "ask" : "allow";
   return "allow";
 }
 
@@ -224,7 +273,8 @@ export function rememberedRules(): string[] {
 
 /** Turn an approved action into a reusable allow rule, e.g. "git push origin main" -> "Bash(git push *)". */
 export function ruleFor(toolName: string, input: Record<string, unknown>): string | null {
-  if (ALWAYS_ASK.includes(toolName)) return null;
+  // Never a standing rule for what must be asked each time: money, deleting data, a question meant for him.
+  if (ALWAYS_ASK.includes(toolName) || toolName === "AskUserQuestion" || gate(toolName, input)) return null;
   if (toolName === "Bash") {
     const words = String(input.command ?? "").trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) return null;
@@ -482,6 +532,19 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
       return "Reading the report…";
     case "tasks_cancel":
       return "Stopping the task…";
+    case "threads_list":
+    case "thread_history":
+      return "Reading the thread…";
+    case "thread_rename":
+      return "Renaming the thread…";
+    case "show":
+      return "Drawing it…";
+    case "away_mode":
+      return "Noting that…";
+    case "parked_list":
+      return "Checking what's waiting for you…";
+    case "parked_answer":
+      return "Passing that on…";
     case "compose_email":
       return "Drafting the email…";
     case "notify":

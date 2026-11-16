@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#06091a">
+<meta name="theme-color" content="#050505">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<title>Kai</title>
+<title>Kai: everything else</title>
 <style>
   /* The voice pill's colours, meaning the same things: amber working, pink needs an okay, teal listening, red broken. */
+  /* The second page: everything that came off the board. Same panel, same colours. */
   :root {
-    --ink: #06091a; --ink2: #0b1230;
-    --glass: rgba(20, 28, 62, .55); --glass-hi: rgba(32, 42, 84, .6);
-    --edge: rgba(255, 255, 255, .08); --edge-hi: rgba(255, 255, 255, .16);
-    --text: #f4f1e8; --dim: #a3acc6; --faint: #6d7692;
-    --teal: #3fd0c9; --gold: #e8c670; --amber: #f2b33d; --pink: #ed6996; --ok: #4cc38a; --bad: #ff5f5f;
-    --aura: var(--teal);
+    --ink: #050505; --ink2: #050505;
+    --glass: #111416; --glass-hi: #1a1e21;
+    --edge: #2c3236; --edge-hi: #3a4146;
+    --text: #f2ead8; --dim: #a59c88; --faint: #6f695c;
+    --teal: #2ee59d; --gold: #ffa31a; --amber: #ffa31a; --pink: #ff3b2f; --ok: #2ee59d; --bad: #ff3b2f;
+    --aura: var(--amber);
     --mono: ui-monospace, "SF Mono", Menlo, monospace;
   }
   body[data-mood="working"] { --aura: var(--amber); }
@@ -25,10 +26,15 @@
   html { background: var(--ink); }
   body {
     margin: 0; min-height: 100dvh; color: var(--text);
-    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    font: 14px/1.5 "Hiragino Sans", "Hiragino Kaku Gothic ProN", -apple-system, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
-    background: linear-gradient(180deg, var(--ink2), var(--ink) 480px) no-repeat;
+    background: var(--ink);
   }
+  .aura { display: none; }
+  section { border-radius: 0 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .btn { border-radius: 0 !important; }
+  h1 { font-size: clamp(24px, 4vw, 34px) !important; letter-spacing: 0 !important; }
+  header { border-bottom: 2px solid var(--amber); padding-bottom: 16px; }
   /* The room takes the colour of how things are going. */
   .aura {
     position: fixed; inset: -30vh -10vw auto -10vw; height: 80vh; pointer-events: none; z-index: 0;
@@ -101,7 +107,7 @@
     </div>
     <div class="actions">
       <button class="btn" id="run">Check now</button>
-      <a class="btn" href="/">Talk</a>
+      <a class="btn" href="/board">Back to the board</a>
     </div>
   </header>
   <main>

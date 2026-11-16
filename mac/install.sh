@@ -312,7 +312,7 @@ elif command -v swiftc >/dev/null 2>&1; then
   NEWBIN="$(mktemp -d)/Jarvis"
   if swiftc -O -swift-version 5 -parse-as-library \
        -framework Cocoa -framework SwiftUI -framework Speech -framework AVFoundation -framework Carbon \
-       -framework ApplicationServices -framework Network -framework ImageIO -framework CoreAudio \
+       -framework ApplicationServices -framework Network -framework ImageIO -framework CoreAudio -framework WebKit \
        "$ROOT"/mac/JarvisVoice/*.swift -o "$NEWBIN" 2>"$JHOME/logs/voice-build.log" && mv -f "$NEWBIN" "$APPBIN"; then
     cp "$ROOT/mac/JarvisVoice/Info.plist" "$APP/Contents/Info.plist"
     plutil -replace CFBundleName -string "$NAME" "$APP/Contents/Info.plist"
@@ -409,7 +409,7 @@ cat <<EOF
                     that opens; if it offers "Quit & Reopen", click it).
                   The first time $NAME controls an app (Music, Safari, Messages…), click OK once.
                   Anything $NAME still asks about, answer "yes", "no" or "always".
-  Dashboard:      push the mouse against the right edge of the screen, or http://localhost:4141/dash
+  Board:          push the mouse against the right edge of the screen, or http://localhost:4141/board
   Menu bar:       the icon: talk, listening mode, keep the pill on screen, the dashboard, new topic…
   Update:         $LOWER update (after editing ~/Developer/jarvis, or to rebuild everything)
   If you'd rather type: http://localhost:$PORT   ·   Terminal: $LOWER "what's due this week"

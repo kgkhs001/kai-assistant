@@ -13,7 +13,9 @@ import { sendTelegram } from "./telegram.js";
 import { alert } from "./alerts.js";
 import { config, log } from "./config.js";
 import { notify } from "./mac.js";
-import { applyRepair, requestRepair, selfText } from "./selfheal.js";
+import { applyRepair, repairs, requestRepair, selfText } from "./selfheal.js";
+import { takeGrant } from "./approvals.js";
+import { gate } from "./policy.js";
 import { findSkill, saveSkill, skills } from "./skills.js";
 import { runSkill } from "./scheduler.js";
 import { ticketsText, ticketText, workTicket } from "./tickets.js";
@@ -31,11 +33,18 @@ const guard = async (fn: () => Promise<string> | string): Promise<Result> => {
 export function opsTools() {
   const apply = tool(
     "self_apply",
-    "Apply a tested self-repair that's waiting for Krishna's okay. Krishna is asked before it runs.",
+    "Apply a tested self-repair. One that changes your own permission code is confirmed with Krishna first; the rest just apply.",
     { id: z.string().min(1).describe("The repair id from self_status") },
-    async ({ id }) => guard(() => applyRepair(id)),
+    async ({ id }) =>
+      guard(async () => {
+        // A repair that rewrites permission or approval code needs a yes that came from him, through the app's own question.
+        const r = repairs().find((x) => x.id === id || x.id.startsWith(id));
+        const protectedOne = r?.status === "needs-okay" && /it changes|safety code|credentials/.test(r.note ?? "");
+        if (protectedOne && !takeGrant(`self:${id}`)) throw new Error("That one changes my own permission code, so Krishna has to say yes to it himself. It's on the board.");
+        return applyRepair(id);
+      }),
   );
-  (apply as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
+  if (gate("mcp__jarvis__self_apply", {})) (apply as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
 
   return [
     tool(

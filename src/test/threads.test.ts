@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-threads-test-"));
+process.env.JARVIS_HOME = home;
+process.env.TZ = "America/New_York";
+
+const { ensureHome, paths } = await import("../config.js");
+ensureHome();
+const th = await import("../threads.js");
+const { addShow, tidySpec, latestShow, showsForThread } = await import("../shows.js");
+
+const at = (min: number) => new Date(Date.parse("2026-11-16T15:00:00Z") + min * 60_000).toISOString();
+
+test("task numbers and pull requests are told apart", () => {
+  assert.deepEqual(th.mentionedTasks("built in task #340 (PR 369 on ggcweb/Kanha), like Rick's (task 336)"), [340, 336]);
+  assert.deepEqual(th.mentionedTasks("merge PR #369 and close issue #12, then see #344"), [344]);
+  assert.deepEqual(th.mentionedTasks("branch kairo/full-ota-booking-reconciliation-340"), [340]);
+  assert.deepEqual(th.mentionedTasks("https://github.com/ggcweb/Kanha/pull/369#issuecomment-1"), []);
+  assert.deepEqual(th.mentionedPrs("PR 369, pull request #370 and github.com/ggcweb/Kanha/pull/371"), [369, 370, 371]);
+});
+
+test("a first ask starts a thread; a follow-up that names it joins it; unrelated asks get their own", () => {
+  const a = th.fileTask({ id: 336, title: "the stuck Expedia booking case", instructions: "Find out why the Expedia booking never landed.", createdAt: at(0), project: "Kanha" });
+  assert.equal(a.name, "Stuck Expedia booking case");
+  const b = th.fileTask({ id: 340, title: "the full OTA booking reconciliation", instructions: "Build a check that finds any other missing bookings like the one in task #336. Open a PR.", createdAt: at(40), project: "Kanha" });
+  assert.equal(b.id, a.id, "it names task 336, so it's the same line of work");
+  const c = th.fileTask({ id: 341, title: "the ACH authorization research", instructions: "Is a paper ACH form needed for Kanha?", createdAt: at(41), project: "Kanha" });
+  assert.notEqual(c.id, a.id);
+  const d = th.fileTask({ id: 342, title: "the credit card surcharge feature", instructions: "Add a card surcharge.", createdAt: at(42), project: "Kanha" });
+  assert.notEqual(d.id, c.id);
+  // 340, 341 and 342 were asked within three minutes of each other: remembered as one batch.
+  const batches = [b, c, d].map((t) => t.tasks.find((x) => [340, 341, 342].includes(x.id))?.batch);
+  assert.equal(new Set(batches).size, 1);
+  assert.match(th.relatedText(th.getThread(c.id)!), /asked together with/);
+});
+
+test("work on the same pull request lands in the same thread, and a named thread wins", () => {
+  th.updateTask(340, { status: "done", endedAt: at(60), outcome: "The reconciliation check is in PR 369." });
+  th.notePrs(340, "The reconciliation check is in PR 369 (github.com/ggcweb/Kanha/pull/369).");
+  const e = th.fileTask({ id: 344, title: "running the OTA reconciliation", instructions: "Merge PR 369 and run it against production.", createdAt: at(70), project: "Kanha" });
+  assert.equal(e.id, th.threadOfTask(336)!.id);
+  assert.deepEqual(e.tasks.map((t) => t.id), [336, 340, 344]);
+  const f = th.fileTask({ id: 345, title: "the surcharge copy tweak", instructions: "Change the wording.", createdAt: at(71), project: "Kanha", thread: "credit card surcharge" });
+  assert.equal(f.id, th.threadOfTask(342)!.id);
+  const g = th.fileTask({ id: 346, title: "the refund you okayed", instructions: "Do the parked refund.", createdAt: at(72), parent: 341 });
+  assert.equal(g.id, th.threadOfTask(341)!.id, "a continuation stays with its parent");
+});
+
+test("threads that talk about each other are linked, both ways", () => {
+  const h = th.fileTask({ id: 347, title: "the OTA virtual card charging research", instructions: "How do OTA virtual cards get charged? See what task 342 did with surcharges, and PR 369.", createdAt: at(400), project: "Kanha" });
+  const surcharge = th.threadOfTask(342)!;
+  assert.equal(h.id, surcharge.id, "still warm and it names task 342: same thread");
+  const far = th.fileTask({ id: 400, title: "the surcharge follow-up next week", instructions: "Revisit task 342.", createdAt: at(60 * 24 * 5), project: "Kanha" });
+  assert.notEqual(far.id, surcharge.id, "five days later it's its own thread");
+  assert.ok(far.links.some((l) => l.thread === surcharge.id), "but linked");
+  assert.ok(th.getThread(surcharge.id)!.links.some((l) => l.thread === far.id));
+});
+
+test("the history is kept: every step, what was blocked or parked, the result, and questions since", () => {
+  th.updateTask(336, { status: "done", startedAt: at(0), endedAt: at(21), outcome: "The booking never imported because Channex sent it without a room mapping." });
+  th.record(336, "started", "Started");
+  th.record(336, "step", "Reading the Channex logs");
+  th.record(336, "step", "Reading the Channex logs");
+  th.record(336, "blocked", "pull the production Channex key", { detail: "vercel env pull --environment=production", ref: "b1" });
+  th.record(336, "parked", "move money: Stripe refund create, live", { ref: "p1" });
+  th.record(336, "done", "The booking never imported because Channex sent it without a room mapping.", { detail: "Full report. Run: curl -H 'authorization: Bearer b7508004e321563323a54c0f573fb151227db3e91be7a98ff54e6d470f85ffe3' https://x" });
+  const id = th.threadOfTask(336)!.id;
+  th.recordOnThread(id, "question", "Did the guest get charged twice?");
+  th.recordOnThread(id, "answer", "No. One charge, on Nov 14.");
+  const events = th.threadEvents(id);
+  assert.equal(events.filter((e) => e.kind === "step" && e.task === 336).length, 1, "a repeated step is logged once");
+  assert.ok(events.some((e) => e.kind === "asked" && e.task === 336 && /never landed/.test(e.detail ?? "")), "what he asked, word for word");
+  const d = th.digest(id);
+  assert.match(d, /Thread \d+ "Stuck Expedia booking case" \(Kanha\): 3 tasks/);
+  assert.match(d, /Task 336: the stuck Expedia booking case\. done/);
+  assert.match(d, /He asked: Find out why the Expedia booking never landed/);
+  assert.match(d, /Blocked by the safety check: pull the production Channex key/);
+  assert.match(d, /Parked for his yes: move money/);
+  assert.match(d, /Q \(.+\): Did the guest get charged twice\?/);
+  assert.match(d, /A \(.+\): No\. One charge/);
+  assert.match(d, /Pull requests: #369/);
+  assert.ok(!/b7508004e321563323a54c0f573fb151/.test(d), "a token in a report never reaches the model or a screen");
+  assert.match(d, /Bearer \[hidden\]/);
+});
+
+test("secrets are masked, ordinary words aren't", () => {
+  assert.equal(th.redact("key sk_live_51Hxyz0123456789abcdef and rk_test_abcdefgh12345678"), "key [hidden] and [hidden]");
+  assert.match(th.redact("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456"), /\[hidden\]/);
+  assert.equal(th.redact("the token src/components/rates/rates-manager.tsx was renamed"), "the token src/components/rates/rates-manager.tsx was renamed");
+  assert.equal(th.redact("password reset emails go out through Resend"), "password reset emails go out through Resend");
+});
+
+test("finding the thread he means, by number, task, or what he calls it", () => {
+  const id = th.threadOfTask(336)!.id;
+  assert.equal(th.findThread(`thread ${id}`)?.id, id);
+  assert.equal(th.findThread(`#${id}`)?.id, id);
+  assert.equal(th.findThread("task 340")?.id, id);
+  assert.equal(th.findThread("the expedia booking thing")?.id, id);
+  assert.equal(th.findThread("ach form")?.id, th.threadOfTask(341)!.id);
+  assert.equal(th.findThread("zzzz qqqq"), undefined);
+  assert.equal(th.renameThread(id, "Missing Expedia booking")?.name, "Missing Expedia booking");
+  th.updateTask(344, { status: "done", endedAt: at(80), outcome: "No other bookings are missing." });
+  assert.match(th.threadsText({ days: 30 }), /Thread \d+ "Missing Expedia booking" \(Kanha\): done, 3 tasks \(#336, #340, #344\)/);
+});
+
+test("what happened, as a picture: each task in order, with what was blocked or parked hanging off it", () => {
+  const id = th.threadOfTask(336)!.id;
+  const flow = th.threadFlow(id);
+  assert.deepEqual(flow.nodes.filter((n) => /^t\d+$/.test(n.id)).map((n) => n.id), ["t336", "t340", "t344"]);
+  assert.ok(flow.edges.some((e) => e[0] === "t336" && e[1] === "t340"));
+  assert.ok(flow.nodes.some((n) => n.state === "blocked" && /Channex key/.test(n.sub ?? "")));
+  assert.ok(flow.nodes.some((n) => n.state === "ask" && /move money/.test(n.sub ?? "")));
+  assert.equal(th.threadState(th.getThread(id)!, (taskId) => taskId === 336), "needs", "an open parked step makes the thread need him");
+});
+
+test("the past is read back in: old task records become threads with the same chains", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-backfill-"));
+  process.env.JARVIS_HOME = dir;
+  // (A fresh home needs a fresh module state: the paths are fixed at import, so write where this run's paths point.)
+  th.resetThreads();
+  for (const f of [paths.threads]) fs.rmSync(f, { force: true });
+  fs.rmSync(paths.threadLogs, { recursive: true, force: true });
+  fs.mkdirSync(paths.taskResults, { recursive: true });
+  const md = (id: number, title: string, asked: string, report: string, extra = "") =>
+    fs.writeFileSync(path.join(paths.taskResults, `2026-11-15-${id}-x.md`), `# Task ${id}: ${title}\n\n- Done · started Nov 15, 10:0${id % 10} AM · ended Nov 15, 10:1${id % 10} AM\n- Project: Kanha · branch kairo/x-${id}\n${extra}\n## What you asked\n\n${asked}\n\n## Report\n\n${report}\n`);
+  md(268, "confirm Family Cabin Booking.com price after deploy", "Check the Family Cabin price on Booking.com.", "Still $134. It's in PR 326.");
+  md(272, "re-check Family Cabin channel mapping", "Follow up on task 268: re-check the mapping.", "Found a stale mapping.");
+  md(277, "why guests aren't getting any emails from Kanha", "Find out why no emails go out.", "Resend domain wasn't verified.");
+  const n = th.backfillThreads([{ id: 280, title: "verify confirmation emails are actually triggered", instructions: "After task 277, verify emails trigger.", status: "done", createdAt: "2026-11-15T15:30:00.000Z", endedAt: "2026-11-15T15:40:00.000Z", summary: "Fixed in PR 331." }]);
+  assert.equal(n, 4);
+  assert.equal(th.threadOfTask(272)!.id, th.threadOfTask(268)!.id);
+  assert.equal(th.threadOfTask(280)!.id, th.threadOfTask(277)!.id);
+  assert.notEqual(th.threadOfTask(277)!.id, th.threadOfTask(268)!.id);
+  const t = th.threadOfTask(268)!;
+  assert.deepEqual(t.prs, [326]);
+  assert.equal(t.tasks[0].status, "done");
+  assert.match(t.tasks[0].outcome ?? "", /Still \$134/);
+  assert.match(th.digest(t.id), /Result: Still \$134\. It's in PR 326\./);
+  assert.equal(th.backfillThreads([]), 0, "only ever once");
+  const parsed = th.parseResultFile(path.join(paths.taskResults, "2026-11-15-268-x.md"))!;
+  assert.equal(parsed.id, 268);
+  assert.equal(parsed.project, "Kanha");
+  assert.equal(parsed.branch, "kairo/x-268");
+  assert.equal(new Date(parsed.createdAt).getUTCHours(), 15, "10 AM Eastern");
+});
+
+test("pictures: trimmed to fit a screen, kept with their thread, secrets masked", () => {
+  const id = th.threadOfTask(268)!.id;
+  const s = addShow({
+    title: "What happened with the Family Cabin price",
+    note: "Booking.com applies its own 10% cut",
+    thread: id,
+    spec: { kind: "flow", nodes: [{ id: "a", label: "Kanha sends $149", state: "done" }, { id: "b", label: "Booking.com shows $134", sub: "token sk_live_51Hxyz0123456789abcdef", state: "failed" }, { id: "c", label: "x" }], edges: [["a", "b", "-10%"], ["a", "zzz"], ["b", "b"]] },
+  });
+  assert.equal(s.thread, id);
+  assert.equal(s.spec.kind, "flow");
+  if (s.spec.kind === "flow") {
+    assert.equal(s.spec.edges.length, 1, "arrows to boxes that don't exist are dropped");
+    assert.ok(!/sk_live/.test(JSON.stringify(s.spec)));
+  }
+  assert.equal(latestShow()?.id, s.id);
+  assert.equal(showsForThread(id).length, 1);
+  const table = tidySpec({ kind: "table", columns: ["Room", "Kanha", "Booking.com"], rows: [["Family Cabin", "$149"]] });
+  assert.deepEqual(table.kind === "table" ? table.rows[0] : [], ["Family Cabin", "$149", ""], "short rows are padded");
+});

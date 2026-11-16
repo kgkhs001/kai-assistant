@@ -16,7 +16,7 @@ The name is also the wake word. `kai rename <Name>` changes both. Folders and co
 - **Skills.** `skills/*.md` are its protocols; `~/.jarvis/skills` is what it has learned. A skill with a `schedule` runs by itself. `only_if` means it runs only when a check is red.
 - **Fixes itself.** Known faults get a known fix on the spot. Anything that stays broken gets an Opus task on its own branch, tested here. Green and not touching safety code: it merges and applies when you're idle, and rolls back on its own if the new build isn't healthy. `JARVIS_SELF_HEAL=ask` makes everything wait for you.
 - **Learns overnight.** A digest of the day's corrections, refusals, long replies and failures becomes memory, skills and repairs.
-- **Hidden dashboard.** Push the mouse against the right edge of the screen. `http://localhost:4141/dash` is the same thing in a browser. A thin sliver on the edge means something wants a look.
+- **The board.** Push the mouse against the right edge of the screen, or open `http://localhost:4141/board` in a browser (the same page, wider: threads side by side). A thin sliver on the edge means something wants a look. See "What changed on Nov 16, 2026".
 - **Hears you better.** New on-device recognizer (macOS 26), a real voice detector instead of a loudness threshold, and "Kai" matched by how it sounds ("hi", "kaya", "sky" at the start of a command count; "I told Kai" doesn't). The mic stays up across recognizer restarts, and recovers by itself after sleep, errors and headphones changing. `logs/voice-events.jsonl` records what it heard and why. Force the old recognizer: `defaults write com.krishna.jarvis.voice speechBackend sf`. Name fixes: `~/.jarvis/voice-aliases.json`.
 - **The things around you.** The Roku TV, speakers and headphones (switch output, connect paired Bluetooth), a scan of the network, and your phone (`kai phone <token>`).
 
@@ -38,6 +38,18 @@ kai learn                 run the learning pass now
 kai cleanup [--dry-run]   clear finished task copies
 kai phone <token>         connect Telegram
 ```
+
+### What changed on Nov 16, 2026
+
+- **Threads.** Every background task belongs to a thread: a number and a name that are the same on the board, in notifications and in what Kai says ("Thread 12: the stuck Expedia booking is done"). A follow-up that names an earlier task, works on the same pull request, or picks up a parked step joins that task's thread; unrelated asks get their own. Each thread keeps an append-only history in `~/.jarvis/threads/`: what you asked word for word, every step, what was blocked or parked, each result, and anything you asked about it later. It's built once from the existing records in `~/.jarvis/tasks/`, so past work is there too. Ask Kai "what happened with X" or "how does X relate to Y" any time (`thread_history`), or ask on the board.
+- **The board** (`/board`, and the slide-out panel) replaces the dashboard: one strip of what needs you, threads side by side with a lamp each (green running, flashing red needs you, amber stations for finished tasks), Kanha's tickets, money, and major code changes. Click a thread for the picture of what happened, the full history, and a box to ask it a question. Everything else that was on the dashboard is at `/more`.
+- **It only stops for money and deleting data** (`JARVIS_AUTONOMY=money`; `ship` and `careful` ask for more). Merges, deploys, self-updates and messages sent as you just happen. Charges, refunds, payouts, wiping a database that isn't local, and deleting your real folders ask once. A self-repair that rewrites Kai's own permission code also still asks.
+- **Nothing waits for you.** A step that needs your yes while you're at the Mac is asked (voice, board, phone) and gets three minutes; if you're away it's parked at once. Either way the task finishes everything else, and your yes later picks the work up from exactly that step, in the same copy of the repo and the same conversation. The old behaviour was to wait an hour and give up.
+- **Away mode.** "Have these done by the time I'm back": Kai asks up front, once, about any money or deletion the work will need, starts everything, and switches to away mode (also the 留守 button on the board). Nothing is announced into an empty room. When you're back you get one line and the board.
+- **Claude's safety check knows what's yours.** It used to block reads of your own production database, keys and logs, because nobody had told it they were yours. `src/policy.ts` now tells it, from `companies.json`: your GitHub org, Vercel projects, Supabase project, Stripe accounts and domains, plus the standing approvals for your level. What it still blocks is listed on the board with a one-click "allow from now on" (your rules are in `~/.jarvis/automode.json`; the built-in block rules are never removed).
+- **Pictures.** Kai has a `show` tool: steps, timelines, flows, before/after, numbers and tables drawn on the board (it slides out on its own) and kept with the thread. Voice says the headline; the picture carries the rest.
+- **Fewer rules, no lectures.** The prompt now says: your decisions are yours, raise a real cost once in one line and then do it, don't argue. The "never send, post, pay, delete or change settings without approval" rule, the graded-work rule and the tone/trading/new-idea nudges are gone.
+- **Smaller fixes.** "sudo" inside a file being written or inside a container is no longer refused (only what would wreck the Mac is). Clarifying questions no longer arrive as permission prompts: Kai asks out loud, and a background task decides and says what it assumed. A task cut off by an engine restart is picked up again where it stopped. Secrets in task reports are masked on the board and in what the model reads back.
 
 ### What changed on Oct 31, 2026
 
@@ -206,7 +218,10 @@ src/monitors.ts     the checks      src/alerts.ts   how loud      src/scheduler.
 src/selfheal.ts     known fixes, repair tasks, the test gate, applying      mac/self-update.sh   rebuild, health check, rollback
 src/skills.ts       skills and schedules      skills/   the seed protocols      src/learn.ts   the nightly digest
 src/cleanup.ts      clearing finished task copies      src/homeTools.ts   TV, audio, network scan
-src/dashboard.ts    the payload behind the panel, /dash and status_board      src/opsTools.ts   the tools for all of the above
+src/dashboard.ts    the payload behind /more and status_board                 src/opsTools.ts   the tools for all of the above
+src/threads.ts      every ask and its history, kept for good                  src/board.ts      the payload behind /board
+src/policy.ts       what waits for his yes; what the safety check is told     src/away.ts       away mode, parked and blocked steps
+src/shows.ts        pictures Kai draws for the board                          src/threadTools.ts the tools for threads, pictures, away
 mac/JarvisVoice/    the feather (SwiftUI Canvas peacock feather + Speech + Kokoro audio + Carbon hotkey), barge-in with Apple's
                     voice processing (echo cancellation) on speakers, and Hands.swift
                     (screenshots, CGEvent mouse/keyboard, Accessibility tree, menus, osascript)

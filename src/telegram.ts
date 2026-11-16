@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runJarvis, type ApprovalRequest } from "./brain.js";
 import { config, log, paths, setEnvValue } from "./config.js";
-import { resolveApproval, waitForApproval } from "./approvals.js";
+import { answerApproval, waitForApproval } from "./approvals.js";
 import { clearSession, getSession, touchSession } from "./sessions.js";
 
 const api = (method: string) => `https://api.telegram.org/bot${config.telegram.token}/${method}`;
@@ -29,13 +29,15 @@ export async function sendTelegram(text: string, chatId = config.telegram.chatId
   }
 }
 
-export async function sendApproval(req: ApprovalRequest, chatId = config.telegram.chatId): Promise<void> {
+export async function sendApproval(req: Pick<ApprovalRequest, "id" | "summary" | "detail">, chatId = config.telegram.chatId, lead = ""): Promise<void> {
   if (!config.telegram.token || !chatId) return;
-  await sendTelegram(`Okay to ${req.summary}?${req.detail && req.detail !== req.summary ? `\n\n${req.detail}` : ""}`, chatId, {
+  // A parked step ("parked:<id>") is yes or no: "always" isn't offered for money or deleting data.
+  const parked = req.id.startsWith("parked:");
+  await sendTelegram(`${lead}Okay to ${req.summary}?${req.detail && req.detail !== req.summary ? `\n\n${req.detail.slice(0, 1500)}` : ""}`, chatId, {
     reply_markup: {
       inline_keyboard: [[
         { text: "✅ Yes", callback_data: `ok:${req.id}` },
-        { text: "♾ Always", callback_data: `al:${req.id}` },
+        ...(parked ? [] : [{ text: "♾ Always", callback_data: `al:${req.id}` }]),
         { text: "❌ No", callback_data: `no:${req.id}` },
       ]],
     },
@@ -97,8 +99,9 @@ async function handle(u: Update): Promise<void> {
   }
 
   if (u.callback_query) {
-    const [verb, id] = (u.callback_query.data ?? "").split(":");
-    const ok = resolveApproval(id, verb === "al" ? "always" : verb === "ok");
+    const [verb, ...rest] = (u.callback_query.data ?? "").split(":");
+    const id = rest.join(":");
+    const ok = await answerApproval(id, verb === "al" ? "always" : verb === "ok");
     await call("answerCallbackQuery", { callback_query_id: u.callback_query.id, text: ok ? (verb === "no" ? "Denied" : verb === "al" ? "Approved, won't ask again" : "Approved") : "Expired" }, 10_000);
     return;
   }

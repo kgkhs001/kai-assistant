@@ -55,7 +55,7 @@ const { jobs } = await import("../jobs.js");
 const { fitness, sessionFrom } = await import("../fitness.js");
 const { study } = await import("../study.js");
 const { jarvisTools } = await import("../tools.js");
-const { ALWAYS_ALLOW, ALWAYS_ASK, summarize, activity } = await import("../permissions.js");
+const { ALWAYS_ALLOW, ALWAYS_ASK, levelAllowed, summarize, activity } = await import("../permissions.js");
 const { routinePrompt } = await import("../routines.js");
 
 test("first run writes ME.md, WORK.md and projects.json, and the prompt carries his world", () => {
@@ -191,15 +191,15 @@ test("study: new cards first, then spaced reviews; ids stay stable", () => {
   assert.throws(() => study.log("marathi", "quantum physics", "good"), /No marathi card/);
 });
 
-test("tools: every new tool is listed; routine ones run freely; deploying always asks", () => {
+test("tools: every new tool is listed; routine ones run freely; a deploy asks only at the careful level", () => {
   const names = jarvisTools().map((t) => (t as { name: string }).name);
   for (const n of ["projects_list", "project_status", "project_open", "project_run", "project_stop", "project_logs", "project_deploy", "code_task", "find_files", "worklist", "worklist_update", "jobs_add", "jobs_update", "jobs_list", "fitness_log", "fitness_today", "study_next", "study_log", "brief_today"]) {
     assert.ok(names.includes(n), n);
-    if (n === "project_deploy") assert.ok(ALWAYS_ASK.includes(`mcp__jarvis__${n}`) && !ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`));
+    if (n === "project_deploy") assert.ok(!ALWAYS_ASK.includes(`mcp__jarvis__${n}`) && !ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`) && levelAllowed("money").includes(`mcp__jarvis__${n}`) && !levelAllowed("careful").includes(`mcp__jarvis__${n}`));
     else assert.ok(ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`), n);
   }
   const deploy = jarvisTools().find((t) => (t as { name: string }).name === "project_deploy") as { _meta?: Record<string, unknown> };
-  assert.equal(deploy._meta?.["anthropic/requiresUserInteraction"], true);
+  assert.equal(deploy._meta?.["anthropic/requiresUserInteraction"], undefined);
   assert.equal(summarize("mcp__jarvis__project_deploy", { project: "merrill" }), "deploy merrill to production");
   assert.equal(activity("mcp__jarvis__code_task", { project: "kanha", task: "x" }), "Handing it to Claude Code in kanha…");
 });

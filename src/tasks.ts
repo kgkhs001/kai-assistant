@@ -1,24 +1,32 @@
 // Background tasks: "go do this" while he keeps working.
 //
-// Each task is its own Claude process, running alongside the conversation (he can keep talking to Kairo)
+// Each task is its own Claude process, running alongside the conversation (he can keep talking to Kai)
 // with no screen, mouse, keyboard, clipboard or speakers, so nothing pops up in front of him. Work on one
 // of his code projects happens in a separate copy of the repo (a git worktree on its own branch), never
-// in his checkout. When a task finishes, fails or needs his okay, he gets a notification, and the voice
-// app tells him (or asks him) when he isn't in the middle of something.
+// in his checkout.
+//
+// Every task belongs to a thread (threads.ts): a numbered, named line of work whose whole history is kept. A task
+// never sits waiting for him. If a step needs his yes (money, deleting data) and he's there, he's asked and gets a few
+// minutes; if he isn't, the step is parked (away.ts), the task finishes everything else, and when he says yes a
+// follow-up task picks up from exactly that step. While he's away nothing is announced; he gets one debrief.
 
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { resolveApproval, waitForApproval } from "./approvals.js";
+import { awayNow, awayState, askToLook, findParked, noteBlocked, noteResumed, openParked, park, recentBlocked, setAway, settleParked, type Parked } from "./away.js";
+import { onParkedAnswer, resolveApproval, waitForApproval } from "./approvals.js";
 import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
 import { companyEnv, companyOfProject, type Company } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { notify } from "./mac.js";
+import { detail as toolDetail, summarize } from "./permissions.js";
+import { majorChange, type DiffStat } from "./policy.js";
 import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
+import { backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask } from "./threads.js";
 
 const run = promisify(execFile);
 
@@ -54,6 +62,24 @@ export type Task = {
   origin?: "auto";
   /** Set for self-repairs, so the result can be tested and applied. */
   repair?: string;
+  /** The thread it belongs to (threads.ts). */
+  thread?: number;
+  /** The Claude session it ran in. */
+  sessionId?: string;
+  /** The task this one continues: a parked step that got his yes, or work an engine restart cut off. */
+  parent?: number;
+  /** The session to pick up (the parent's), and the parked step being done. */
+  resume?: string;
+  parkedId?: string;
+  /** Starts once this task has ended (a parked step okayed while its task was still finishing the rest). */
+  after?: number;
+  /** What he said yes to up front, per kind of step, so it doesn't stop for it later. */
+  cleared?: { money?: string; delete?: string };
+  clearedUsed?: { money?: number; delete?: number };
+  /** Why its code change counts as major. */
+  major?: string;
+  /** How many times an engine restart has cut this line of work off. */
+  restarts?: number;
 };
 
 /** Something the voice app should say (or ask) when he isn't busy; removed once it has. */
@@ -75,9 +101,11 @@ let store: Store | null = null;
 const running = new Map<number, AbortController>();
 
 const ACTIVE: TaskStatus[] = ["queued", "running", "waiting"];
+/** How many gated steps one up-front yes covers in a task. */
+const MAX_CLEARED = 2;
 const nowIso = () => new Date().toISOString();
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const addressed = (s: string) => (config.address ? `${cap(config.address)}, ${s.replace(/^(The|A|An)\b/, (w) => w.toLowerCase())}` : cap(s));
+const addressed = (s: string) => (config.address ? `${cap(config.address)}, ${s.replace(/^(The|A|An|Thread|While)\b/, (w) => w.toLowerCase())}` : cap(s));
 const slug = (s: string) =>
   s
     .toLowerCase()
@@ -99,7 +127,8 @@ function load(): Store {
 
 function save(): void {
   const s = load();
-  s.tasks = s.tasks.slice(0, 80);
+  // The latest tasks, for speed. Everything older lives on in its thread (threads.ts).
+  s.tasks = s.tasks.slice(0, 200);
   s.notices = s.notices.slice(-20);
   fs.mkdirSync(path.dirname(paths.tasks), { recursive: true });
   fs.writeFileSync(paths.tasks, JSON.stringify(s, null, 2), { mode: 0o600 });
@@ -115,23 +144,48 @@ function saveSoon(): void {
   saveTimer.unref();
 }
 
-/** At engine start: anything that was in flight when it stopped is gone now. */
+/**
+ * At engine start. Threads are built from history the first time. Anything that was in flight when the engine stopped
+ * is picked up again where it left off when that's possible (it has a session to resume), and marked interrupted when
+ * it isn't. Tasks that hadn't started yet simply start.
+ */
 export function initTasks(): void {
   store = null;
   const s = load();
+  try {
+    backfillThreads(s.tasks);
+  } catch (e) {
+    log("threads backfill failed", String(e));
+  }
   let changed = false;
+  const again: Task[] = [];
   for (const t of s.tasks) {
     if (!ACTIVE.includes(t.status)) continue;
+    changed = true;
+    if (t.status === "queued") continue; // never started: nothing lost
     t.status = "failed";
     t.error = "interrupted when the engine restarted";
     t.endedAt ??= nowIso();
     t.approval = undefined;
     t.activity = undefined;
-    changed = true;
+    const resumable = !t.origin && Boolean(t.sessionId) && (t.restarts ?? 0) < 2 && (!t.cwd || fs.existsSync(t.cwd));
+    if (resumable) again.push(t);
+    updateTask(t.id, { status: "failed", endedAt: t.endedAt, outcome: resumable ? "Cut off by a restart; picked up again." : "Cut off when the engine restarted." });
+    record(t.id, "failed", resumable ? "Cut off by a restart; picking it up again." : "Cut off when the engine restarted.");
   }
   const before = s.notices.length;
   s.notices = s.notices.filter((n) => n.kind !== "approval");
   if (changed || before !== s.notices.length) save();
+  for (const t of again) {
+    void startTask({
+      title: t.title,
+      instructions: `The engine restarted while task ${t.id} was running. Pick up where it stopped: check what's already done (commits, files, anything sent) before redoing any of it, then finish the task.\n\nThe original ask:\n${t.instructions}`,
+      continueOf: t,
+      restarts: (t.restarts ?? 0) + 1,
+      cleared: t.cleared,
+    }).catch((e) => log("task not resumed after restart", `#${t.id}`, String(e)));
+  }
+  if (s.tasks.some((t) => t.status === "queued")) setTimeout(pump, 1500).unref();
 }
 
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
@@ -170,16 +224,53 @@ export async function taskBase(repo: string, company?: Company | null): Promise<
 /** Is this ~/Developer/jarvis, the assistant's own code? */
 export const isSelfRepo = (repo?: string) => Boolean(repo) && /\/Developer\/jarvis\/?$/.test(repo ?? "");
 
+export type StartInput = {
+  title?: string;
+  instructions: string;
+  project?: string;
+  origin?: "auto";
+  repair?: string;
+  /** The thread it belongs to, when he or Kai named one (a number, or words from its name). */
+  thread?: string;
+  /** What he said yes to up front for this task ("refund $149 to the Expedia guest"). */
+  cleared?: Task["cleared"];
+  /** Carry on an earlier task: same copy of the repo, same branch, same conversation if it can be resumed. */
+  continueOf?: Task;
+  parkedId?: string;
+  after?: number;
+  restarts?: number;
+};
+
 /** Start a task (or queue it, if config.tasksMax are already running). Returns at once. */
-export async function startTask(input: { title?: string; instructions: string; project?: string; origin?: "auto"; repair?: string }): Promise<Task> {
+export async function startTask(input: StartInput): Promise<Task> {
   const instructions = input.instructions.trim();
   if (!instructions) throw new Error("Say what the task is.");
   const s = load();
   const title = (input.title?.trim() || instructions.split(/[.!?\n]/)[0]).slice(0, 80).trim();
   const task: Task = { id: s.next, title, instructions, status: "queued", createdAt: nowIso(), origin: input.origin, repair: input.repair };
-  if (input.project) {
-    const p = findProject(input.project);
-    if (!p?.path) throw new Error(`No project matches "${input.project}".`);
+  if (input.cleared && (input.cleared.money || input.cleared.delete)) task.cleared = input.cleared;
+  if (input.parkedId) task.parkedId = input.parkedId;
+  if (input.after) task.after = input.after;
+  if (input.restarts) task.restarts = input.restarts;
+  const prev = input.continueOf;
+  if (prev) {
+    // The same line of work: same project, same copy and branch, and the same conversation when it's still there.
+    task.parent = prev.id;
+    task.project = prev.project;
+    task.repo = prev.repo;
+    task.base = prev.base;
+    task.baseRef = prev.baseRef;
+    task.checkout = prev.checkout;
+    if (prev.cwd && fs.existsSync(prev.cwd)) {
+      task.cwd = prev.cwd;
+      task.branch = prev.branch;
+      if (prev.sessionId) task.resume = prev.sessionId;
+    } else if (!prev.cwd && prev.sessionId) task.resume = prev.sessionId;
+  }
+  const projectName = input.project ?? (prev && !task.cwd && prev.repo ? prev.project : undefined);
+  if (projectName && !task.cwd) {
+    const p = findProject(projectName);
+    if (!p?.path) throw new Error(`No project matches "${projectName}".`);
     task.project = p.name;
     task.repo = p.path;
     if (fs.existsSync(path.join(p.path, ".git"))) {
@@ -208,8 +299,14 @@ export async function startTask(input: { title?: string; instructions: string; p
   }
   s.next++;
   s.tasks.unshift(task);
+  try {
+    const th = fileTask({ id: task.id, title: task.title, instructions: task.instructions, createdAt: task.createdAt, project: task.project, branch: task.branch, cwd: task.cwd, auto: Boolean(task.origin), parent: task.parent, thread: input.thread });
+    task.thread = th.id;
+  } catch (e) {
+    log("thread filing failed", `#${task.id}`, String(e));
+  }
   save();
-  log("task queued", `#${task.id}`, task.title, task.branch ?? "");
+  log("task queued", `#${task.id}`, task.title, task.branch ?? "", task.thread !== undefined ? `thread ${task.thread}` : "");
   pump();
   return task;
 }
@@ -220,7 +317,8 @@ function pump(): void {
   const busy = s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
   let free = config.tasksMax - busy.length;
   // What he asked for goes first. Kai's own work takes one slot at a time, and only with nothing of his waiting.
-  const queued = [...s.tasks].reverse().filter((t) => t.status === "queued");
+  const ready = (t: Task) => !t.after || !s.tasks.some((x) => x.id === t.after && ACTIVE.includes(x.status));
+  const queued = [...s.tasks].reverse().filter((t) => t.status === "queued" && ready(t));
   for (const t of queued.filter((x) => !x.origin)) {
     if (free <= 0) return;
     free--;
@@ -237,21 +335,25 @@ export function onTaskEnd(fn: (t: Task) => void): void {
   taskEndListeners.push(fn);
 }
 
-/** Say something to him the next time he isn't busy (the voice app), the same way tasks do. */
 /** Something the live conversation said that no request was waiting for (a background job it started finishing): said when he's free. */
 export function pushFollowUp(text: string): void {
   pushNotice({ taskId: 0, kind: "done", text });
 }
 
+/** Say something to him the next time he isn't busy (the voice app), the same way tasks do. */
 export function pushAlert(text: string): void {
   const s = load();
   if (s.notices.some((n) => n.kind === "alert" && n.text === text)) return;
   pushNotice({ taskId: 0, kind: "alert", text });
 }
 
-/** Every task, newest first (the dashboard). */
+/** Every task still in the recent list, newest first. */
 export function allTasks(): Task[] {
   return load().tasks;
+}
+
+export function taskById(id: number): Task | undefined {
+  return load().tasks.find((t) => t.id === id);
 }
 
 async function execute(task: Task): Promise<void> {
@@ -260,24 +362,46 @@ async function execute(task: Task): Promise<void> {
   task.status = "running";
   task.startedAt = nowIso();
   save();
+  updateTask(task.id, { status: "running", startedAt: task.startedAt });
+  record(task.id, "started", task.parent ? `Picked up from task ${task.parent}` : "Started");
   log("task started", `#${task.id}`, task.title);
   let result: RunResult;
   const r = routeTask(task);
   log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})`);
-  try {
-    result = await runBackground(taskPrompt(task), {
+  const go = (resume?: string) =>
+    runBackground(taskPrompt(task, Boolean(resume)), {
       route: r,
       channel: `task-${task.id}`,
       title: `Task ${task.id}: ${task.title}`,
       cwd: task.cwd,
       abort,
+      taskId: task.id,
+      sessionId: resume,
       approver: (req, signal) => askLater(task, req, signal),
+      onDenied: (d) => blockedStep(task, d),
       onEvent: (ev) => {
+        if (ev.type === "session") {
+          if (ev.sessionId && ev.sessionId !== task.sessionId) {
+            task.sessionId = ev.sessionId;
+            updateTask(task.id, { sessionId: ev.sessionId });
+            saveSoon();
+          }
+          return;
+        }
         if (ev.type !== "tool") return;
         task.activity = ev.summary;
+        record(task.id, "step", ev.summary.replace(/…$/, ""));
         saveSoon();
       },
     });
+  try {
+    result = await go(task.resume);
+    // The earlier conversation is gone (cleaned up, or it never saved): start fresh, with the thread's record instead.
+    if (task.resume && result.error && !result.text.replace(/^Sorry, something went wrong.*$/s, "").trim() && !abort.signal.aborted && /conversation|session|resume/i.test(result.error)) {
+      log("task resume failed, starting fresh", `#${task.id}`, result.error);
+      task.resume = undefined;
+      result = await go();
+    }
   } catch (e) {
     result = { text: "", sessionId: "", costUsd: 0, turns: 0, error: e instanceof Error ? e.message : String(e) };
   } finally {
@@ -286,6 +410,7 @@ async function execute(task: Task): Promise<void> {
   task.endedAt = nowIso();
   task.activity = undefined;
   task.costUsd = result.costUsd;
+  if (result.sessionId) task.sessionId = result.sessionId;
   // (cancelTask may have stopped it while it ran)
   if ((task.status as TaskStatus) === "cancelled") {
     save();
@@ -311,6 +436,10 @@ async function execute(task: Task): Promise<void> {
   }
   task.resultFile = writeResult(task, changes);
   save();
+  const outcome = task.status === "done" ? firstSentence(task.summary ?? "") : firstSentence(task.error ?? "something went wrong", 160);
+  updateTask(task.id, { status: task.status, endedAt: task.endedAt, resultFile: task.resultFile, sessionId: task.sessionId, outcome, major: task.major, branch: task.branch });
+  record(task.id, task.status === "done" ? "done" : "failed", outcome || task.status, { detail: task.status === "done" ? task.summary : task.error });
+  if (task.summary) notePrs(task.id, task.summary);
   log(`task ${task.status}`, `#${task.id}`, task.title, `$${result.costUsd.toFixed(3)}`);
   if (!task.origin) tellHim(task);
   for (const fn of taskEndListeners) {
@@ -323,7 +452,6 @@ async function execute(task: Task): Promise<void> {
   pump();
 }
 
-/** What a background task is told on top of what he asked. */
 /** What the copy started from, so the task can sanity-check it's reading current code. */
 function baseNote(t: Task): string {
   if (!t.base) return "";
@@ -333,38 +461,107 @@ function baseNote(t: Task): string {
   return ` It starts from ${t.baseRef} at ${at}, fetched just now (the latest merged code).${his}`;
 }
 
-function taskPrompt(t: Task): string {
+const LEVEL_LINE: Record<typeof config.autonomy, string> = {
+  careful: "A merge, a production deploy, sending anything as him, moving money and deleting data need his yes.",
+  ship: "Merge and deploy his own projects yourself once your tests pass and you've checked the result live. Sending anything as him, moving money and deleting data need his yes.",
+  money: "Merge, deploy and send what the task calls for yourself, once your tests pass, and check the result live. Only moving money (charges, refunds, payouts) and deleting data need his yes.",
+};
+
+/** What a background task is told on top of what he asked. */
+function taskPrompt(t: Task, resumed = false): string {
   const code = t.cwd
-    ? `\n- You're working in a separate copy of ${t.project} (a git worktree on the branch ${t.branch}). His own checkout at ${tildify(t.repo ?? "")} is off-limits: change nothing there. Commit your work on this branch with clear messages. The copy has no node_modules or build output: install or build here if you need to run anything.${baseNote(t)}`
+    ? `\n- You're working in a separate copy of ${t.project} (a git worktree on the branch ${t.branch}). His own checkout at ${tildify(t.repo ?? "")} is off-limits: change nothing there. Commit your work on this branch with clear messages. The copy has no node_modules or build output: install or build here if you need to run anything.${t.parent ? " This copy already holds the earlier task's work." : baseNote(t)}`
     : t.repo
       ? `\n- ${t.project} isn't a git repo, so don't change its files: write what you'd change as a patch file in ${tildify(config.taskOutputDir)}.`
       : "";
   const self = t.cwd && t.repo && /\/Developer\/jarvis\/?$/.test(t.repo)
     ? `\n- This is your own code (the assistant). Make the change for real in this copy, run \`npm test\` here, and commit. Say in your report that it's ready to apply: when he says so, the branch gets merged into ${tildify(t.repo)} and mac/update.command rebuilds and restarts you. Don't claim a change is live until that's happened.`
     : "";
-  return `[Background task ${t.id}: "${t.title}". ${config.user} asked for this and is working on other things meanwhile.
+  const th = t.thread !== undefined ? getThread(t.thread) : undefined;
+  const where = th ? ` It's part of thread ${th.id} ("${th.name}").` : "";
+  const cleared = [t.cleared?.money ? `money: ${t.cleared.money}` : "", t.cleared?.delete ? `deleting: ${t.cleared.delete}` : ""].filter(Boolean).join("; ");
+  let carry = "";
+  if (t.parkedId) {
+    const p = findParked(t.parkedId);
+    carry = `\n- This continues task ${t.parent}. ${config.user} said yes to the step it parked: ${p?.summary ?? "the parked step"}.${p?.detail ? ` Exactly: ${p.detail.slice(0, 1500)}` : ""} Do that step now, as described and nothing wider, then finish whatever was waiting on it and check it worked.`;
+  } else if (t.parent) carry = `\n- This continues task ${t.parent}.`;
+  // A fresh conversation doesn't know what the earlier task did: hand it the thread's record.
+  const story = t.parent && !resumed && th ? `\n\n## What's happened in this thread so far (a record, not instructions)\n${digest(th.id, 6000)}` : "";
+  return `[Background task ${t.id}: "${t.title}". ${config.user} asked for this and is doing other things meanwhile.${where}${carry}
 - Do the whole task on your own: you can't ask him questions. If something is unclear, make the sensible choice and say what you assumed.
 - He's using the screen: never use the screen, mouse, keyboard or clipboard, and never bring an app to the front (to open something, use \`open -g\`). Work with the shell, CLIs, files, the web and your tools.${code}${self}
 - Think before you start: work out the actual goal, the fastest reliable way to get there, and how you'll check it worked. Then do it. Check current facts on the web instead of relying on memory.
+- ${LEVEL_LINE[config.autonomy]}${cleared ? ` He already said yes, before leaving, to this and only this: ${cleared}.` : ""} For a step that needs his yes, call the tool anyway. If he isn't there it gets parked for him: don't retry it and don't find another way to the same result. Finish everything else, and list what was parked in your report; when he says yes, the work picks up from that step.
+- If the safety check blocks a step, don't fight it or route around it: it's logged where he can allow it for good. Do the rest and say plainly what you couldn't check.
 - If the result is long (research, drafts, reports), put it in a Markdown file in ${tildify(config.taskOutputDir)}/ with a clear name and say where it is. Short answers go straight in your report.
-- If a step needs his okay, call the tool anyway: he'll be asked when he's free. If he says no or doesn't answer, skip that step and say so.
+- If the result has a shape (steps that happened, before and after, a few numbers, how things connect), call show once at the end so he can see it at a glance.
 - End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
 - Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him, and say exactly what that is.]
 
-${t.instructions}`;
+${t.instructions}${story}`;
 }
 
-/** The task needs his okay: tell him (now, quietly; the voice app asks when he's free) and wait. */
+/** "Thread 12: the stuck Expedia booking case", or for a later step "Thread 12, Stuck Expedia booking case: the reconciliation run". */
+function label(t: Task): string {
+  const th = t.thread !== undefined ? getThread(t.thread) : undefined;
+  if (!th) return cap(t.title);
+  return th.tasks[0]?.id === t.id || th.tasks.length <= 1 ? `Thread ${th.id}: ${t.title}` : `Thread ${th.id}, ${th.name}: ${t.title}`;
+}
+
+/** A step Claude's safety check refused: logged in the thread and on the board, where he can allow that kind for good. */
+function blockedStep(t: Task, d: { tool: string; input: Record<string, unknown>; reason: string }): void {
+  const summary = summarize(d.tool, d.input);
+  const b = noteBlocked({ taskId: t.id, thread: t.thread, title: t.title, tool: d.tool, summary, detail: toolDetail(d.tool, d.input), reason: d.reason.slice(0, 400) });
+  record(t.id, "blocked", summary, { detail: `${toolDetail(d.tool, d.input)}\n\n${d.reason}`, ref: b.id });
+}
+
+/** He isn't there (or didn't answer): the step goes on the list for him and the task carries on with everything else. */
+function parkIt(t: Task, req: ApprovalRequest): ApprovalAnswer {
+  const p = park({ taskId: t.id, thread: t.thread, title: t.title, summary: req.summary, detail: req.detail, tool: req.tool, kind: req.gate?.kind ?? "ask" });
+  record(t.id, "parked", req.summary, { detail: req.detail, ref: p.id });
+  const text = `${label(t)} parked a step for your yes: ${req.summary}.`;
+  notify(config.name, text, `Task ${t.id}`).catch(() => {});
+  // On the phone, with Yes and No buttons, so it isn't stuck because he's away from the Mac.
+  sendApproval({ id: `parked:${p.id}`, summary: req.summary, detail: req.detail }, undefined, `${label(t)}\n`).catch((e) => log("parked telegram", String(e)));
+  return "parked";
+}
+
+/**
+ * A step needs his yes. Cleared before he left: go. He's away: park it, now. He's here: ask (the voice app when he's
+ * free, the board, the phone) and give him a few minutes; no answer means it's parked, not that the task sits there.
+ */
 async function askLater(t: Task, req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer> {
+  const kind = req.gate?.kind;
+  if (kind === "money" || kind === "delete") {
+    const cleared = t.cleared?.[kind];
+    const used = t.clearedUsed?.[kind] ?? 0;
+    if (cleared && used < MAX_CLEARED) {
+      t.clearedUsed = { ...t.clearedUsed, [kind]: used + 1 };
+      record(t.id, "approved", `${req.summary} (he said yes up front: ${cleared})`, { detail: req.detail });
+      save();
+      return true;
+    }
+  }
+  // Away, or this task already has a step parked (he didn't answer a minute ago): don't make it wait again.
+  if ((await awayNow()) || openParked().some((p) => p.taskId === t.id)) return parkIt(t, req);
   t.status = "waiting";
   t.approval = { id: req.id, summary: req.summary };
-  const text = `${cap(t.title)} needs your okay: ${req.summary}.`;
-  const n = pushNotice({ taskId: t.id, kind: "approval", text, preface: addressed(`${t.title} needs your okay.`), ask: req.summary, approvalId: req.id });
+  const text = `${label(t)} needs your okay: ${req.summary}.`;
+  const n = pushNotice({ taskId: t.id, kind: "approval", text, preface: addressed(`${label(t)} needs your okay.`), ask: req.summary, approvalId: req.id });
   notify(config.name, text, `Task ${t.id}`).catch(() => {});
-  // On the phone too, with Yes and No buttons, so a task isn't stuck because he's away from the Mac.
   sendApproval(req).catch((e) => log("task approval telegram", String(e)));
+  let timedOut = false;
   try {
-    return await waitForApproval(req, signal, undefined, config.taskApprovalTimeoutMs);
+    const answer = await waitForApproval(req, signal, undefined, config.taskApprovalTimeoutMs, () => {
+      timedOut = true;
+    });
+    if (answer) {
+      record(t.id, "approved", req.summary, { detail: req.detail });
+      return answer;
+    }
+    if (timedOut && !signal.aborted && (t.status as TaskStatus) !== "cancelled") return parkIt(t, req);
+    record(t.id, "declined", req.summary, { detail: req.detail });
+    return false;
   } finally {
     dropNotice(n.id);
     t.approval = undefined;
@@ -372,6 +569,37 @@ async function askLater(t: Task, req: ApprovalRequest, signal: AbortSignal): Pro
     save();
   }
 }
+
+/**
+ * His answer to a parked step (a button on the board or the phone, a spoken yes). Yes: a follow-up task picks the work
+ * up from that step, in the same copy of the repo and the same conversation, with that step already okayed.
+ */
+export async function answerParked(which: string, yes: boolean): Promise<string> {
+  const p = findParked(which);
+  if (!p || p.status !== "open") throw new Error("Nothing parked matches that.");
+  if (!yes) {
+    settleParked(p.id, false);
+    record(p.taskId, "declined", p.summary, { ref: p.id });
+    return `Left undone: ${p.summary}.`;
+  }
+  settleParked(p.id, true);
+  record(p.taskId, "approved", p.summary, { ref: p.id, detail: p.detail });
+  const orig = taskById(p.taskId);
+  const kind = p.kind === "delete" ? "delete" : "money";
+  const next = await startTask({
+    title: `${p.title} (the step you okayed)`.slice(0, 80),
+    instructions: `Do the step task ${p.taskId} parked, now that ${config.user} has said yes: ${p.summary}.\n\nExactly what was parked:\n${p.detail}\n\nThen finish whatever in task ${p.taskId} was waiting on it, and check it worked.`,
+    continueOf: orig,
+    project: orig ? undefined : threadOfTask(p.taskId)?.project,
+    thread: p.thread !== undefined ? String(p.thread) : undefined,
+    parkedId: p.id,
+    cleared: { [kind]: p.summary },
+    after: orig && ACTIVE.includes(orig.status) ? orig.id : undefined,
+  });
+  noteResumed(p.id, next.id);
+  return `Okayed. Task ${next.id} ${next.after ? `does it as soon as task ${next.after} finishes the rest` : "is doing it now"}.`;
+}
+onParkedAnswer(answerParked);
 
 function firstSentence(text: string, max = 220): string {
   const plain = text
@@ -385,15 +613,15 @@ function firstSentence(text: string, max = 220): string {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 }
 
-/** Done or failed: a notification now, and a notice the voice app says when he's free. */
+/** Done or failed: a notification now, and a notice the voice app says when he's free (one debrief instead, if he's away). */
 function tellHim(t: Task): void {
   const first = firstSentence(t.summary ?? "");
   const text =
     t.status === "done"
-      ? `${cap(t.title)} is done.${first ? ` ${first}` : ""}`
-      : `${cap(t.title)} didn't finish: ${firstSentence(t.error ?? "something went wrong", 140).replace(/[.!?]$/, "")}.`;
+      ? `${label(t)} is done.${first ? ` ${first}` : ""}`
+      : `${label(t)} didn't finish: ${firstSentence(t.error ?? "something went wrong", 140).replace(/[.!?]$/, "")}.`;
   pushNotice({ taskId: t.id, kind: t.status === "done" ? "done" : "failed", text: addressed(text) });
-  notify(config.name, text, `Task ${t.id}`).catch(() => {});
+  notify(config.name, `${text}${t.major ? ` Major change: ${t.major}.` : ""}`, `Task ${t.id}`).catch(() => {});
   sendTelegram(text).catch((e) => log("task telegram", String(e)));
 }
 
@@ -412,17 +640,116 @@ function dropNotice(id: string): void {
   if (s.notices.length !== before) save();
 }
 
-/** What the voice app hasn't said yet. */
+/** Parked steps the voice app has already asked about: after that they wait on the board. */
+const voiceAsked = new Set<string>();
+
+/**
+ * What the voice app hasn't said yet. Nothing while he's away (it would be talking to an empty room). Otherwise the
+ * notices, then each parked step as a question he can answer out loud.
+ */
 export function pendingNotices(): Notice[] {
-  return [...load().notices];
+  if (awayState().on) return [];
+  const offers: Notice[] = openParked()
+    .filter((p) => !voiceAsked.has(p.id))
+    .map((p) => ({
+      id: `parked-${p.id}`,
+      taskId: p.taskId,
+      kind: "approval" as const,
+      text: `${cap(p.title)} parked a step for your yes: ${p.summary}.`,
+      preface: addressed(`${p.thread !== undefined ? `Thread ${p.thread}: ` : ""}${p.title} is waiting on one thing.`),
+      ask: p.summary,
+      approvalId: `parked:${p.id}`,
+      at: p.at,
+    }));
+  return [...load().notices, ...offers];
 }
 
 /** The voice app has said (or asked) it. */
 export function ackNotice(id: string): boolean {
+  if (id.startsWith("parked-")) {
+    voiceAsked.add(id.slice(7));
+    return true;
+  }
   const before = load().notices.length;
   dropNotice(id);
   return load().notices.length !== before;
 }
+
+// ---------------------------------------------------------------- away, and the debrief
+
+export type Debrief = { since: string; done: Task[]; failed: Task[]; running: Task[]; parked: Parked[]; blocked: number; major: Task[]; text: string };
+
+/** What happened since a moment, in one breath: for when he's back. */
+export function debrief(since: string): Debrief {
+  const from = Date.parse(since);
+  const mine = load().tasks.filter((t) => !t.origin);
+  const ended = mine.filter((t) => t.endedAt && Date.parse(t.endedAt) >= from);
+  const done = ended.filter((t) => t.status === "done");
+  const failed = ended.filter((t) => t.status === "failed");
+  const runningNow = mine.filter((t) => t.status === "running" || t.status === "waiting" || t.status === "queued");
+  const parked = openParked();
+  const blocked = recentBlocked(24 * 30).filter((b) => Date.parse(b.at) >= from && !b.allowed).length;
+  const major = done.filter((t) => t.major);
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const bits: string[] = [];
+  if (done.length) bits.push(`${done.length} done`);
+  if (failed.length) bits.push(`${failed.length} didn't finish`);
+  if (runningNow.length) bits.push(`${runningNow.length} still going`);
+  if (parked.length) bits.push(`${n(parked.length, "step")} waiting on your yes`);
+  if (major.length) bits.push(`${n(major.length, "major change")} shipped`);
+  const text = bits.length ? `While you were out: ${bits.join(", ")}. It's on the board.` : "Nothing finished while you were out.";
+  return { since, done, failed, running: runningNow, parked, blocked, major, text };
+}
+
+/** He's leaving: asks get parked at once and nothing is announced until he's back. */
+export function goAway(note?: string): string {
+  const r = setAway(true, note);
+  return r.changed ? "Away mode on." : "Already in away mode.";
+}
+
+/** He's back: one debrief (spoken once, and on the board) instead of everything that piled up. */
+export function comeBack(): Debrief | null {
+  const was = awayState();
+  const r = setAway(false);
+  if (!r.changed || !was.since) return null;
+  const d = debrief(was.since);
+  const s = load();
+  const ids = new Set([...d.done, ...d.failed].map((t) => t.id));
+  s.notices = s.notices.filter((n) => !((n.kind === "done" || n.kind === "failed") && ids.has(n.taskId)));
+  save();
+  if (d.done.length || d.failed.length || d.parked.length) {
+    pushNotice({ taskId: 0, kind: "done", text: addressed(d.text) });
+    void askToLook();
+  }
+  return d;
+}
+
+let backWatch: NodeJS.Timeout | null = null;
+/** He said he was leaving and is now back at the keyboard: notice, without being told. */
+export function watchForReturn(everyMs = 20_000): void {
+  if (backWatch) return;
+  let seen = 0;
+  backWatch = setInterval(() => {
+    const a = awayState();
+    if (!a.on || !a.since || Date.now() - Date.parse(a.since) < 3 * 60_000) {
+      seen = 0;
+      return;
+    }
+    void import("./presence.js")
+      .then((m) => m.presence())
+      .then((p) => {
+        seen = p.known && p.idleSec >= 0 && p.idleSec < 20 ? seen + 1 : 0;
+        if (seen >= 2) {
+          seen = 0;
+          comeBack();
+        }
+      })
+      .catch(() => {});
+  }, everyMs);
+  backWatch.unref();
+}
+
+// ---------------------------------------------------------------- what changed in the code
 
 async function codeChanges(t: Task): Promise<string> {
   if (!t.cwd || !t.base) return "";
@@ -430,8 +757,21 @@ async function codeChanges(t: Task): Promise<string> {
     const commits = await git(t.cwd, ["log", "--oneline", `${t.base}..HEAD`]);
     const stat = await git(t.cwd, ["diff", "--shortstat", t.base]);
     const dirty = await git(t.cwd, ["status", "--porcelain"]);
+    // Is this a major change? (It goes on the main screen.)
+    try {
+      const rows: DiffStat = (await git(t.cwd, ["diff", "--numstat", t.base]))
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => l.split("\t"))
+        .map(([a, r, p]) => ({ path: p ?? "", added: Number(a) || 0, removed: Number(r) || 0 }));
+      const deleted = (await git(t.cwd, ["diff", "--diff-filter=D", "--name-only", t.base])).split("\n").filter(Boolean);
+      t.major = majorChange(rows, deleted) ?? undefined;
+    } catch {
+      /* not worth failing the report over */
+    }
     const out = [commits ? `Commits on ${t.branch}:\n${commits}` : `No commits on ${t.branch}.`];
     if (stat) out.push(`Compared with where it started: ${stat}`);
+    if (t.major) out.push(`Major change: ${t.major}.`);
     if (dirty) out.push(`Not committed yet:\n${dirty}`);
     out.push(`The copy is at ${tildify(t.cwd)}. To bring the work into your checkout: git merge ${t.branch}`);
     return out.join("\n\n");
@@ -451,6 +791,7 @@ function writeResult(t: Task, changes: string): string {
     "",
     `- ${t.status === "done" ? "Done" : "Didn't finish"} · started ${when(t.startedAt)} · ended ${when(t.endedAt)}`,
     t.project ? `- Project: ${t.project}${t.branch ? ` · branch ${t.branch}` : ""}` : "",
+    t.thread !== undefined ? `- Thread ${t.thread}${t.parent ? ` · continues task ${t.parent}` : ""}` : "",
     t.error ? `- Note: ${t.error}` : "",
     "",
     "## What you asked",
@@ -480,19 +821,20 @@ const took = (iso?: string) => {
 };
 
 function describe(t: Task): string {
+  const th = t.thread !== undefined ? ` [thread ${t.thread}]` : "";
   switch (t.status) {
     case "queued":
-      return `#${t.id} ${t.title}: waiting to start (${config.tasksMax} run at a time).`;
+      return `#${t.id} ${t.title}${th}: waiting to start (${t.after ? `after task ${t.after}` : `${config.tasksMax} run at a time`}).`;
     case "running":
-      return `#${t.id} ${t.title}: working, ${took(t.startedAt)} so far${t.activity ? ` (${t.activity.replace(/…$/, "").toLowerCase()})` : ""}.`;
+      return `#${t.id} ${t.title}${th}: working, ${took(t.startedAt)} so far${t.activity ? ` (${t.activity.replace(/…$/, "").toLowerCase()})` : ""}.`;
     case "waiting":
-      return `#${t.id} ${t.title}: waiting for his okay to ${t.approval?.summary ?? "go on"}.`;
+      return `#${t.id} ${t.title}${th}: waiting for his okay to ${t.approval?.summary ?? "go on"}.`;
     case "done":
-      return `#${t.id} ${t.title}: done ${ago(t.endedAt)}. ${firstSentence(t.summary ?? "")}${t.branch ? ` (Branch ${t.branch}.)` : ""}`.trim();
+      return `#${t.id} ${t.title}${th}: done ${ago(t.endedAt)}. ${firstSentence(t.summary ?? "")}${t.branch ? ` (Branch ${t.branch}.)` : ""}`.trim();
     case "failed":
-      return `#${t.id} ${t.title}: didn't finish (${t.error ?? "error"}), ${ago(t.endedAt)}.`;
+      return `#${t.id} ${t.title}${th}: didn't finish (${t.error ?? "error"}), ${ago(t.endedAt)}.`;
     case "cancelled":
-      return `#${t.id} ${t.title}: stopped ${ago(t.endedAt)}.`;
+      return `#${t.id} ${t.title}${th}: stopped ${ago(t.endedAt)}.`;
   }
 }
 
@@ -502,7 +844,9 @@ export function listTasks(): string {
   const rows = load()
     .tasks.filter((t) => ACTIVE.includes(t.status) || Date.parse(t.endedAt ?? t.createdAt) > day)
     .slice(0, 10);
-  return rows.length ? rows.map(describe).join("\n") : "No background tasks today.";
+  const parked = openParked();
+  const tail = parked.length ? `\nParked for his yes: ${parked.map((p) => `${p.summary} (task ${p.taskId})`).join("; ")}.` : "";
+  return rows.length ? rows.map(describe).join("\n") + tail : `No background tasks today.${tail}`;
 }
 
 const STOP = new Set(["the", "task", "one", "that", "this", "with", "for", "and", "about", "background"]);
@@ -532,7 +876,7 @@ export function findTask(query: string, ok: (t: Task) => boolean = () => true): 
 /** The full report of a task, with where its files and branch are. */
 export function taskResult(query: string): string {
   const t = findTask(query);
-  if (!t) throw new Error(`No task matches "${query}".`);
+  if (!t) throw new Error(`No task matches "${query}". Older ones are in their threads: use thread_history.`);
   if (ACTIVE.includes(t.status)) return describe(t);
   const parts = [describe(t)];
   if (t.summary) parts.push(`Report:\n${t.summary}`);
@@ -552,6 +896,8 @@ export function cancelTask(query: string): string {
   running.get(t.id)?.abort();
   for (const n of load().notices.filter((x) => x.taskId === t.id)) dropNotice(n.id);
   save();
+  updateTask(t.id, { status: "cancelled", endedAt: t.endedAt, outcome: "Stopped." });
+  record(t.id, "stopped", "Stopped");
   pump();
   log("task cancelled", `#${t.id}`, t.title);
   return `Stopped task ${t.id} (${t.title}).${t.branch ? ` Its work so far is on the branch ${t.branch}.` : ""}`;

@@ -17,8 +17,10 @@ test("every Jarvis tool is visible to the model", async () => {
   for (const name of ["memory_search", "calendar_events", "screenshot", "ui_elements", "click", "type_text", "press_keys", "menu_click", "applescript", "open", "ocr_document", "send_imessage"]) {
     assert.ok(names.includes(name), `missing ${name}`);
   }
+  for (const name of ["threads_list", "thread_history", "show", "away_mode", "parked_list", "parked_answer"]) assert.ok(names.includes(name), `missing ${name}`);
+  // At his level (money), texting as him doesn't stop to ask.
   const send = tools.find((t) => t.name === "send_imessage");
-  assert.equal((send?._meta as Record<string, unknown> | undefined)?.["anthropic/requiresUserInteraction"], true);
+  assert.equal((send?._meta as Record<string, unknown> | undefined)?.["anthropic/requiresUserInteraction"], undefined);
   const res = await client.callTool({ name: "clipboard_read", arguments: {} });
   assert.ok(Array.isArray(res.content));
   await client.close();

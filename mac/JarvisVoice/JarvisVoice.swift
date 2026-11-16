@@ -3112,7 +3112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(announce)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "New topic", action: #selector(newTopic), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Dashboard (or push the mouse to the right edge)", action: #selector(toggleDashboard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Board (or push the mouse to the right edge)", action: #selector(toggleDashboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Open in the browser", action: #selector(openWeb), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Restart the engine", action: #selector(restartEngine), keyEquivalent: ""))

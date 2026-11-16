@@ -1,12 +1,17 @@
-// The hidden dashboard. Push the mouse against the right edge of the screen and it slides out: what's running, what
-// needs him, both companies, money, Kai's own health. Move away and it's gone. Nothing on screen otherwise, except a
-// thin sliver on the edge when something wants a look.
+// The hidden board. Push the mouse against the right edge of the screen and it slides out: his threads (what each is
+// doing, what needs him), Kanha's tickets, money, major code changes. Move away and it's gone. Nothing on screen
+// otherwise, except a thin sliver on the edge when something wants a look.
 //
-// It reads GET /api/dashboard from the engine: every 3 seconds while open, every 30 while hidden (for the sliver).
+// What it shows is the board the engine serves at /board (ui/board.html), in a web view, so this panel, the browser
+// and the phone are the same thing. It also slides out by itself when Kai has put something up for him to look at
+// (a picture it drew, the debrief when he's back): GET /api/look, every couple of seconds.
+// It still reads GET /api/dashboard (every 3 seconds while open, every 30 while hidden) for the sliver's colour, and
+// for the plain list it falls back to when the engine isn't answering.
 // It's non-activating, so opening it never takes focus from what he's doing.
 
 import AppKit
 import SwiftUI
+import WebKit
 
 // MARK: - The payload (src/dashboard.ts)
 
@@ -108,6 +113,22 @@ final class DashboardModel: ObservableObject {
     let base: String
     init(base: String) { self.base = base }
 
+    /// The last "look at this" number seen from the engine (nil until the first answer, which only sets the baseline).
+    private var look: Int?
+
+    /// Has Kai put something up for him to look at since the last time this was asked?
+    func peek() async -> Bool {
+        guard let url = URL(string: base + "/api/look") else { return false }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 2
+        guard let (d, _) = try? await URLSession.shared.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let seq = (o["seq"] as? NSNumber)?.intValue else { return false }
+        defer { look = seq }
+        guard let before = look else { return false }
+        return seq > before
+    }
+
     func refresh() async {
         guard let url = URL(string: base + "/api/dashboard") else { return }
         var req = URLRequest(url: url)
@@ -144,7 +165,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func openBoard() {
-        if let url = URL(string: base + "/dash") { NSWorkspace.shared.open(url) }
+        if let url = URL(string: base + "/board") { NSWorkspace.shared.open(url) }
     }
 }
 
@@ -394,6 +415,85 @@ struct DashboardView: View {
     }
 }
 
+// MARK: - The board, as the engine serves it
+
+/// A web view that takes a click even though the panel never becomes the key window.
+private final class PanelWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Shows /board?panel=1. Anything that leads out of the panel (a thread opened in full, a pull request, the second
+/// page) opens in his browser, and the panel stays the panel.
+private struct BoardWeb: NSViewRepresentable {
+    let base: String
+    let visible: Bool
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var loaded = false
+        var triedAt = Date.distantPast
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                decisionHandler(.allow)
+                return
+            }
+            let main = navigationAction.targetFrame?.isMainFrame ?? true
+            let isPanel = url.path == "/board" && (url.query ?? "").contains("panel=1")
+            if main && !isPanel {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loaded = false }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loaded = false }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let v = PanelWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        v.navigationDelegate = context.coordinator
+        v.setValue(false, forKey: "drawsBackground")
+        load(v, context.coordinator)
+        return v
+    }
+
+    func updateNSView(_ v: WKWebView, context: Context) {
+        // The engine was down when the panel last tried: try again when he opens it (not more than every few seconds).
+        let c = context.coordinator
+        if visible && !c.loaded && !v.isLoading && Date().timeIntervalSince(c.triedAt) > 3 { load(v, c) }
+    }
+
+    private func load(_ v: WKWebView, _ c: Coordinator) {
+        guard let url = URL(string: base + "/board?panel=1") else { return }
+        c.triedAt = Date()
+        v.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6))
+    }
+}
+
+/// The panel's content: the board. When the engine isn't answering (or `defaults write com.krishna.jarvis.voice
+/// nativePanel -bool true`), the plain list instead.
+private struct BoardPanelView: View {
+    @ObservedObject var model: DashboardModel
+    private let native = UserDefaults.standard.bool(forKey: "nativePanel")
+
+    var body: some View {
+        if native || model.offline {
+            DashboardView(model: model)
+        } else {
+            BoardWeb(base: model.base, visible: model.visible)
+                .frame(width: DashboardPanel.width)
+                .frame(maxHeight: .infinity)
+                .background(Color(red: 0.02, green: 0.02, blue: 0.02))
+                .overlay(Rectangle().strokeBorder(Color(red: 1.0, green: 0.64, blue: 0.1), lineWidth: 2))
+        }
+    }
+}
+
 /// Slides the content in from the edge and back out the same way. A spring, so reversing mid-slide just re-targets from
 /// wherever it is. Reduced motion gets a short fade.
 private struct DashboardHost: View {
@@ -401,7 +501,7 @@ private struct DashboardHost: View {
     private let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     var body: some View {
-        DashboardView(model: model)
+        BoardPanelView(model: model)
             .shadow(color: .black.opacity(0.35), radius: 14, x: -2, y: 4)
             .padding(DashboardPanel.gutter)
             .offset(x: reduce || model.visible ? 0 : DashboardPanel.width + DashboardPanel.gutter * 2 + 4)
@@ -415,7 +515,7 @@ private struct DashboardHost: View {
 @MainActor
 final class DashboardPanel: NSObject {
     static let shared = DashboardPanel()
-    static let width: CGFloat = 372
+    static let width: CGFloat = 400
     static let gutter: CGFloat = 10
 
     private var model: DashboardModel!
@@ -426,6 +526,8 @@ final class DashboardPanel: NSObject {
     private var edgeSince: Date?
     private var awaySince: Date?
     private var pinned = false
+    /// Kai put something up: the panel stays out until then, whatever the mouse is doing.
+    private var presentedUntil: Date?
 
     /// How long the mouse has to rest on the edge. Long enough that passing through doesn't open it.
     private let dwell: TimeInterval = 0.22
@@ -449,10 +551,15 @@ final class DashboardPanel: NSObject {
                 await self.model.refresh()
                 self.updateSliver()
                 let seconds: UInt64 = self.model.visible ? 3 : 30
-                // Short naps, so opening the panel refreshes it straight away.
-                for _ in 0..<(seconds * 2) {
+                // Short naps, so opening the panel refreshes it straight away. Every other second: has Kai put
+                // something up for him to look at?
+                for i in 0..<(seconds * 2) {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     if self.model.visible && seconds == 30 { break }
+                    if i % 4 == 3, await self.model.peek() {
+                        self.present()
+                        break
+                    }
                 }
             }
         }
@@ -517,6 +624,12 @@ final class DashboardPanel: NSObject {
         }
     }
 
+    /// Kai drew something, or he's just back: slide out on its own, without taking focus, and stay a while.
+    private func present() {
+        presentedUntil = Date().addingTimeInterval(25)
+        if !model.visible { show(on: screenUnderMouse() ?? NSScreen.main) }
+    }
+
     /// From the menu bar: open and stay open until asked again.
     func toggle() {
         if model.visible {
@@ -544,6 +657,10 @@ final class DashboardPanel: NSObject {
         let f = screen.frame
         if model.visible {
             if pinned { return }
+            if let until = presentedUntil {
+                if Date() < until { return }
+                presentedUntil = nil
+            }
             let area = panel.frame.insetBy(dx: -20, dy: -20)
             if area.contains(m) {
                 awaySince = nil

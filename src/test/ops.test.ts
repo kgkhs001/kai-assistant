@@ -112,8 +112,8 @@ test("the prompt demands complete answers without filler, and outcomes, and does
   assert.match(p, /## Short first, then stop/);
   assert.match(p, /Never answer with what you can't do/);
   assert.match(p, /## Assume/);
-  assert.match(p, /Never hunt for a sneakier way/);
-  assert.match(p, /Needs your yes/);
+  assert.match(p, /Don't hunt for a sneakier way/);
+  assert.match(p, /logged on the board where he can allow/);
   assert.match(p, /Never end by offering/);
   assert.ok(!/\bButler\b/i.test(p.split("##")[1]));
 });
@@ -757,9 +757,35 @@ test("permissions: the new tools are allowed, the sending ones aren't, and backg
     assert.ok(names.includes(n), `missing ${n}`);
     assert.ok(ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`), n);
   }
-  assert.ok(ALWAYS_ASK.includes("mcp__jarvis__self_apply"));
+  // At his level (money) nothing asks by name: self-updates, deploys and texts run, and money and deletion are caught by what they do.
+  assert.deepEqual(ALWAYS_ASK, []);
   assert.ok(!ALWAYS_ALLOW.includes("mcp__jarvis__self_apply"));
-  for (const n of ["ticket_work", "skill_run", "self_apply", "tv", "audio_route", "bluetooth_connect"]) assert.ok(BACKGROUND_OFF.includes(`mcp__jarvis__${n}`), n);
+  for (const n of ["ticket_work", "skill_run", "self_apply", "tv", "audio_route", "bluetooth_connect", "away_mode", "parked_answer"]) assert.ok(BACKGROUND_OFF.includes(`mcp__jarvis__${n}`), n);
   const applyTool = jarvisTools().find((t) => t.name === "self_apply") as { _meta?: Record<string, unknown> };
-  assert.equal(applyTool._meta?.["anthropic/requiresUserInteraction"], true);
+  assert.equal(applyTool._meta?.["anthropic/requiresUserInteraction"], undefined);
+});
+
+test("a multi-item status ask gets the rundown template and the reply goes out one item per line, no closing offer", async () => {
+  const { isStatusAsk, statusNote, shapeStatus } = await import("../brain.js");
+  // What he actually said on 2026-11-15, with the notes put ahead of it.
+  const asked = `[He's working right now in Google Chrome (last input 0s ago).]\n${voiceNote()}\n\nHow is everything that I had told you to do going? and give it to me one by one not some fucking long ass peel`;
+  assert.ok(isStatusAsk(asked));
+  for (const s of ["how's it going", "Where do things stand?", "give me a status update on Kanha", "what's the status of the deploy"]) assert.ok(isStatusAsk(s), s);
+  for (const s of ["fix the login bug", "how is it going to work with Stripe?", "deploy Kanha", voiceNote()]) assert.ok(!isStatusAsk(s), s);
+  assert.match(statusNote(), /One item per line/);
+  assert.match(statusNote(), /no closing offer/);
+  assert.ok(!/say list items in a sentence/.test(voiceNote()), "the voice note must not tell a rundown to be one sentence");
+
+  // The run-on reply Kai gave that day.
+  const said =
+    "Kanha deploy: didn't go, approval timed out, site unchanged. TruckDay CI fix: passes everything, blocked — ggcweb GitHub account has a payment issue or hit its spend limit. OTA PR checks: still waiting on gate results for 345/346. Kanha main CI red: not a code bug, same GitHub billing issue. Code clean: done, 60 stale branches gone. Ground truth: that ggcweb billing issue is blocking two things — want me to check it now?";
+  const lines = shapeStatus(said).split("\n");
+  assert.equal(lines.length, 6);
+  assert.match(lines[0], /^Kanha deploy:/);
+  assert.match(lines[4], /^Code clean:/);
+  assert.ok(lines.every((l) => !/want me to/i.test(l)));
+  assert.match(lines[5], /blocking two things\.$/);
+  // Nothing but an offer, or a one-liner: left alone apart from its line.
+  assert.equal(shapeStatus("Want me to check?"), "Want me to check?");
+  assert.equal(shapeStatus("All on track."), "All on track.");
 });

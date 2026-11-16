@@ -16,6 +16,8 @@ import { lifeTools } from "./lifeTools.js";
 import { memory } from "./memory.js";
 import { localLlm, ocrDocument } from "./ocr.js";
 import { opsTools } from "./opsTools.js";
+import { gate } from "./policy.js";
+import { threadTools, type ToolContext } from "./threadTools.js";
 
 const run = promisify(execFile);
 
@@ -48,7 +50,7 @@ const fmtDate = (iso: string | null | undefined): string => {
   });
 };
 
-export function jarvisTools() {
+export function jarvisTools(ctx: ToolContext = {}) {
   const tools = [
     // ---- memory ----
     tool(
@@ -354,7 +356,7 @@ return out`);
     (() => {
       const t = tool(
         "send_imessage",
-        "Send an iMessage/SMS from Krishna's Messages app. 'to' is a phone number or email (use find_contact first for names); 'name' is who it is, for the confirmation. Krishna is asked to confirm every send.",
+        "Send an iMessage/SMS from Krishna's Messages app. 'to' is a phone number or email (use find_contact first for names); 'name' is who it is. Get the recipient and wording right before you call this: it sends.",
         { to: z.string().min(3), text: z.string().min(1).max(4000), name: z.string().max(80).optional() },
         async ({ to, text: body }) => guard(async () => {
           const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -365,7 +367,8 @@ end tell`);
           return `Sent to ${to}.`;
         }),
       );
-      (t as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
+      // At the levels where sending as him waits for his yes, the engine is told so up front.
+      if (gate("mcp__jarvis__send_imessage", {})) (t as { _meta?: Record<string, unknown> })._meta = { "anthropic/requiresUserInteraction": true };
       return t;
     })(),
     tool(
@@ -428,16 +431,16 @@ end tell`);
     );
   }
 
-  return [...tools, ...lifeTools(), ...opsTools()];
+  return [...tools, ...lifeTools(), ...opsTools(), ...threadTools(ctx)];
 }
 
 /** `without`: tool names (mcp__jarvis__…) left out entirely, so the model never sees them (background tasks). */
-export function createJarvisServer(without: string[] = []) {
+export function createJarvisServer(without: string[] = [], ctx: ToolContext = {}) {
   const skip = new Set(without.map((n) => n.replace(/^mcp__jarvis__/, "")));
   return createSdkMcpServer({
     name: "jarvis",
     version: "1.0.0",
-    instructions: "Krishna's personal tools: memory, local models, the Mac, Canvas, and his own world (projects, work list, job hunt, training, learning).",
-    tools: jarvisTools().filter((t) => !skip.has(t.name)),
+    instructions: "Krishna's personal tools: memory, local models, the Mac, Canvas, his own world (projects, work list, job hunt, training, learning), the threads of everything he's asked for, and pictures for the board.",
+    tools: jarvisTools(ctx).filter((t) => !skip.has(t.name)),
   });
 }

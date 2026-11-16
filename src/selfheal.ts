@@ -76,9 +76,9 @@ async function git(cwd: string, args: string[]): Promise<string> {
 // ---------------------------------------------------------------- what it may not change on its own
 
 /** Files that decide what Kai is allowed to do, or how it updates itself. */
-const PROTECTED_FILES = [/^src\/permissions\.ts$/, /^src\/selfheal\.ts$/, /^mac\/self-update\.sh$/, /^src\/devices\.ts$/, /^src\/approvals\.ts$/];
+const PROTECTED_FILES = [/^src\/permissions\.ts$/, /^src\/policy\.ts$/, /^src\/away\.ts$/, /^src\/selfheal\.ts$/, /^mac\/self-update\.sh$/, /^src\/devices\.ts$/, /^src\/approvals\.ts$/];
 /** Words that mark safety logic anywhere else: an added or removed line with one of these needs his okay. */
-const PROTECTED_WORDS = /\b(isCatastrophic|decideWithHuman|smartDecide|ALWAYS_ASK|ALWAYS_ALLOW|BACKGROUND_OFF|needsConfirmation|canUseTool|permissionMode|focusGuard|requiresUserInteraction|strictMcpConfig|JARVIS_SELF_HEAL|selfHeal)\b/;
+const PROTECTED_WORDS = /\b(isCatastrophic|decideWithHuman|smartDecide|ALWAYS_ASK|ALWAYS_ALLOW|BACKGROUND_OFF|needsConfirmation|canUseTool|permissionMode|focusGuard|requiresUserInteraction|strictMcpConfig|JARVIS_SELF_HEAL|selfHeal|gateContext|levelAllowed|alwaysAsk|grantOnce|takeGrant|engineSettingsFile|autoModeConfig|allowFromNowOn|JARVIS_AUTONOMY|autonomy|disallowedTools|askLater|parkIt|cleared)\b/;
 /**
  * A repair's evidence can quote text from outside (a ticket, an email), so an automatic merge must not be able to reach
  * his credentials or talk to somewhere new. These need his okay too, in added lines only.
