@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { awayNow, awayState, askToLook, findParked, noteBlocked, noteResumed, openParked, park, recentBlocked, setAway, settleParked, type Parked } from "./away.js";
+import { allParked, awayNow, awayState, askToLook, findParked, noteBlocked, noteResumed, openParked, park, recentBlocked, setAway, settleParked, type Parked } from "./away.js";
 import { onParkedAnswer, resolveApproval, waitForApproval } from "./approvals.js";
 import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
 import { companyEnv, companyOfProject, type Company } from "./companies.js";
@@ -25,6 +25,7 @@ import { detail as toolDetail, summarize } from "./permissions.js";
 import { majorChange, type DiffStat } from "./policy.js";
 import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
+import { recentShows } from "./shows.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 import { backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask } from "./threads.js";
 
@@ -153,7 +154,9 @@ export function initTasks(): void {
   store = null;
   const s = load();
   try {
-    backfillThreads(s.tasks);
+    // Nothing filed against a thread number yet (no task started since, no picture, no parked step): safe to refile.
+    const untouched = !s.tasks.some((t) => t.thread !== undefined) && allParked().length === 0 && recentShows(1).length === 0;
+    backfillThreads(s.tasks, { untouched });
   } catch (e) {
     log("threads backfill failed", String(e));
   }

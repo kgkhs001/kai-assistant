@@ -17,7 +17,10 @@ const at = (min: number) => new Date(Date.parse("2026-11-16T15:00:00Z") + min * 
 
 test("task numbers and pull requests are told apart", () => {
   assert.deepEqual(th.mentionedTasks("built in task #340 (PR 369 on ggcweb/Kanha), like Rick's (task 336)"), [340, 336]);
-  assert.deepEqual(th.mentionedTasks("merge PR #369 and close issue #12, then see #344"), [344]);
+  assert.deepEqual(th.mentionedTasks("merge PR #369 and close issue #12, then see #344"), [], "a bare #344 is a pull request in his work");
+  assert.deepEqual(th.mentionedTasks("Rick Doucette (task #336/#339), the reconciliation (tasks #340, #344 and #345)"), [336, 339, 340, 344, 345]);
+  assert.deepEqual(th.mentionedTasks("Follow-up to #348. Fix gap #1, then gap #2."), [348]);
+  assert.deepEqual(th.mentionedTasks('Open PRs:\n- #372 "ops route"\n- #371 "surcharge" (task #342)\n- #234 "voice"'), [342]);
   assert.deepEqual(th.mentionedTasks("branch kairo/full-ota-booking-reconciliation-340"), [340]);
   assert.deepEqual(th.mentionedTasks("https://github.com/ggcweb/Kanha/pull/369#issuecomment-1"), []);
   assert.deepEqual(th.mentionedPrs("PR 369, pull request #370 and github.com/ggcweb/Kanha/pull/371"), [369, 370, 371]);
@@ -167,3 +170,65 @@ test("pictures: trimmed to fit a screen, kept with their thread, secrets masked"
   const table = tidySpec({ kind: "table", columns: ["Room", "Kanha", "Booking.com"], rows: [["Family Cabin", "$149"]] });
   assert.deepEqual(table.kind === "table" ? table.rows[0] : [], ["Family Cabin", "$149", ""], "short rows are padded");
 });
+
+test("a brief that draws on several threads, or mentions a task in passing, is its own thread, linked", () => {
+  const base = 600;
+  const mk = (id: number, title: string, instructions: string, min: number) => th.fileTask({ id, title, instructions, createdAt: at(base + min), project: "Kanha" });
+  const gate = mk(533, "the OTA check-in gate fix", "Check-in could be completed without the signed policy. Fix the gate.", 0);
+  const resend = mk(534, "the registration link resend feature", `${"Staff need a way to resend the registration link to a guest before check-in. ".repeat(4)}This ties directly into the check-in gate fix in task #533.`, 5);
+  assert.equal(resend.id, gate.id, "pointed at early, and it's the only thread it mentions");
+  const stuck = mk(536, "the stuck Expedia booking", "An Expedia booking never reached Kanha.", 10);
+  mk(539, "the Rick booking fix", "Continuing task #536. Place the booking through the admin route.", 20);
+  const asi = mk(548, "checking ASI-imported reservations get charged", "Are imported OTA reservations charged on check-in day?", 30);
+  mk(549, "fixing the mistagged ASI bookings", "Follow-up to task #548. Seven were mistagged.", 40);
+  // A checklist written from the day's incidents: three threads, none of them most of it.
+  const filler = "Write a durable onboarding checklist for bringing a new tenant onto Kanha, from everything learned today. ".repeat(6);
+  const checklist = mk(550, "the tenant onboarding checklist", `${filler}\n1. Rick Doucette (task #536/#539).\n2. ASI import mistagging (task #548/#549).\n3. Check-in gate bug (task #533).\n4. Registration resend (task #534).`, 50);
+  assert.ok(![gate.id, stuck.id, asi.id].includes(checklist.id), "its own thread");
+  assert.equal(checklist.name, "Tenant onboarding checklist");
+  assert.deepEqual(checklist.links.map((l) => l.thread).sort(), [gate.id, stuck.id, asi.id].sort(), "linked to every thread it draws on");
+  // One mention, deep in a long brief: background, not what the task is about.
+  const wizard = mk(551, "the guided tenant onboarding wizard", `${"A new hotel owner should be walked through setup one question at a time instead of being dropped into settings. ".repeat(7)}Steps include the policy signature (tied to the gate fixed in task #533 today).`, 60);
+  assert.ok(![gate.id, checklist.id].includes(wizard.id));
+  assert.ok(wizard.links.some((l) => l.thread === gate.id));
+  // Leaning on two of a thread's tasks counts wherever they're mentioned.
+  const sync = mk(552, "the Channex sync for the two bookings", `${"Two Expedia reservations still have no card on file and need to be matched to what Channex holds. ".repeat(7)}They were placed by hand in task #539 after the fix in task #536.`, 70);
+  assert.equal(sync.id, stuck.id);
+  // A sweep of open pull requests names no task and belongs to no one thread.
+  th.notePrs(539, "PR 372");
+  th.notePrs(549, "PR 374");
+  const sweep = mk(553, "merging today's open Kanha PRs", 'Go through the open PRs one by one:\n- #372 "ops route" (PR 372)\n- #374 "ASI fix" (PR 374)\n- #375 "wizard" (PR 375)\n- #234 "voice" (skip)', 80);
+  assert.ok(![stuck.id, asi.id, gate.id].includes(sweep.id));
+  assert.equal(sweep.tasks.length, 1);
+});
+
+test("a password written out in a brief never reaches the board", () => {
+  assert.equal(th.redact("The new database password is: Abc123XyZq9LmN0p Context: this finishes"), "The new database password is: [hidden] Context: this finishes");
+  assert.equal(th.redact("DB_PASSWORD=Sup3rS3cretValue1 next"), "DB_PASSWORD=[hidden] next");
+  assert.equal(th.redact("the password reset flow and the token refresh"), "the password reset flow and the token refresh");
+});
+
+test("a store built by older filing rules is refiled from the task records, but only while nothing points at it", () => {
+  const old = [
+    { id: 701, title: "the pricing page", instructions: "Build the pricing page.", status: "done", createdAt: at(2000), endedAt: at(2010), summary: "Built." },
+    { id: 702, title: "the pricing page copy", instructions: "Follow-up to task #701. Tighten the copy.", status: "done", createdAt: at(2020), endedAt: at(2030), summary: "Tightened." },
+  ];
+  const stamp = (rules: number | undefined, rename?: string) => {
+    th.resetThreads();
+    fs.rmSync(paths.threadLogs, { recursive: true, force: true });
+    const one = { id: 1, name: rename ?? "Pricing page", createdAt: at(2000), updatedAt: at(2000), project: undefined, tasks: [{ id: 701, title: "the pricing page", status: "done", createdAt: at(2000) }], prs: [], links: [] };
+    const two = { id: 2, name: "Pricing page copy", createdAt: at(2020), updatedAt: at(2020), tasks: [{ id: 702, title: "the pricing page copy", status: "done", createdAt: at(2020) }], prs: [], links: [] };
+    fs.writeFileSync(paths.threads, JSON.stringify({ next: 3, threads: [two, one], byTask: { "701": 1, "702": 2 }, ...(rules ? { rules } : {}) }));
+  };
+  stamp(undefined);
+  assert.ok(th.backfillThreads(old as never, { untouched: true }) >= 2, "refiled");
+  assert.equal(th.threadOfTask(702)!.id, th.threadOfTask(701)!.id, "the follow-up now sits with what it follows");
+  assert.equal(th.backfillThreads(old as never, { untouched: true }), 0, "once");
+  stamp(undefined);
+  assert.equal(th.backfillThreads(old as never, { untouched: false }), 0, "something is filed against a thread: left alone");
+  assert.notEqual(th.threadOfTask(702)!.id, th.threadOfTask(701)!.id);
+  stamp(undefined, "Pricing");
+  assert.equal(th.backfillThreads(old as never, { untouched: true }), 0, "he renamed a thread: left alone");
+  assert.equal(th.getThread(1)!.name, "Pricing");
+});
+

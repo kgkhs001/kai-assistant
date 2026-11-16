@@ -79,7 +79,10 @@ export type Thread = {
   auto?: boolean;
 };
 
-type Index = { next: number; threads: Thread[]; byTask: Record<string, number>; lastAsk?: { at: string; batch: string } };
+type Index = { next: number; threads: Thread[]; byTask: Record<string, number>; lastAsk?: { at: string; batch: string }; rules?: number };
+
+/** The filing rules below, numbered: a store built by older rules is rebuilt from the task records while nothing points at it yet. */
+const RULES = 2;
 
 let index: Index | null = null;
 const nowIso = () => new Date().toISOString();
@@ -88,9 +91,9 @@ function load(): Index {
   if (index) return index;
   try {
     const s = JSON.parse(fs.readFileSync(paths.threads, "utf8")) as Partial<Index>;
-    index = { next: s.next ?? 1, threads: s.threads ?? [], byTask: s.byTask ?? {}, lastAsk: s.lastAsk };
+    index = { next: s.next ?? 1, threads: s.threads ?? [], byTask: s.byTask ?? {}, lastAsk: s.lastAsk, rules: s.rules ?? 1 };
   } catch {
-    index = { next: 1, threads: [], byTask: {} };
+    index = { next: 1, threads: [], byTask: {}, rules: RULES };
   }
   return index;
 }
@@ -130,6 +133,9 @@ const SECRET_PATTERNS: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g,
   /\b(?:xox[abprs]|re)_[A-Za-z0-9_-]{16,}/g,
   /(\b(?:bearer|token|secret|password|passwd|api[_-]?key|authorization)\b["']?\s*[:=]?\s*["']?(?:bearer\s+)?)((?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,})/gi,
+  // Written out in a sentence ("the new database password is: …") or set in an env line (DB_PASSWORD=…).
+  /(\b(?:password|passwd|passphrase|passcode|secret|token|api[ _-]?key)\b(?:\s+(?:is|was))?\s*[:=]?\s*["'`]?)((?=[^\s"'`]*\d)(?=[^\s"'`]*[A-Za-z])[^\s"'`,;)]{8,})/gi,
+  /(\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY)[A-Z0-9_]*\s*=\s*["']?)([^\s"']{8,})/g,
 ];
 
 /** Mask anything that looks like a key or token. Task reports sometimes quote one. */
@@ -146,22 +152,28 @@ export function redact(text: string): string {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const threadName = (title: string) => cap(title.trim().replace(/^the\s+/i, "")).slice(0, 70);
 
-/** Task numbers a piece of text points at ("task #340", "#336"), leaving out pull requests and issues. */
+/**
+ * Task numbers a piece of text points at. "task 340" and lists written off it ("tasks #335/#337, #346") count, so
+ * does a follow-up's "#336" and a task's own branch. A bare "#372" doesn't: in his work that's a pull request.
+ */
 export function mentionedTasks(text: string): number[] {
-  const out: number[] = [];
-  const add = (n: number) => {
-    if (n > 0 && !out.includes(n)) out.push(n);
+  return taskMentions(text).map((m) => m.id);
+}
+
+/** The same, with where each one first appears. */
+export function taskMentions(text: string): { id: number; at: number }[] {
+  const out: { id: number; at: number }[] = [];
+  const add = (n: number, at: number) => {
+    if (n > 0 && !out.some((x) => x.id === n)) out.push({ id: n, at });
   };
-  for (const m of text.matchAll(/\btasks?\s*#?\s*(\d{1,6})\b/gi)) add(Number(m[1]));
-  for (const m of text.matchAll(/#(\d{1,6})\b/g)) {
-    const i = m.index ?? 0;
-    if (i > 0 && /[\w/&]/.test(text[i - 1])) continue; // inside a URL or an entity
-    const before = text.slice(Math.max(0, i - 16), i).toLowerCase().trimEnd();
-    if (/(\bprs?|pull requests?|pulls?|issues?|tickets?)$/.test(before)) continue;
-    add(Number(m[1]));
+  for (const m of text.matchAll(/\btasks?\s*#?\s*(\d{1,6})\b((?:\s*(?:\/|,|&|\+|and|or)\s*(?:tasks?\s*#?|#)\s*\d{1,6}\b)*)/gi)) {
+    const at = m.index ?? 0;
+    add(Number(m[1]), at);
+    for (const n of m[2].matchAll(/\d{1,6}/g)) add(Number(n[0]), at);
   }
-  for (const m of text.matchAll(/\bkairo\/[a-z0-9-]+-(\d{1,6})\b/g)) add(Number(m[1]));
-  return out;
+  for (const m of text.matchAll(/\b(?:follow(?:ing|s|ed)?[- ]?up(?:\s+(?:to|on|from|for))?|continu\w*(?:\s+(?:of|from|on))?|builds? on|picks? up(?:\s+from)?)\s+#(\d{1,6})\b/gi)) add(Number(m[1]), m.index ?? 0);
+  for (const m of text.matchAll(/\bkairo\/[a-z0-9-]+-(\d{1,6})\b/g)) add(Number(m[1]), m.index ?? 0);
+  return out.sort((x, y) => x.at - y.at);
 }
 
 /** Pull request numbers a piece of text points at. */
@@ -177,6 +189,10 @@ export function mentionedPrs(text: string): number[] {
 const BATCH_WINDOW_MS = 3 * 60_000;
 const CHAIN_WINDOW_MS = 3 * 24 * 3600_000;
 const MAX_CHAIN = 12;
+/** A brief that points at a task this early is a follow-up to it ("Follow-up to task #348. …"). */
+const LEAD_CHARS = 250;
+/** Past this, a single mention is background, not what the task is about. */
+const EARLY_CHARS = 600;
 
 export type NewTask = {
   id: number;
@@ -197,9 +213,8 @@ export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
   const s = load();
   const text = `${t.title}\n${t.instructions}`;
   const prs = mentionedPrs(text);
-  // "task 340" always counts. A bare "#12" only when it's recent work: "#1" is usually a list item or a priority.
-  const named = new Set([...text.matchAll(/\btasks?\s*#?\s*(\d{1,6})\b/gi), ...text.matchAll(/\bkairo\/[a-z0-9-]+-(\d{1,6})\b/g)].map((m) => Number(m[1])));
-  const mentioned = mentionedTasks(text).filter((n) => n !== t.id && s.byTask[String(n)] !== undefined && (named.has(n) || (n < t.id && t.id - n <= 150)));
+  const known = (n: number) => n !== t.id && s.byTask[String(n)] !== undefined;
+  const mentioned = mentionedTasks(text).filter(known);
   let home: Thread | undefined;
   let why = "";
   if (t.thread) {
@@ -210,20 +225,26 @@ export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
     home = byId(s.byTask[String(t.parent)]);
     why = "continues";
   }
-  // A follow-up joins the thread it talks about while that thread is still warm and not already a saga; otherwise it
-  // starts its own and the two are linked.
+  // A task joins the thread it first points at when it's plainly more of that work: it opens by pointing there
+  // ("Follow-up to task #348. …"), or it points there early or more than once and at least half of what it mentions
+  // lives there. One passing mention deep in the brief, or a brief that draws on several threads (a checklist written
+  // from today's incidents, a sweep of open pull requests), is its own thread, linked to the ones it mentions.
   const joinable = (x?: Thread) => Boolean(x && !x.auto && x.tasks.length < MAX_CHAIN && Date.parse(t.createdAt) - Date.parse(x.updatedAt) < CHAIN_WINDOW_MS);
   if (!home && !t.auto && mentioned.length) {
-    const cand = byId(s.byTask[String(mentioned[0])]);
-    if (joinable(cand)) {
-      home = cand;
-      why = "mentions";
+    const lead = taskMentions(t.instructions).find((m) => known(m.id));
+    const first = byId(s.byTask[String((lead ?? { id: mentioned[0] }).id)]);
+    const there = first ? mentioned.filter((n) => s.byTask[String(n)] === first.id).length : 0;
+    const mostly = there * 2 >= mentioned.length;
+    const at = lead?.at ?? 0; // named only in the title: that's the subject
+    if (joinable(first) && (at < LEAD_CHARS || (mostly && (at < EARLY_CHARS || there >= 2)))) {
+      home = first;
+      why = at < LEAD_CHARS ? "follows" : "mentions";
     }
   }
-  if (!home && !t.auto && prs.length && t.project) {
-    const cand = s.threads.find((x) => x.project === t.project && x.prs.some((p) => prs.includes(p)));
-    if (joinable(cand)) {
-      home = cand;
+  if (!home && !t.auto && prs.length && prs.length <= 2 && t.project) {
+    const cands = s.threads.filter((x) => x.project === t.project && x.prs.some((p) => prs.includes(p)));
+    if (cands.length === 1 && joinable(cands[0])) {
+      home = cands[0];
       why = "same PR";
     }
   }
@@ -619,9 +640,28 @@ export function parseResultFile(file: string): OldTask | null {
  * First start with threads: build them from what's already on disk (tasks.json and every record in ~/.jarvis/tasks),
  * oldest first, so the chains and links come out the way they would have live. Does nothing once threads exist.
  */
-export function backfillThreads(recent: OldTask[] = []): number {
-  const s = load();
-  if (s.threads.length || s.next > 1) return 0;
+export function backfillThreads(recent: OldTask[] = [], opts: { untouched?: boolean } = {}): number {
+  let s = load();
+  if (s.threads.length || s.next > 1) {
+    if ((s.rules ?? 1) >= RULES) return 0;
+    // Built by older filing rules. Refile from the task records while nothing points at a thread number yet (the
+    // caller vouches for tasks, pictures and parked steps; a thread he renamed shows here). Otherwise leave it be.
+    const renamed = s.threads.some((x) => x.tasks.length > 0 && x.name !== threadName(x.tasks[0].title));
+    if (!opts.untouched || renamed) {
+      s.rules = RULES;
+      save();
+      return 0;
+    }
+    try {
+      for (const f of fs.readdirSync(paths.threadLogs)) if (f.endsWith(".jsonl")) fs.rmSync(path.join(paths.threadLogs, f), { force: true });
+    } catch {
+      /* no logs yet */
+    }
+    index = { next: 1, threads: [], byTask: {}, rules: RULES };
+    s = index;
+    log("threads refiled", "newer filing rules");
+  }
+  s.rules = RULES;
   const all = new Map<number, OldTask>();
   try {
     for (const f of fs.readdirSync(paths.taskResults)) {
