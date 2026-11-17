@@ -531,7 +531,8 @@ test("cleanup clears a merged copy and keeps an unmerged one's files, dropping o
 
   const dry = await cleanupCopies({ dryRun: true });
   assert.ok(fs.existsSync(gone), "a dry run changes nothing");
-  assert.equal(dry.removed.length, 1);
+  // Only this test's copies: earlier tests leave finished self-repair copies of their own in the same folder.
+  assert.deepEqual(dry.removed.filter((x) => /^(gone-1|stays-2) /.test(x)), ["gone-1 (nothing beyond main)"]);
 
   const res = await cleanupCopies();
   assert.ok(res.removed.some((x) => x.startsWith("gone-1")));

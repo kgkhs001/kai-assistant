@@ -38,7 +38,8 @@ let cache: { at: number; value: Presence } | null = null;
 export async function presence(): Promise<Presence> {
   if (cache && Date.now() - cache.at < 3000) return cache.value;
   const unknown: Presence = { known: false, idleSec: -1, app: "", active: false, working: false, inCall: false };
-  if (!isMac) return unknown;
+  // Tests set this: what the Mac's real idle time says must not decide whether a test task waits or parks.
+  if (!isMac || process.env.JARVIS_PRESENCE === "off") return unknown;
   const [io, front, zoom] = await Promise.all([
     sh("ioreg", ["-c", "IOHIDSystem", "-d", "4", "-r"]),
     sh("lsappinfo", ["front"]),
