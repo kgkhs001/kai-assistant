@@ -11,6 +11,7 @@ const dev = path.join(home, "Developer");
 process.env.JARVIS_HOME = home;
 process.env.JARVIS_PROJECT_ROOTS = dev;
 process.env.JARVIS_BRAIN = "mock";
+process.env.JARVIS_PRESENCE = "off"; // his real idle time would park every test approval while he's away
 process.env.JARVIS_TASKS_MAX = "1";
 process.env.JARVIS_ADDRESS = "sir";
 process.env.JARVIS_TASK_APPROVAL_TIMEOUT_MS = "1500";

@@ -420,6 +420,24 @@ test("a copy of Kai's own code gets its own dependencies, so a reinstall there c
   assert.ok(fs.existsSync(path.join(real, "node_modules", ".bin", "cli")));
 });
 
+test("at start, copies left linked to the real dependencies lose the link, never what it points at", async () => {
+  const { unlinkSharedDeps } = await import("../tasks.js");
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), "kai-real-"));
+  fs.mkdirSync(path.join(real, "node_modules", "pkg"), { recursive: true });
+  fs.writeFileSync(path.join(real, "node_modules", "pkg", "claude"), "bin");
+  const old = path.join(paths.worktrees, "kairo-old-linked");
+  const own = path.join(paths.worktrees, "kairo-own-deps");
+  fs.mkdirSync(old, { recursive: true });
+  fs.mkdirSync(path.join(own, "node_modules"), { recursive: true });
+  fs.symlinkSync(path.join(real, "node_modules"), path.join(old, "node_modules"));
+  const dropped = unlinkSharedDeps();
+  assert.ok(dropped.includes("kairo-old-linked") && !dropped.includes("kairo-own-deps"));
+  assert.ok(!fs.existsSync(path.join(old, "node_modules")) && fs.existsSync(path.join(own, "node_modules")));
+  assert.equal(fs.readFileSync(path.join(real, "node_modules", "pkg", "claude"), "utf8"), "bin", "the real dependencies are untouched");
+  fs.rmSync(old, { recursive: true, force: true });
+  fs.rmSync(own, { recursive: true, force: true });
+});
+
 async function fakeRepair(name: string, change: (cwd: string) => void, pkg?: string) {
   const dir = repo(path.join(dev, name, "Developer", "jarvis"), pkg);
   const base = sh(dir, "rev-parse", "HEAD");
@@ -513,7 +531,8 @@ test("cleanup clears a merged copy and keeps an unmerged one's files, dropping o
 
   const dry = await cleanupCopies({ dryRun: true });
   assert.ok(fs.existsSync(gone), "a dry run changes nothing");
-  assert.equal(dry.removed.length, 1);
+  // Only this test's copies: earlier tests leave finished self-repair copies of their own in the same folder.
+  assert.deepEqual(dry.removed.filter((x) => /^(gone-1|stays-2) /.test(x)), ["gone-1 (nothing beyond main)"]);
 
   const res = await cleanupCopies();
   assert.ok(res.removed.some((x) => x.startsWith("gone-1")));
