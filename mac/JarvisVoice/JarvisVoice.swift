@@ -26,6 +26,7 @@ import Carbon
 import Cocoa
 import Combine
 import CoreAudio
+import CoreText
 import Speech
 import SwiftUI
 
@@ -2784,7 +2785,57 @@ struct CaptionPill: View {
     }
 }
 
-// MARK: - The pill (top of the screen, Dynamic Island style)
+// MARK: - The pill (top of the screen): an annunciator strip, the same control room as the board
+
+/// The board's colours and lettering (ui/board.html), so the strip at the top and the panel at the side are one machine:
+/// a black screen, amber for Kai, green while it runs, red when it needs him.
+enum Board {
+    static let screen = Color(red: 0.020, green: 0.020, blue: 0.020)     // #050505
+    static let amber = Color(red: 1.000, green: 0.639, blue: 0.102)      // #ffa31a
+    static let amberDim = Color(red: 0.541, green: 0.353, blue: 0.071)   // #8a5a12
+    static let amberInk = Color(red: 0.141, green: 0.078, blue: 0.000)   // #241400
+    static let red = Color(red: 1.000, green: 0.231, blue: 0.184)        // #ff3b2f
+    static let redDim = Color(red: 0.369, green: 0.086, blue: 0.067)     // #5e1611
+    static let redInk = Color(red: 0.122, green: 0.012, blue: 0.000)     // #1f0300
+    static let green = Color(red: 0.180, green: 0.898, blue: 0.616)      // #2ee59d
+    static let greenInk = Color(red: 0.000, green: 0.141, blue: 0.102)   // #00241a
+    static let plate = Color(red: 0.910, green: 0.878, blue: 0.800)      // #e8e0cc
+    static let plateInk = Color(red: 0.082, green: 0.075, blue: 0.059)   // #15130f
+    static let text = Color(red: 0.949, green: 0.918, blue: 0.847)       // #f2ead8
+    static let unlit = Color(red: 0.098, green: 0.106, blue: 0.110)      // #191b1c
+    static let unlitInk = Color(red: 0.365, green: 0.353, blue: 0.322)   // #5d5a52
+
+    /// One lamp: its word, its lit colour and the ink on it, and the colour the bars and the rule under the strip take.
+    struct Lamp: Equatable {
+        let word: String
+        let fill: Color
+        let ink: Color
+        let signal: Color
+    }
+
+    /// Amber while it listens, green while it runs (the board's 運転), cream while it answers, red when it needs his
+    /// yes or no (the board's 要確認, and it flashes the same way). Standing by and stopped are unlit.
+    static func lamp(_ s: JState) -> Lamp {
+        switch s {
+        case .listening: return Lamp(word: "聴取", fill: amber, ink: amberInk, signal: amber)
+        case .thinking: return Lamp(word: "運転", fill: green, ink: greenInk, signal: green)
+        case .speaking: return Lamp(word: "応答", fill: plate, ink: plateInk, signal: plate)
+        case .confirming: return Lamp(word: "要確認", fill: red, ink: redInk, signal: red)
+        case .idle: return Lamp(word: "待機", fill: unlit, ink: amber, signal: amberDim)
+        case .offline: return Lamp(word: "停止", fill: unlit, ink: unlitInk, signal: unlitInk)
+        }
+    }
+
+    /// The board's dot-matrix face (DotGothic16, carried in the app bundle). The system face stands in if it's missing.
+    static func dot(_ size: CGFloat) -> Font { Font.custom("DotGothic16-Regular", size: size) }
+    /// What the board reads in.
+    static func read(_ size: CGFloat) -> Font { Font.custom("HiraginoSans-W5", size: size) }
+
+    static func registerFont() {
+        guard let url = Bundle.main.url(forResource: "DotGothic16-Kai", withExtension: "ttf") else { return }
+        _ = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }
+}
 
 /// The pill's size right now (measured by SwiftUI), so clicks land on it and pass through everywhere else.
 enum PillMetrics { static var size = CGSize.zero }
@@ -2794,8 +2845,38 @@ struct PillSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
+/// The lamp at the left of the strip: a lit block with the state's word on it, like the lamps on the board.
+/// Waiting on his yes or no, it flashes red (still, if he's asked for less motion).
+struct LampPlate: View {
+    let lamp: Board.Lamp
+    let flashing: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        if flashing && !still {
+            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.55)) { timeline in
+                plate(dark: Int(timeline.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 1)
+            }
+        } else {
+            plate(dark: false)
+        }
+    }
+
+    private func plate(dark: Bool) -> some View {
+        Text(lamp.word)
+            .font(Board.dot(14))
+            .foregroundColor(dark ? Board.red : lamp.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .frame(minWidth: 44, minHeight: 26)
+            .background(Rectangle().fill(dark ? Board.redDim : lamp.fill))
+            .overlay(Rectangle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+    }
+}
+
 /// Five bars that move with whoever is talking (his voice while listening, its voice while speaking),
-/// a slow wave while it works, a gentle pulse while it waits for his yes or no.
+/// a slow wave while it works, a gentle pulse while it waits for his yes or no. Square, like a level meter.
 struct VoiceBars: View {
     let state: JState
     let level: Double
@@ -2805,14 +2886,14 @@ struct VoiceBars: View {
         // Paused when nothing's happening: a pinned pill otherwise redraws 30 times a second all day.
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state == .idle || state == .offline || (state == .listening && level == 0))) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.5) {
+            HStack(spacing: 2) {
                 ForEach(0..<5, id: \.self) { i in
-                    Capsule(style: .continuous)
+                    Rectangle()
                         .fill(color)
                         .frame(width: 3, height: height(i, t))
                 }
             }
-            .frame(width: 25, height: 20)
+            .frame(width: 23, height: 20)
         }
     }
 
@@ -2834,40 +2915,38 @@ struct VoiceBars: View {
     }
 }
 
-/// The pill: black, at the top center of the screen. It grows out of nothing when called, stretches to fit
-/// what he's saying or what Kai is answering, glows in the state's color, and shrinks away when it's done.
+/// The pill: a black strip at the top center of the screen with square corners and an amber edge. A lamp says what
+/// Kai is doing, the bars move with whoever is talking, and the words are what he's saying or what Kai answers. It
+/// grows out of nothing when called, stretches to fit, and shrinks away when it's done.
 struct PillView: View {
     @ObservedObject var c: Controller
 
     var body: some View {
-        let glow = Palette.glow(c.state)
+        let lamp = Board.lamp(c.state)
         let level = Double(c.state == .speaking ? c.outLevel : c.level)
-        HStack(alignment: .center, spacing: 11) {
-            VoiceBars(state: c.state, level: level, color: glow)
+        HStack(alignment: .center, spacing: 10) {
+            LampPlate(lamp: lamp, flashing: c.state == .confirming)
+            VoiceBars(state: c.state, level: level, color: lamp.signal)
             if !c.caption.isEmpty {
                 Text(c.caption)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundColor(Color.white.opacity(0.93))
+                    .font(Board.read(13))
+                    .foregroundColor(Board.text)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 13)
-        .padding(.trailing, c.caption.isEmpty ? 13 : 17)
-        .padding(.vertical, 10)
-        .frame(minHeight: 40)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(glow.opacity(0.38), lineWidth: 1)
-        )
-        .shadow(color: glow.opacity(0.32), radius: 12)
-        .shadow(color: Color.black.opacity(0.35), radius: 6, x: 0, y: 3)
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.leading, 7)
+        .padding(.trailing, c.caption.isEmpty ? 10 : 14)
+        .padding(.top, 7)
+        .padding(.bottom, 9)
+        .frame(minHeight: 42)
+        .background(Rectangle().fill(Board.screen))
+        // The rule under the strip takes the lamp's colour, like the amber line under the board's header.
+        .overlay(alignment: .bottom) { Rectangle().fill(lamp.signal).frame(height: 2) }
+        .overlay(Rectangle().strokeBorder(Board.amberDim, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.5), radius: 7, x: 0, y: 3)
+        .contentShape(Rectangle())
         .onTapGesture { c.toggle() }
         .background(GeometryReader { g in Color.clear.preference(key: PillSizeKey.self, value: g.size) })
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: c.caption)
@@ -2931,6 +3010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
+        Board.registerFont()
         makePanel()
         makeMenu()
         registerHotKey()
@@ -2962,7 +3042,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false // the pill draws its own glow
+        panel.hasShadow = false // the pill draws its own shadow
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
         panel.ignoresMouseEvents = true

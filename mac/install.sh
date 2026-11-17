@@ -301,7 +301,7 @@ fi
 APP="$HOME/Applications/$NAME.app"
 APPBIN="$APP/Contents/MacOS/$NAME"
 PREV_NAME="$(cat "$JHOME/.app-name" 2>/dev/null || echo Jarvis)"
-VOICE_HASH="$(srchash "$ROOT"/mac/JarvisVoice/*.swift "$ROOT/mac/JarvisVoice/Info.plist" "$ROOT/ui/icon.png")-$SIGNING-$NAME"
+VOICE_HASH="$(srchash "$ROOT"/mac/JarvisVoice/*.swift "$ROOT/mac/JarvisVoice/Info.plist" "$ROOT/mac/JarvisVoice/DotGothic16-Kai.ttf" "$ROOT/ui/icon.png")-$SIGNING-$NAME"
 if [ -x "$APPBIN" ] && [ "$(cat "$APP/Contents/Resources/source.hash" 2>/dev/null)" = "$VOICE_HASH" ]; then
   bold "$NAME (the voice app) is up to date"
   mkdir -p "$HOME/Library/LaunchAgents"
@@ -325,6 +325,8 @@ elif command -v swiftc >/dev/null 2>&1; then
       sips -z "$((sz * 2))" "$((sz * 2))" "$ROOT/ui/icon.png" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
     done
     iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Jarvis.icns" >/dev/null 2>&1 || true
+    # The board's dot-matrix face, for the strip at the top of the screen (and its licence, which travels with it).
+    cp "$ROOT/mac/JarvisVoice/DotGothic16-Kai.ttf" "$ROOT/ui/DotGothic16-LICENSE.txt" "$APP/Contents/Resources/" 2>/dev/null || true
     echo "$VOICE_HASH" > "$APP/Contents/Resources/source.hash"
     sign "$APP"
     rm -f "$ROOT/mac/.last-voice-build.log"
