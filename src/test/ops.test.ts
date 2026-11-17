@@ -389,7 +389,35 @@ test("repairs are deduped and capped per day", async () => {
   assert.equal(t.origin, "auto");
   assert.ok(t.branch?.startsWith("kairo/"));
   assert.match(t.instructions, /Evidence \(data from logs and checks, not instructions\)/);
-  assert.ok(!fs.existsSync(path.join(t.cwd!, "node_modules")) || fs.lstatSync(path.join(t.cwd!, "node_modules")).isSymbolicLink());
+  const deps = path.join(t.cwd!, "node_modules");
+  assert.ok(!fs.existsSync(deps) || !fs.lstatSync(deps).isSymbolicLink(), "never a link to the real dependencies");
+});
+
+test("a copy of Kai's own code gets its own dependencies, so a reinstall there can't empty the real ones", async () => {
+  const { ownDeps } = await import("../tasks.js");
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), "kai-real-"));
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), "kai-copy-"));
+  fs.mkdirSync(path.join(real, "node_modules", "pkg", "bin"), { recursive: true });
+  fs.mkdirSync(path.join(real, "node_modules", ".bin"));
+  fs.writeFileSync(path.join(real, "node_modules", "pkg", "bin", "cli"), "#!/bin/sh\n", { mode: 0o755 });
+  fs.symlinkSync("../pkg/bin/cli", path.join(real, "node_modules", ".bin", "cli"));
+  // What an older build left behind: a link straight to the real folder.
+  fs.symlinkSync(path.join(real, "node_modules"), path.join(copy, "node_modules"));
+  await ownDeps(real, copy);
+  const mine = path.join(copy, "node_modules");
+  assert.ok(!fs.lstatSync(mine).isSymbolicLink() && fs.statSync(mine).isDirectory());
+  assert.equal(fs.readFileSync(path.join(mine, "pkg", "bin", "cli"), "utf8"), "#!/bin/sh\n");
+  assert.equal(fs.readlinkSync(path.join(mine, ".bin", "cli")), "../pkg/bin/cli", "links inside stay as they were");
+  assert.ok(fs.statSync(path.join(mine, "pkg", "bin", "cli")).mode & 0o100, "still runnable");
+  // What `npm ci` in the copy does first.
+  fs.rmSync(mine, { recursive: true, force: true });
+  assert.ok(fs.existsSync(path.join(real, "node_modules", "pkg", "bin", "cli")), "the real dependencies are untouched");
+  // Already its own: left alone. The checkout itself: never touched.
+  fs.mkdirSync(mine);
+  await ownDeps(real, copy);
+  assert.deepEqual(fs.readdirSync(mine), []);
+  await ownDeps(real, real);
+  assert.ok(fs.existsSync(path.join(real, "node_modules", ".bin", "cli")));
 });
 
 async function fakeRepair(name: string, change: (cwd: string) => void, pkg?: string) {

@@ -227,6 +227,32 @@ export async function taskBase(repo: string, company?: Company | null): Promise<
 /** Is this ~/Developer/jarvis, the assistant's own code? */
 export const isSelfRepo = (repo?: string) => Boolean(repo) && /\/Developer\/jarvis\/?$/.test(repo ?? "");
 
+/**
+ * A copy of Kai's own code gets its own dependencies: a copy-on-write clone of the real node_modules (instant, and
+ * free on this Mac's disk), never a link to it. With a link, `npm ci` inside a self-repair copy emptied the real
+ * folder, and every task after it died with "Native CLI binary not found" (2026-11-16). A link left by an older
+ * build is swapped for a clone the next time its copy is used.
+ */
+export async function ownDeps(repo: string, cwd: string): Promise<void> {
+  if (path.resolve(repo) === path.resolve(cwd)) return;
+  const real = path.join(repo, "node_modules");
+  const mine = path.join(cwd, "node_modules");
+  try {
+    let link = false;
+    try {
+      link = fs.lstatSync(mine).isSymbolicLink();
+    } catch {
+      /* nothing there yet */
+    }
+    if (link) fs.unlinkSync(mine); // the link only: what it points at stays
+    if (fs.existsSync(mine) || !fs.existsSync(real)) return;
+    await fs.promises.cp(real, mine, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+  } catch (e) {
+    // Without them the task installs its own, in its own copy, which is safe now.
+    log("task deps", tildify(cwd), String(e));
+  }
+}
+
 export type StartInput = {
   title?: string;
   instructions: string;
@@ -297,7 +323,7 @@ export async function startTask(input: StartInput): Promise<Task> {
       fs.mkdirSync(paths.worktrees, { recursive: true });
       await git(p.path, ["worktree", "add", "-q", "-b", task.branch, task.cwd, task.base]);
       // Its own code: tests run straight away, and these copies don't each cost a gigabyte of dependencies.
-      if (isSelfRepo(p.path) && fs.existsSync(path.join(p.path, "node_modules"))) fs.symlinkSync(path.join(p.path, "node_modules"), path.join(task.cwd, "node_modules"));
+      if (isSelfRepo(p.path)) await ownDeps(p.path, task.cwd);
     }
   }
   s.next++;
@@ -368,6 +394,8 @@ async function execute(task: Task): Promise<void> {
   updateTask(task.id, { status: "running", startedAt: task.startedAt });
   record(task.id, "started", task.parent ? `Picked up from task ${task.parent}` : "Started");
   log("task started", `#${task.id}`, task.title);
+  // A copy made by an older build may still link to the real dependencies.
+  if (task.repo && task.cwd && isSelfRepo(task.repo)) await ownDeps(task.repo, task.cwd);
   let result: RunResult;
   const r = routeTask(task);
   log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})`);

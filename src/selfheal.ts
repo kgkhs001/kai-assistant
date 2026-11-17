@@ -22,7 +22,7 @@ import { findProject } from "./projects.js";
 import { onChecks, type Check } from "./monitors.js";
 import { presence } from "./presence.js";
 import { findSkill } from "./skills.js";
-import { allTasks, isSelfRepo, onTaskEnd, startTask, type Task } from "./tasks.js";
+import { allTasks, isSelfRepo, onTaskEnd, ownDeps, startTask, type Task } from "./tasks.js";
 
 const run = promisify(execFile);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -149,6 +149,7 @@ export async function testAndJudge(r: Repair, t: Task): Promise<void> {
     // Test against what's actually live: if the code moved on while this ran, catch up first.
     const head = await git(t.repo, ["rev-parse", "HEAD"]);
     if (head !== t.base) await git(t.cwd, ["rebase", head]);
+    if (t.repo && t.cwd) await ownDeps(t.repo, t.cwd);
     await run("npm", ["test"], { cwd: t.cwd, timeout: 8 * 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, JARVIS_HOME: scratch, JARVIS_ALERTS: "off" } });
     fs.rmSync(scratch, { recursive: true, force: true });
   } catch (e) {
