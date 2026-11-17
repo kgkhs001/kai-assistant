@@ -153,6 +153,7 @@ function saveSoon(): void {
 export function initTasks(): void {
   store = null;
   const s = load();
+  unlinkSharedDeps();
   try {
     // Nothing filed against a thread number yet (no task started since, no picture, no parked step): safe to refile.
     const untouched = !s.tasks.some((t) => t.thread !== undefined) && allParked().length === 0 && recentShows(1).length === 0;
@@ -251,6 +252,34 @@ export async function ownDeps(repo: string, cwd: string): Promise<void> {
     // Without them the task installs its own, in its own copy, which is safe now.
     log("task deps", tildify(cwd), String(e));
   }
+}
+
+/**
+ * At engine start: copies made by an older build still have node_modules as a link to the real folder, and one
+ * `npm ci` in any of them empties it again (2026-11-16: four tasks died with "Native CLI binary not found" after the
+ * fix had landed, from copies made before it). Drop those links: only the link goes, what it points at stays, and
+ * ownDeps gives the copy its own clone if it's used again.
+ */
+export function unlinkSharedDeps(): string[] {
+  const dropped: string[] = [];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(paths.worktrees);
+  } catch {
+    return dropped;
+  }
+  for (const name of names) {
+    const deps = path.join(paths.worktrees, name, "node_modules");
+    try {
+      if (!fs.lstatSync(deps).isSymbolicLink()) continue;
+      fs.unlinkSync(deps);
+      dropped.push(name);
+    } catch {
+      /* no node_modules there */
+    }
+  }
+  if (dropped.length) log("task deps", `dropped ${dropped.length} shared node_modules links: ${dropped.join(", ")}`);
+  return dropped;
 }
 
 export type StartInput = {
