@@ -46,7 +46,7 @@ const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, rea
 const { addExpected, advance, ledgerFindings, markPaid, payoutFindings, readLedger, usd } = await import("../money.js");
 const { parseSchedule, isDue, parseSkill, saveSkill, skills, findSkill, skillsPrompt } = await import("../skills.js");
 const { conditionMet } = await import("../scheduler.js");
-const { protectedChange, requestRepair, repairs, testAndJudge, watchUpdateResult } = await import("../selfheal.js");
+const { evidenceKey, protectedChange, requestRepair, repairs, testAndJudge, watchUpdateResult } = await import("../selfheal.js");
 const { judgeCopy, cleanupCopies } = await import("../cleanup.js");
 const { cleanUserText, misheard, readExchanges, buildDigest, transcriptDir } = await import("../learn.js");
 const { isQuiet } = await import("../alerts.js");
@@ -706,6 +706,26 @@ test("a self-repair's result that lands after the engine is back gets read, and 
   const again = await requestRepair({ title: "landed", evidence: "e", signature: "landed" });
   assert.equal(again.started, false);
   assert.match(again.text, /time to show/);
+});
+
+test("a fixed fault isn't repaired again just because the check still shows the old failures", async () => {
+  const evidence = (since: string, detail: string) => `Check system.tasks, warn since ${since}.\n4 failed today: the learn run\n${detail}`;
+  const old = "#363 the learn run: Native CLI binary for darwin-arm64 not found.";
+  const store = JSON.parse(fs.readFileSync(paths.selfHeal, "utf8"));
+  const sevenHoursAgo = new Date(Date.now() - 7 * 3600_000).toISOString();
+  store.repairs = [{ id: "stale", signature: "system.tasks-x", title: "Background tasks", status: "applied", evidence: evidenceKey(evidence("2026-11-17T03:14:10.005Z", old)), createdAt: sevenHoursAgo, updatedAt: sevenHoursAgo }];
+  fs.writeFileSync(paths.selfHeal, JSON.stringify(store));
+  const perDay = config.selfHealPerDay;
+  config.selfHealPerDay = 99;
+  try {
+    const same = await requestRepair({ title: "Background tasks: 4 failed today", evidence: evidence("2026-11-17T05:00:00.000Z", old), signature: "system.tasks-x" });
+    assert.equal(same.started, false);
+    assert.match(same.text, /same evidence/);
+    const fresh = await requestRepair({ title: "Background tasks: 5 failed today", evidence: evidence("2026-11-17T05:00:00.000Z", `#380 something new: boom\n${old}`), signature: "system.tasks-x" });
+    assert.ok(fresh.started, fresh.text);
+  } finally {
+    config.selfHealPerDay = perDay;
+  }
 });
 
 test("the learning pass sees repeated mishearings, not one-offs", () => {
