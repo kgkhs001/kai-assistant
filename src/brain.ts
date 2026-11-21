@@ -123,8 +123,7 @@ export function voiceNote(): string {
  * offer tacked on. So these turns get a fixed template up front, and the reply is shaped to it before it goes out.
  */
 export function isStatusAsk(prompt: string): boolean {
-  // Only what he said: the notes put ahead of it ("[Voice. …]", "[He's working…]") don't count.
-  const said = prompt.replace(/^(?:\s*\[[^\]]*\])+/, "").trim();
+  const said = whatHeSaid(prompt);
   return [
     /\bone by one\b/i,
     /\bhow(?:'?s| is| are)\b.{0,60}?\b(?:going(?! to\b)|coming along|looking)\b/i,
@@ -132,6 +131,47 @@ export function isStatusAsk(prompt: string): boolean {
     /\b(?:status (?:update|report|check)|give me (?:a |the )?(?:status|rundown|update)|catch me up|any updates?)\b/i,
     /\bwhat(?:'?s| is) the status\b/i,
   ].some((re) => re.test(said));
+}
+
+/** Only what he said: the notes put ahead of it ("[Voice. …]", "[He's working…]", a timestamp) don't count. */
+function whatHeSaid(prompt: string): string {
+  return prompt.replace(/^(?:\s*\[[^\]]*\])+/, "").trim();
+}
+
+const PUSHBACK = [
+  /\bmakes? me look\b/i,
+  /\bi (?:already |just )?(?:said|told you|asked)\b/i,
+  /\bwhy (?:is|are|does|did|didn'?t|isn'?t|can'?t|the hell|tf)\b.{0,60}\bstill\b/i,
+  /\bjust (?:delete|remove|get rid of|kill|undo|revert|do (?:it|what i))\b/i,
+  /\b(?:get rid of|nuke|wipe) (?:this|that|it|the)\b/i,
+  /\b(?:fuck\w*|shit\w*|damn\w*|wtf|ffs|bullshit|ridiculous)\b/i,
+  /[!?]{2,}/,
+];
+
+const STOP = new Set("this that with from have what just your about there them they then than into make look really should would could please again still delete remove".split(" "));
+function words(s: string): Set<string> {
+  return new Set((s.toLowerCase().match(/[a-z0-9']{4,}/g) ?? []).filter((w) => !STOP.has(w)));
+}
+
+/**
+ * He's pushing on something: frustrated ("it makes me look really bad", swearing, "I said…") or asking for the
+ * same thing again. On 2026-11-20 (the RASER PR thread) these turns got full paragraphs on GitHub mechanics
+ * instead of the action, though the general brevity rules were in place. They get their own note up front.
+ */
+export function isPushback(prompt: string, previous = ""): boolean {
+  const said = whatHeSaid(prompt);
+  if (!said) return false;
+  if (PUSHBACK.some((re) => re.test(said))) return true;
+  const now = words(said);
+  const before = words(whatHeSaid(previous));
+  if (now.size < 3 || before.size < 3) return false;
+  const shared = [...now].filter((w) => before.has(w)).length;
+  return shared >= 3 && shared / Math.min(now.size, before.size) >= 0.6;
+}
+
+/** Put ahead of a pushback turn: the action first, in a line, and no explaining he didn't ask for. */
+export function pushbackNote(): string {
+  return `[He's pressing on this. First words: what you did about it, under 20 words ("Done. The commit's gone from the branch."). No mechanics, caveats or why-it-can't, no apology, no recap; a caveat only if he asks why, then one line. If it isn't done yet, do it now, then say so.]`;
 }
 
 /** The template a status rundown follows, put ahead of the request. */
@@ -166,6 +206,7 @@ export function systemPrompt(): string {
 - Lead with the outcome, then the one thing he has to decide or do, if there is one. Most replies are one to three sentences; a spoken reply stays under about 60 words, and over 100 is almost always wrong. He can't listen to a long answer, so a long one fails even when every word is true.
 - Short still covers everything he asked about: one short clause per item, not a paragraph each. Several things in flight: say what changed and what needs him; skip what's on track. If he asked for a list, every item, each in a few words.
 - The detail he didn't ask for (the reasoning, trade-offs, every finding, how you got there) goes in a Markdown file in ~/Documents/Kairo/ or in memory, and the reply says "details are in the file" in a few words. Explain why or how only when he asks, and then give the core reason, not the whole case.
+- He's terse or frustrated, or asking for the same thing again: the action you took, in under 20 words, first. No mechanics or caveats ("GitHub keeps closed PRs") unless he asks why, and then one line.
 - Never hold the answer back as a teaser ("there's more", "want the rest?", "I can keep going"). Short never means vague: name what failed.
 - Voice: plain spoken sentences (no lists or markdown read aloud). Several items: one short sentence each, not one run-on.
 - Text: numbers first, flat, no prose around them.
@@ -391,6 +432,8 @@ class LiveSession {
   /** Requests that were cut off or given up on: whatever they still say later is dropped quietly. */
   private abandoned = new Set<string>();
   private lastAside = 0;
+  /** What he asked last time, so asking for the same thing again is noticed (isPushback). */
+  private lastAsk = "";
 
   constructor(readonly key: string, resume: string | undefined, effort?: Effort, title?: string, first?: Route) {
     this.sessionId = resume ?? "";
@@ -485,6 +528,8 @@ class LiveSession {
 
   async run(prompt: string, opts: RunOptions): Promise<RunResult> {
     const status = isStatusAsk(prompt);
+    const pushed = !status && isPushback(prompt, this.lastAsk);
+    this.lastAsk = prompt;
     this.turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent, voice: opts.voice, onDraft: opts.onDraft, uiChecked: asksForScreen(prompt), status };
     this.lastUsed = Date.now();
     if (this.sessionId) opts.onEvent?.({ type: "session", sessionId: this.sessionId });
@@ -513,7 +558,7 @@ class LiveSession {
     else
       this.input.push({
         type: "user",
-        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${status ? statusNote() + "\n" : ""}${prompt}` },
+        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${status ? statusNote() + "\n" : ""}${pushed ? pushbackNote() + "\n" : ""}${prompt}` },
         parent_tool_use_id: null,
         uuid: mine,
       } as SDKUserMessage);
@@ -1079,7 +1124,7 @@ async function oneShot(prompt: string, opts: RunOptions): Promise<RunResult> {
   const r = routeFor(prompt, opts);
   try {
     const q = query({
-      prompt: status ? `${statusNote()}\n${prompt}` : prompt,
+      prompt: status ? `${statusNote()}\n${prompt}` : isPushback(prompt) ? `${pushbackNote()}\n${prompt}` : prompt,
       options: buildOptions({
         resume: opts.sessionId,
         effort: r?.effort ?? opts.effort,

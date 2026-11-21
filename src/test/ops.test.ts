@@ -836,3 +836,26 @@ test("a multi-item status ask gets the rundown template and the reply goes out o
   assert.equal(shapeStatus("Want me to check?"), "Want me to check?");
   assert.equal(shapeStatus("All on track."), "All on track.");
 });
+
+test("a frustrated or repeated demand gets the action-first note, not a paragraph of mechanics", async () => {
+  const { isPushback, pushbackNote, systemPrompt: sp } = await import("../brain.js");
+  // What he said in the RASER PR thread on 2026-11-20, with the notes put ahead of it.
+  const notes = `[He's working right now in Google Chrome (last input 0s ago).]\n${voiceNote()}\n\n`;
+  for (const s of [
+    "delete this PR, get rid of this commit, it makes me look really bad",
+    "I already told you to delete it",
+    "why is that commit still there??",
+    "just delete the whole PR",
+    "what the fuck, it's still showing",
+  ])
+    assert.ok(isPushback(notes + s), s);
+  // The same demand again, worded differently.
+  assert.ok(isPushback(notes + "remove the AI disclosure commit from the RASER branch", notes + "the RASER branch still has that AI disclosure commit on it"));
+  // Ordinary asks and follow-ups don't count.
+  for (const s of ["fix the login bug", "is the deploy still running?", "deploy Kanha", "run the tests again", voiceNote()]) assert.ok(!isPushback(notes + s), s);
+  assert.ok(!isPushback("check Kanha deploy", "deploy Kanha"));
+  const n = pushbackNote();
+  assert.match(n, /under 20 words/);
+  assert.match(n, /caveat only if he asks why/);
+  assert.match(sp(), /asking for the same thing again: the action you took, in under 20 words, first/);
+});
