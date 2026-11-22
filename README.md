@@ -4,6 +4,17 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+### What changed on Nov 21, 2026
+
+- **Smoother.** The board no longer rebuilds itself every three seconds: the engine pushes a change when there is one (`/api/events`), and only what changed on the page is touched, so lamps keep flashing in rhythm, scrolling stays put, and threads slide into place. The pill's bars follow your voice at the display's rate instead of in steps (the loudness used to redraw the whole pill, text and all, on every audio buffer). The side panel's slide is a spring the window server runs, so it doesn't stutter when the page inside it is busy, and it answers the screen edge the moment the mouse arrives.
+- **Thinks in scripts, not single steps** (`src/codemode.ts`). For anything needing two or more lookups, Kai writes one short script that calls its tools as functions and gets back only what the script prints (`run_code`). Five lookups are one round trip, and a 300-line result that was only needed for one number never enters the conversation. Scripts run in a separate process with no files, no network and no keys, and can only reach lookups and bookkeeping: nothing that sends, spends, deploys or needs your yes.
+- **Builds its own tools** (`src/forge.ts`, `kai tools`). The second time it writes the same kind of script it saves it (`tool_save`) and from then on calls it by name. Tools live in `~/.jarvis/tools`, are tested before they're kept, and ones it stops using are retired.
+- **Reflexes** (`src/reflex.ts`). "What time is it", "volume down", "pause", "set a timer for ten minutes", "what's running", "thanks": answered in milliseconds on this Mac with no model call, even while it's busy. Only when that's the whole request; anything more goes to the model as before. `JARVIS_REFLEXES=off` turns them off.
+- **Moves first** (`src/initiative.ts`, `kai initiative`). An agenda of follow-ups it holds for itself ("check the deploy in twenty minutes" comes back on its own, as a spoken line or as work it starts), a heads-up before a meeting, a nudge when something has waited hours for your yes, schoolwork due inside a day, and the engine warmed when you sit back down. Plain code on the heartbeat, capped at eight unprompted lines a day, twelve minutes apart, nothing after 11:30 pm that you didn't ask for, nothing said twice. `JARVIS_INITIATIVE=off` turns it off.
+- **Its own desk** (`src/desk.ts`, `/desk`, `kai desk`). A browser of its own with no window: it opens, reads, clicks and fills in web pages while you work, and nothing shows on your screen. Background tasks can use it. It never types a password or card number (`kai desk` opens it on screen once so you can sign in), and a button that pays or deletes waits for your yes.
+- **Talks with you, not at you.** When you're talking rather than giving an order (a hello, how the day went, "what do you think"), it answers like someone who knows you, with an opinion, instead of a status line. A fresh conversation is told the last few things you asked, so dropping a long thread doesn't drop the thread of thought.
+- **Clears out after itself** (`src/housekeeping.ts`, `kai tidy [--dry-run]`). Once a day: old conversation transcripts, dependency folders and virtualenvs in its scratch workspace, old digests and logs are deleted; scratch files untouched for three weeks, old safety copies, and memory notes nothing has recalled in two months are moved to `~/.jarvis/archive` (bulky folders to the Trash), never deleted. A memory that restates an older one replaces it. Anything a task is using, any git copy with unmerged work, and any conversation that may still be picked up are left alone. The first run freed 4.6 GB.
+
 ### What changed in November 2026
 
 - **Says less.** Hard limits in the prompt, plus a cap in code on anything spoken (`capSpoken`, 3 sentences or 55 words; "more" gets the rest). No closing offers, no narration.
@@ -36,6 +47,10 @@ kai skills                what it knows how to do
 kai heal                  self-repairs (kai heal apply <id> ships a waiting one)
 kai learn                 run the learning pass now
 kai cleanup [--dry-run]   clear finished task copies
+kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, logs)
+kai initiative            what it's holding to follow up on, and what it did on its own
+kai tools                 the tools it has built for itself
+kai desk [url]            open its own browser on screen, to sign it in to a site
 kai phone <token>         connect Telegram
 ```
 

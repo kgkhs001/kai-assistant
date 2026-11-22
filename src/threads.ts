@@ -414,26 +414,41 @@ export function notePrs(taskId: number, text: string): void {
   if (changed) save();
 }
 
+/**
+ * A thread's log as it was last read, kept until the file changes. The board asks for every visible thread's events
+ * each time it's worked out, and reading and parsing forty logs for that was most of what it cost.
+ */
+const eventCache = new Map<string, { mtimeMs: number; size: number; rows: ThreadEvent[] }>();
+
 export function threadEvents(id: number, opts: { kinds?: EventKind[]; limit?: number } = {}): ThreadEvent[] {
+  const file = logFile(id);
   let rows: ThreadEvent[] = [];
   try {
-    rows = fs
-      .readFileSync(logFile(id), "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l) as ThreadEvent;
-        } catch {
-          return null;
-        }
-      })
-      .filter((x): x is ThreadEvent => x !== null);
+    const st = fs.statSync(file);
+    const hit = eventCache.get(file);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) rows = hit.rows;
+    else {
+      rows = fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => {
+          try {
+            return JSON.parse(l) as ThreadEvent;
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is ThreadEvent => x !== null);
+      if (eventCache.size > 400) eventCache.clear();
+      eventCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, rows });
+    }
   } catch {
     /* no log yet */
   }
-  if (opts.kinds) rows = rows.filter((r) => opts.kinds!.includes(r.kind));
-  return opts.limit ? rows.slice(-opts.limit) : rows;
+  // Always a copy: the kept rows are shared by everyone who asks.
+  const picked = opts.kinds ? rows.filter((r) => opts.kinds!.includes(r.kind)) : [...rows];
+  return opts.limit ? picked.slice(-opts.limit) : picked;
 }
 
 // ---------------------------------------------------------------- the story, as text and as a picture

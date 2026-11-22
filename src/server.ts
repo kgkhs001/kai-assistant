@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.js";
-import { awayState, lookSeq } from "./away.js";
+import { awayState, lookSeq, openParked } from "./away.js";
 import { allowBlocked, askThread, board, recentShows, threadDetail } from "./board.js";
 import { renameThread } from "./threads.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
@@ -17,6 +17,7 @@ import { dashboard } from "./dashboard.js";
 import { runMonitors } from "./monitors.js";
 import { runSkill } from "./scheduler.js";
 import { findSkill } from "./skills.js";
+import { acceptedEncodings, Assets, dutyTtl, etagMatches, Hub, memo, represent, type Snapshot } from "./live.js";
 import { canvas } from "./canvas.js";
 import { config, log, paths, wakeWords, type Effort } from "./config.js";
 import { devices } from "./devices.js";
@@ -25,8 +26,9 @@ import { ollamaVersion } from "./ollama.js";
 import { presence } from "./presence.js";
 import { route } from "./router.js";
 import { prewarmTts, speculate, speech, ttsEnabled, VOICE_LIST } from "./tts.js";
-import { clearSession, getSession, recentSessions, touchSession } from "./sessions.js";
-import { ackNotice, cancelTask, comeBack, goAway, initTasks, pendingNotices, startTask, taskCounts, tasksForApi, watchForReturn } from "./tasks.js";
+import { clearSession, currentSession, getSession, recentSessions, touchSession } from "./sessions.js";
+import { deskRoute } from "./deskRoutes.js";
+import { ackNotice, allTasks, cancelTask, comeBack, goAway, initTasks, pendingNotices, startTask, taskCounts, tasksForApi, watchForReturn } from "./tasks.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(here, "..", "ui");
@@ -49,9 +51,114 @@ function voiceThread(channel: string, asked: string | undefined): { sessionId?: 
 
 const effortOf = (v: unknown): Effort | undefined => (["low", "medium", "high"].includes(String(v)) ? (v as Effort) : undefined);
 
+/**
+ * Does this request change what the board shows? Anything that isn't a GET may, except the ones the voice app sends
+ * many times a minute while he's talking (speak, warm) and the conversation itself: those must not make the board be
+ * worked out again mid-reply, and a task one of them starts is noticed by the pulse within the second anyway.
+ */
+const touchesBoard = (req: http.IncomingMessage): boolean => req.method !== "GET" && !/^\/api\/(speak|warm|chat|ask)(\?|$)/.test(req.url ?? "");
+
 function json(res: http.ServerResponse, status: number, body: unknown): void {
+  // He just did something (approved a step, started a task): the page's very next question gets a fresh answer.
+  if (touchesBoard(res.req)) changed();
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
+}
+
+// ---------------------------------------------------------------- live pages (live.ts)
+
+/**
+ * What moves fast on the board, as one cheap string (everything here is already in memory): which tasks are going
+ * and what each is doing this moment, what's waiting on him, whether he's away, the newest picture. While this
+ * hasn't changed there's no need to work the whole board out again.
+ */
+function pulse(): string {
+  let s = `${lookSeq()}|${awayState().on}|${pendingApprovals().map((a) => a.id).join(",")}|${openParked().length}|${recentShows(1)[0]?.id ?? ""}`;
+  const tasks = allTasks();
+  for (const t of tasks) if (t.status === "running" || t.status === "waiting" || t.status === "queued") s += `|${t.id}:${t.status}:${t.activity ?? ""}`;
+  return `${s}|${tasks.length}`;
+}
+
+// The board and the dashboard are worked out once for everyone who asks: at most about once a second, and then only
+// when something on them moved (pulse, above); every five seconds regardless, for the slow things; and less often
+// still if working them out is slow. This is the event loop that streams his replies, so it isn't spent redoing the
+// board for every open page every few seconds.
+const boardSnap = memo(board, { ttl: (s) => dutyTtl(1000, s.cost), idle: 5000, pulse });
+// The dashboard's mood also says "working" while a conversation is going (the voice app colours its edge by it), so
+// its pulse includes that. It's the cheap one of the two: no thread records are read for it.
+const dashSnap = memo(dashboard, { ttl: (s) => dutyTtl(1000, s.cost), idle: 5000, pulse: () => `${isBusy()}|${pulse()}` });
+
+/** What a page can listen for on /api/events. The loop behind it runs only while a page is connected. */
+const hub = new Hub([
+  { event: "board", read: () => boardSnap.get() },
+  { event: "dashboard", read: () => dashSnap.get() },
+  {
+    event: "look",
+    read: () => {
+      const seq = lookSeq();
+      return { hash: String(seq), body: JSON.stringify({ seq }) };
+    },
+  },
+]);
+
+let telling = false;
+/** Something was changed through this server: forget the snapshots and tell the open pages now, not at the next round. */
+function changed(): void {
+  boardSnap.stale();
+  dashSnap.stale();
+  if (telling || !hub.size) return;
+  telling = true;
+  setImmediate(() => {
+    telling = false;
+    hub.check();
+  });
+}
+
+/** A snapshot as JSON: "you already have it" (304) when the page names the version it holds. */
+function sendSnapshot(req: http.IncomingMessage, res: http.ServerResponse, snap: Snapshot<unknown>): void {
+  const head = { ETag: snap.etag, "Cache-Control": "no-store" };
+  if (etagMatches(req.headers["if-none-match"], snap.etag)) {
+    res.writeHead(304, head);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...head, "Content-Type": "application/json; charset=utf-8" });
+  res.end(snap.body);
+}
+
+/** GET /api/events: the board (and "look at this") pushed as they change. `?feeds=dashboard` for the second page. */
+function events(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
+  const feeds = (url.searchParams.get("feeds") ?? "board,look").split(",").filter(Boolean);
+  res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+  res.write("retry: 2000\n\n");
+  const leave = hub.join((chunk) => {
+    if (res.writableEnded || res.destroyed) throw new Error("gone");
+    // A page that stopped reading (asleep, stuck) doesn't get to pile boards up in memory: hang up, it reconnects.
+    if (res.writableLength > 2_000_000) {
+      res.destroy();
+      throw new Error("not reading");
+    }
+    res.write(chunk);
+  }, feeds);
+  res.on("close", leave);
+}
+
+const assets = new Assets();
+const squeezes = (type: string) => /^text\/|json|svg/.test(type);
+
+/** A file from ui/: from memory, compressed once per version, and "you already have it" (304) when that's so. */
+async function sendFile(req: http.IncomingMessage, res: http.ServerResponse, name: string, type: string, cache = "no-cache"): Promise<void> {
+  const squeeze = squeezes(type) && acceptedEncodings(req.headers["accept-encoding"]).length > 0;
+  const asset = await assets.get(path.join(UI_DIR, name), { compress: squeeze });
+  const head = { ETag: asset.etag, "Cache-Control": cache, Vary: "Accept-Encoding" };
+  if (etagMatches(req.headers["if-none-match"], asset.etag)) {
+    res.writeHead(304, head);
+    res.end();
+    return;
+  }
+  const { body, encoding } = squeeze ? represent(asset, req.headers["accept-encoding"]) : { body: asset.raw, encoding: undefined };
+  res.writeHead(200, { ...head, "Content-Type": type, "Content-Length": body.length, ...(encoding ? { "Content-Encoding": encoding } : {}) });
+  res.end(body);
 }
 
 async function readBody(req: http.IncomingMessage, limit = 2_000_000): Promise<Record<string, unknown>> {
@@ -133,22 +240,22 @@ export function startServer(port = config.port): http.Server {
       const url = new URL(req.url ?? "/", "http://localhost");
       const p = url.pathname;
 
-      if (req.method === "GET" && (p === "/" || p === "/index.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "index.html")));
+      // Kai's own browser: the page that shows it, and the picture behind that page (deskRoutes.ts).
+      if (p === "/desk" || p === "/desk.html" || p.startsWith("/api/desk")) {
+        if (await deskRoute(req, res, p, UI_DIR, readBody)) return;
       }
+      // Whatever this request changed is on the board the moment it's done, not at the next round.
+      if (touchesBoard(req)) res.once("close", changed);
+
+      const html = "text/html; charset=utf-8";
+      if (req.method === "GET" && (p === "/" || p === "/index.html")) return await sendFile(req, res, "index.html", html);
       // The board: threads side by side. (/dash is the old address; the voice app and bookmarks still use it.)
-      if (req.method === "GET" && (p === "/board" || p === "/dash" || p === "/dash.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "board.html")));
-      }
+      if (req.method === "GET" && (p === "/board" || p === "/dash" || p === "/dash.html")) return await sendFile(req, res, "board.html", html);
       // Everything else that used to be on the dashboard: every company's tickets, Kai's own health, what it learned.
-      if (req.method === "GET" && p === "/more") {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "dash.html")));
-      }
-      if (req.method === "GET" && p === "/api/dashboard") return json(res, 200, dashboard());
-      if (req.method === "GET" && p === "/api/board") return json(res, 200, board());
+      if (req.method === "GET" && p === "/more") return await sendFile(req, res, "dash.html", html);
+      if (req.method === "GET" && p === "/api/events") return events(req, res, url);
+      if (req.method === "GET" && p === "/api/dashboard") return sendSnapshot(req, res, dashSnap.get());
+      if (req.method === "GET" && p === "/api/board") return sendSnapshot(req, res, boardSnap.get());
       if (req.method === "GET" && p === "/api/look") return json(res, 200, { seq: lookSeq() });
       if (req.method === "GET" && p === "/api/shows") return json(res, 200, recentShows(20));
       const th = /^\/api\/threads\/(\d+)(\/ask|\/rename)?$/.exec(p);
@@ -186,23 +293,11 @@ export function startServer(port = config.port): http.Server {
         if (!skill) return json(res, 404, { error: "no such skill" });
         return json(res, 200, { taskId: await runSkill(skill, undefined) });
       }
-      if (req.method === "GET" && (p === "/arm" || p === "/arm.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "arm.html")));
-      }
+      if (req.method === "GET" && (p === "/arm" || p === "/arm.html")) return await sendFile(req, res, "arm.html", html);
       if (req.method === "GET" && p === "/api/devices/arm") return json(res, 200, { now: Date.now(), state: armState() });
-      if (req.method === "GET" && p === "/manifest.json") {
-        res.writeHead(200, { "Content-Type": "application/manifest+json" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "manifest.json")));
-      }
-      if (req.method === "GET" && p === "/icon.png") {
-        res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "max-age=86400" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "icon.png")));
-      }
-      if (req.method === "GET" && p === "/icon.svg") {
-        res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "max-age=86400" });
-        return res.end(fs.readFileSync(path.join(UI_DIR, "icon.svg")));
-      }
+      if (req.method === "GET" && p === "/manifest.json") return await sendFile(req, res, "manifest.json", "application/manifest+json");
+      if (req.method === "GET" && p === "/icon.png") return await sendFile(req, res, "icon.png", "image/png", "max-age=86400");
+      if (req.method === "GET" && p === "/icon.svg") return await sendFile(req, res, "icon.svg", "image/svg+xml", "max-age=86400");
       if (req.method === "GET" && p === "/api/status") return json(res, 200, await status());
       if (req.method === "GET" && p === "/api/sessions") return json(res, 200, recentSessions());
       if (req.method === "GET" && p === "/api/approvals") return json(res, 200, pendingApprovals());
@@ -246,7 +341,7 @@ export function startServer(port = config.port): http.Server {
         const body = await readBody(req);
         const channel = typeof body.channel === "string" && body.channel ? body.channel : "voice";
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
-        if (!sessionId && body.resumeChannel === true) sessionId = getSession(channel)?.id;
+        if (!sessionId && body.resumeChannel === true) sessionId = (body.voice === true ? getSession(channel) : currentSession(channel))?.id;
         const voice = body.voice === true;
         const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
         const engine = warmUp({ channel, sessionId: thread.sessionId, fresh: thread.fresh, effort: effortOf(body.effort) ?? (voice ? config.voiceEffort : undefined) });
@@ -268,7 +363,7 @@ export function startServer(port = config.port): http.Server {
         if (!prompt) return json(res, 400, { error: "prompt is required" });
         const channel = typeof body.channel === "string" && body.channel ? body.channel : "web";
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
-        if (!sessionId && body.resumeChannel === true) sessionId = getSession(channel)?.id;
+        if (!sessionId && body.resumeChannel === true) sessionId = (body.voice === true ? getSession(channel) : currentSession(channel))?.id;
         const voice = body.voice === true;
         const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
         if (thread.fresh && sessionId) log("voice thread", "starting fresh (idle over", VOICE_THREAD_MS / 3600_000, "h)");
@@ -322,7 +417,8 @@ export function startServer(port = config.port): http.Server {
         if (!prompt) return json(res, 400, { error: "prompt is required" });
         const channel = typeof body.channel === "string" && body.channel ? body.channel : "quick";
         if (body.fresh === true) clearSession(channel);
-        const prev = getSession(channel);
+        // Carried on only while it's recent: a quick-action thread that ran for weeks was re-read on every ask.
+        const prev = currentSession(channel);
         const result = await runJarvis(prompt, { channel, sessionId: prev?.id, approver: async () => false });
         if (result.sessionId) touchSession(channel, result.sessionId, prompt);
         return json(res, 200, { text: result.text, sessionId: result.sessionId, error: result.error ?? null });

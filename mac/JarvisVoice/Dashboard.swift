@@ -494,19 +494,16 @@ private struct BoardPanelView: View {
     }
 }
 
-/// Slides the content in from the edge and back out the same way. A spring, so reversing mid-slide just re-targets from
-/// wherever it is. Reduced motion gets a short fade.
+/// The panel's content, at rest. It doesn't move itself any more: the slide is a spring on the layer it's drawn into
+/// (DashboardPanel.slide), which the window server runs. As a SwiftUI offset, every frame of the slide was a layout
+/// pass on the main thread with a web view inside it, and it dropped frames whenever the page was busy.
 private struct DashboardHost: View {
     @ObservedObject var model: DashboardModel
-    private let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     var body: some View {
         BoardPanelView(model: model)
             .shadow(color: .black.opacity(0.35), radius: 14, x: -2, y: 4)
             .padding(DashboardPanel.gutter)
-            .offset(x: reduce || model.visible ? 0 : DashboardPanel.width + DashboardPanel.gutter * 2 + 4)
-            .opacity(reduce && !model.visible ? 0 : 1)
-            .animation(reduce ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 1), value: model.visible)
     }
 }
 
@@ -520,8 +517,11 @@ final class DashboardPanel: NSObject {
 
     private var model: DashboardModel!
     private var panel: NSPanel!
+    /// The view the content is drawn into; the slide moves its layer.
+    private var stage: NSView?
     private var sliver: NSPanel!
     private var tick: Timer?
+    private var mouseMonitors: [Any] = []
     private var pollTask: Task<Void, Never>?
     private var edgeSince: Date?
     private var awaySince: Date?
@@ -544,6 +544,11 @@ final class DashboardPanel: NSObject {
             MainActor.assumeIsolated { self?.watchMouse() }
         }
         RunLoop.main.add(tick!, forMode: .common)
+        // The timer alone looked ten times a second, so the panel answered the edge up to a tenth of a second late, and
+        // unevenly. The mouse moving now tells it directly; the timer is left for what happens while the mouse is still.
+        let moved: (NSEvent) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.watchMouse() } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: moved) { mouseMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { e in moved(e); return e }) { mouseMonitors.append(l) }
 
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -585,8 +590,55 @@ final class DashboardPanel: NSObject {
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.sharingType = .none // money and tickets stay out of screen shares, recordings and Kai's own screenshots
-        p.contentView = NSHostingView(rootView: DashboardHost(model: model))
+        // The content sits in its own layer inside a plain container, so the slide can move that layer without touching
+        // the window's.
+        let container = NSView()
+        container.wantsLayer = true
+        let host = NSHostingView(rootView: DashboardHost(model: model))
+        host.wantsLayer = true
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        p.contentView = container
+        stage = host
         return p
+    }
+
+    /// How far the content travels: its own width, the gutters, and a little more so the shadow clears the edge.
+    private static let travel = width + gutter * 2 + 4
+
+    /// Slide the content in from the edge, or back out. A critically damped spring that the window server runs, so it
+    /// keeps its frame rate whatever the main thread is doing, and reversing mid-slide starts from wherever it is.
+    /// Reduced motion gets a short fade instead.
+    private func slide(open: Bool) {
+        guard let layer = stage?.layer else { return }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Where it is right now only matters while a slide is attached (mid-move, or held closed); otherwise it's at rest.
+        let shown = layer.animation(forKey: "slide") != nil ? layer.presentation() : nil
+        let anim: CABasicAnimation
+        if reduce {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = shown?.opacity ?? (open ? 0 : 1)
+            fade.toValue = open ? 1 : 0
+            fade.duration = 0.12
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            anim = fade
+        } else {
+            let spring = CASpringAnimation(keyPath: "transform.translation.x")
+            let at = (shown?.value(forKeyPath: "transform.translation.x") as? NSNumber).map { CGFloat(truncating: $0) }
+            spring.fromValue = at ?? (open ? Self.travel : 0)
+            spring.toValue = open ? 0 : Self.travel
+            spring.mass = 1
+            spring.stiffness = 340
+            spring.damping = 2 * sqrt(340) // critical: no overshoot past the edge
+            spring.duration = spring.settlingDuration
+            anim = spring
+        }
+        // Closed, it holds where it ended (off screen) until the window is taken away; open, it ends at rest.
+        anim.fillMode = .forwards
+        anim.isRemovedOnCompletion = open
+        layer.removeAnimation(forKey: "slide")
+        layer.add(anim, forKey: "slide")
     }
 
     private func makeSliver() -> NSPanel {
@@ -679,6 +731,10 @@ final class DashboardPanel: NSObject {
             if Date().timeIntervalSince(e) >= dwell { show(on: screen) }
         } else {
             edgeSince = Date()
+            // A mouse resting on the edge sends nothing more: look again the moment the dwell is up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + dwell + 0.01) { [weak self] in
+                MainActor.assumeIsolated { self?.watchMouse() }
+            }
         }
     }
 
@@ -689,6 +745,7 @@ final class DashboardPanel: NSObject {
         panel.setFrame(NSRect(x: v.maxX - w, y: v.minY, width: w, height: v.height), display: true)
         panel.orderFrontRegardless()
         model.visible = true
+        slide(open: true)
         keepOnThisDesktop()
         edgeSince = nil
         awaySince = nil
@@ -698,6 +755,7 @@ final class DashboardPanel: NSObject {
 
     private func hide() {
         model.visible = false
+        slide(open: false)
         awaySince = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self, !self.model.visible else { return }

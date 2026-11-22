@@ -79,8 +79,24 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
     @Published var announceTasks: Bool = defaults.object(forKey: "announceTasks") as? Bool ?? true {
         didSet { defaults.set(announceTasks, forKey: "announceTasks") }
     }
-    @Published var level: Float = 0      // microphone
-    @Published var outLevel: Float = 0   // what it's saying
+    /// How loud he is and how loud Kai is. Not published on purpose: these change dozens of times a second, and as
+    /// @Published values each change re-laid-out the whole pill (its text included). The bars read `levels` once per
+    /// frame instead; the only thing the pill needs to hear about is whether there's anything to follow (`hearing`).
+    let levels = LevelFeed()
+    var level: Float {      // microphone
+        get { levels.mic }
+        set {
+            levels.mic = newValue
+            let on = newValue > 0
+            if on != hearing { hearing = on }
+        }
+    }
+    var outLevel: Float {   // what it's saying
+        get { levels.out }
+        set { levels.out = newValue }
+    }
+    /// The microphone is carrying his voice right now (so the bars should be moving while it listens).
+    @Published private(set) var hearing = false
     @Published var name: String = defaults.string(forKey: "assistantName") ?? "Kairo"
     @Published var mode: ListenMode = ListenMode(rawValue: defaults.string(forKey: "mode") ?? "wake") ?? .wake {
         didSet { defaults.set(mode.rawValue, forKey: "mode"); restartIdleListening() }
@@ -2875,29 +2891,56 @@ struct LampPlate: View {
     }
 }
 
+/// The loudness the bars follow: written by the microphone and the voice meter, read by the bars once per frame.
+/// A plain class, so writing to it redraws nothing by itself. Main thread only.
+final class LevelFeed {
+    var mic: Float = 0
+    var out: Float = 0
+}
+
+/// Eases the bars toward the measured loudness, like a level meter: up fast, down slower. The measurements arrive in
+/// steps (one per audio buffer); this is what turns them into continuous motion.
+final class LevelFollower {
+    private var value = 0.0
+    private var last = 0.0
+
+    func step(toward target: Double, at t: Double) -> Double {
+        let dt = min(0.1, max(0, t - last))
+        last = t
+        let rate = target > value ? 30.0 : 11.0
+        value += (target - value) * (1 - exp(-dt * rate))
+        return value
+    }
+}
+
 /// Five bars that move with whoever is talking (his voice while listening, its voice while speaking),
 /// a slow wave while it works, a gentle pulse while it waits for his yes or no. Square, like a level meter.
 struct VoiceBars: View {
     let state: JState
-    let level: Double
+    let feed: LevelFeed
+    /// The microphone has his voice on it (while listening, the bars only run then).
+    let hearing: Bool
     let color: Color
+    @State private var follow = LevelFollower()
 
     var body: some View {
-        // Paused when nothing's happening: a pinned pill otherwise redraws 30 times a second all day.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state == .idle || state == .offline || (state == .listening && level == 0))) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<5, id: \.self) { i in
-                    Rectangle()
-                        .fill(color)
-                        .frame(width: 3, height: height(i, t))
+        // Paused when nothing's happening: a pinned pill otherwise redraws all day. While it runs it draws at the
+        // display's own rate, in one Canvas: five rectangles, no layout pass. (It used to be five views resized 30 times
+        // a second from a level that itself only changed 20 times a second, which is why the bars stepped.)
+        TimelineView(.animation(paused: state == .idle || state == .offline || (state == .listening && !hearing))) { timeline in
+            Canvas { ctx, size in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let level = follow.step(toward: Double(state == .speaking ? feed.out : feed.mic), at: t)
+                for i in 0..<5 {
+                    let h = height(i, t, level)
+                    ctx.fill(Path(CGRect(x: CGFloat(i) * 5, y: (size.height - h) / 2, width: 3, height: h)), with: .color(color))
                 }
             }
             .frame(width: 23, height: 20)
         }
     }
 
-    private func height(_ i: Int, _ t: Double) -> CGFloat {
+    private func height(_ i: Int, _ t: Double, _ level: Double) -> CGFloat {
         let phase = Double(i) * 0.9
         let shape = [0.55, 0.85, 1.0, 0.85, 0.55][i]
         switch state {
@@ -2923,10 +2966,9 @@ struct PillView: View {
 
     var body: some View {
         let lamp = Board.lamp(c.state)
-        let level = Double(c.state == .speaking ? c.outLevel : c.level)
         HStack(alignment: .center, spacing: 10) {
             LampPlate(lamp: lamp, flashing: c.state == .confirming)
-            VoiceBars(state: c.state, level: level, color: lamp.signal)
+            VoiceBars(state: c.state, feed: c.levels, hearing: c.hearing, color: lamp.signal)
             if !c.caption.isEmpty {
                 Text(c.caption)
                     .font(Board.read(13))
@@ -2941,11 +2983,12 @@ struct PillView: View {
         .padding(.top, 7)
         .padding(.bottom, 9)
         .frame(minHeight: 42)
-        .background(Rectangle().fill(Board.screen))
+        // The shadow hangs off the black plate alone. On the whole strip it had to be blurred again every time the bars
+        // or the words moved; the plate is one flat rectangle, so the shadow is the same one and costs nothing to keep.
+        .background(Rectangle().fill(Board.screen).shadow(color: Color.black.opacity(0.5), radius: 7, x: 0, y: 3))
         // The rule under the strip takes the lamp's colour, like the amber line under the board's header.
         .overlay(alignment: .bottom) { Rectangle().fill(lamp.signal).frame(height: 2) }
         .overlay(Rectangle().strokeBorder(Board.amberDim, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.5), radius: 7, x: 0, y: 3)
         .contentShape(Rectangle())
         .onTapGesture { c.toggle() }
         .background(GeometryReader { g in Color.clear.preference(key: PillSizeKey.self, value: g.size) })

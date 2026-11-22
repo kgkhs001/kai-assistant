@@ -131,7 +131,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
   .chips button { font-size: 13px; }
   @media (max-width: 720px) { body { grid-template-columns: 1fr; } aside { display: none; } }
-  @media (prefers-reduced-motion: reduce) { .mark, .msg { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .mark, .msg, .typing, .dot.run { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -195,7 +195,8 @@
   const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 
   // ---------- markdown (small, safe) ----------
-  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Quotes are escaped too: a link's address goes inside href="…", and a quote in it must not end the attribute.
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   function inline(s) {
     return s
       .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
@@ -232,26 +233,44 @@
     current = { id: "t" + Date.now().toString(36), sessionId: null, title: "New thread", messages: [], updatedAt: Date.now() };
     render(); renderThreads(); input.focus();
   }
-  function saveThread() {
+  // Saving writes every thread to localStorage in one go, which is slow enough to see when it happens in the middle
+  // of a streamed reply (it used to, on every tool step). The list in memory is brought up to date at once; the
+  // write itself waits for a quiet moment, and always happens before the page goes away.
+  let saveTimer = 0;
+  function persist() { clearTimeout(saveTimer); saveTimer = 0; store.set(threads); }
+  function saveThread(now) {
     if (!current) return;
     current.updatedAt = Date.now();
     threads = [current, ...threads.filter((t) => t.id !== current.id)];
-    store.set(threads); renderThreads();
+    if (now) persist(); else if (!saveTimer) saveTimer = setTimeout(persist, 800);
+    renderThreads();
   }
+  window.addEventListener("pagehide", () => { if (saveTimer) persist(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && saveTimer) persist(); });
+  let listShown = null;
   function renderThreads() {
+    // Only when the list would read differently: the titles, their order, or which one is open.
+    const sig = JSON.stringify([current && current.id, threads.map((t) => [t.id, t.title])]);
+    if (sig === listShown) return;
+    listShown = sig;
     threadsEl.innerHTML = "";
     for (const t of threads) {
       const d = document.createElement("div");
       d.className = "thread" + (current && t.id === current.id ? " active" : "");
       d.innerHTML = `<span>${esc(t.title)}</span><span class="x" title="Delete">✕</span>`;
-      d.onclick = (e) => { if (e.target.classList.contains("x")) { threads = threads.filter((x) => x.id !== t.id); store.set(threads); if (current && current.id === t.id) newThread(); else renderThreads(); return; } current = t; render(); renderThreads(); };
+      d.onclick = (e) => { if (e.target.classList.contains("x")) { threads = threads.filter((x) => x.id !== t.id); persist(); if (current && current.id === t.id) newThread(); else renderThreads(); return; } current = t; render(); renderThreads(); };
       threadsEl.appendChild(d);
     }
   }
 
   // ---------- rendering ----------
+  // The whole log is built only when the thread on screen changes. While a reply streams, messages are added and
+  // changed one node at a time: rebuilding the log for every tool step replayed every bubble's entrance.
+  const shown = new WeakMap();   // message -> its element in the log
+  let live = null;               // the reply being streamed (see "streaming", below)
   function render() {
     $("title").textContent = current ? current.title : me.name;
+    live = null;
     log.innerHTML = "";
     if (!current || current.messages.length === 0) {
       log.innerHTML = `<div class="empty"><svg class="mark big" aria-hidden="true"><use href="#feather"/></svg>
@@ -266,10 +285,20 @@
       return;
     }
     for (const m of current.messages) log.appendChild(node(m));
-    scroll();
+    toBottom();
+  }
+  function add(m, before) {
+    if (log.firstElementChild && log.firstElementChild.classList.contains("empty")) log.innerHTML = "";
+    log.insertBefore(node(m), (before && shown.get(before)) || null);
+    follow();
   }
   function hourWord() { const h = new Date().getHours(); return h < 12 ? "morning" : h < 18 ? "afternoon" : "evening"; }
   function node(m) {
+    const d = build(m);
+    shown.set(m, d);
+    return d;
+  }
+  function build(m) {
     if (m.role === "tool") { const d = document.createElement("div"); d.className = "tool"; d.textContent = m.text; return d; }
     if (m.role === "approval") {
       const d = document.createElement("div"); d.className = "approval" + (m.decision ? " decided" : ""); d.dataset.id = m.id;
@@ -282,18 +311,104 @@
     }
     const d = document.createElement("div"); d.className = "msg " + m.role;
     const b = document.createElement("div"); b.className = "bubble";
-    if (m.role === "user") b.textContent = m.text; else b.innerHTML = md(m.text) + (m.streaming ? '<span class="typing"></span>' : "");
+    if (m.role === "user") b.textContent = m.text;
+    else if (m.streaming) startStream(m, b);
+    else b.innerHTML = md(m.text);
     d.appendChild(b);
-    if (m.role === "assistant" && !m.streaming) {
-      const meta = document.createElement("div"); meta.className = "meta";
-      const c = document.createElement("button"); c.textContent = "Copy"; c.onclick = () => navigator.clipboard.writeText(m.text).then(() => (c.textContent = "Copied"));
-      meta.appendChild(c); if (m.cost) meta.append(`$${m.cost.toFixed(3)}`); d.appendChild(meta);
-    }
+    if (m.role === "assistant" && !m.streaming) d.appendChild(meta(m));
     return d;
   }
-  function scroll() { const el = $("log"); el.scrollTop = el.scrollHeight; }
+  function meta(m) {
+    const meta = document.createElement("div"); meta.className = "meta";
+    const c = document.createElement("button"); c.textContent = "Copy"; c.onclick = () => navigator.clipboard.writeText(m.text).then(() => (c.textContent = "Copied"));
+    meta.appendChild(c); if (m.cost) meta.append(`$${m.cost.toFixed(3)}`);
+    return meta;
+  }
+
+  // ---------- following the bottom ----------
+  // The log follows new text only while he is at the bottom of it. Scroll up to read something and it stays put;
+  // scroll back down and it follows again. Following is a short glide, not a jump per line.
+  const scroller = $("log");
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let pinned = true, lastTop = 0, target = 0, gliding = 0;
+  scroller.addEventListener("scroll", () => {
+    const top = scroller.scrollTop;
+    if (top < lastTop - 1) pinned = false;
+    else if (scroller.scrollHeight - top - scroller.clientHeight < 40) pinned = true;
+    lastTop = top;
+  }, { passive: true });
+  function toBottom() { pinned = true; scroller.scrollTop = scroller.scrollHeight; lastTop = scroller.scrollTop; }
+  /** Something was added: if he's at the bottom, go there. Call after the write; this is the frame's one layout read. */
+  function follow() {
+    if (!pinned) return;
+    target = scroller.scrollHeight - scroller.clientHeight;
+    if (calm.matches || target - scroller.scrollTop > 1200) { scroller.scrollTop = target; lastTop = scroller.scrollTop; return; }
+    if (!gliding) gliding = requestAnimationFrame(glide);
+  }
+  function glide() {
+    gliding = 0;
+    const gap = target - scroller.scrollTop;
+    if (!pinned || gap < 0.5) return;
+    scroller.scrollTop += gap < 2 ? gap : Math.max(1, gap * 0.35);
+    lastTop = scroller.scrollTop;
+    gliding = requestAnimationFrame(glide);
+  }
+
+  // ---------- streaming: one paint per frame ----------
+  // Text arrives a word at a time, far faster than the screen repaints. It used to be put on the page per word, by
+  // turning the whole reply so far back into HTML each time (slower with every word) and then forcing a layout to
+  // scroll. Now words are collected and the page is touched once per frame; and only the paragraph still being
+  // written is re-made. Everything before the last blank line (outside a code block) is finished and left alone.
+  // The result is the same HTML md() gives for the whole text, because a blank line ends every kind of block.
+  function startStream(m, bubble) {
+    const mark = document.createComment(""), typing = document.createElement("span");
+    typing.className = "typing";
+    bubble.append(mark, typing);
+    live = { m, bubble, mark, typing, cut: 0, painted: "", queued: 0 };
+    paint();
+  }
+  function settled(text, from) {
+    let cut = from, fence = false;
+    for (let i = from, nl; (nl = text.indexOf("\n", i)) >= 0; i = nl + 1) {
+      const line = text.slice(i, nl);
+      if (/^```/.test(line)) fence = !fence;
+      else if (!fence && /^\s*$/.test(line)) cut = nl + 1;
+    }
+    return cut;
+  }
+  function paint() {
+    const s = live;
+    if (!s) return;
+    s.queued = 0;
+    const text = s.m.text;
+    if (text === s.painted) return;
+    const t = document.createElement("template");
+    while (s.mark.nextSibling !== s.typing) s.mark.nextSibling.remove();
+    const cut = settled(text, s.cut);
+    if (cut > s.cut) { t.innerHTML = md(text.slice(s.cut, cut)); s.bubble.insertBefore(t.content, s.mark); s.cut = cut; }
+    t.innerHTML = md(text.slice(cut));
+    s.bubble.insertBefore(t.content, s.typing);
+    s.painted = text;
+    follow();
+  }
+  function queuePaint() {
+    if (live && !live.queued) live.queued = requestAnimationFrame(paint);
+  }
+  /** The reply is complete: take the cursor away and add the row under it, without rebuilding anything else. */
+  function finish(m) {
+    const el = shown.get(m), s = live && live.m === m ? live : null;
+    live = null;
+    if (!el) return;
+    const bubble = el.querySelector(".bubble");
+    if (s && s.painted === m.text) { s.mark.remove(); s.typing.remove(); } else bubble.innerHTML = md(m.text);
+    if (!el.querySelector(".meta")) el.appendChild(meta(m));
+    follow();
+  }
+
   async function decide(m, yes, always) {
-    m.decision = yes ? (always ? "always" : "yes") : "no"; saveThread(); render();
+    m.decision = yes ? (always ? "always" : "yes") : "no"; saveThread();
+    const was = shown.get(m);
+    if (was && was.isConnected) was.replaceWith(node(m)); else render();
     await fetch("/api/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id, approve: yes, always: !!always }) });
   }
 
@@ -304,9 +419,12 @@
     if (!current) newThread();
     input.value = ""; autosize();
     if (current.messages.length === 0) current.title = text.slice(0, 48);
-    current.messages.push({ role: "user", text });
-    const a = { role: "assistant", text: "", streaming: true };
-    current.messages.push(a); saveThread(); render();
+    const u = { role: "user", text }, a = { role: "assistant", text: "", streaming: true };
+    // The reply belongs to this thread even if he opens another one while it's being written.
+    const thread = current;
+    current.messages.push(u, a); saveThread(true);
+    $("title").textContent = current.title;
+    pinned = true; add(u); add(a);
     sendBtn.textContent = "Stop"; controller = new AbortController(); document.body.classList.add("busy");
     try {
       const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
@@ -315,28 +433,40 @@
       while (true) {
         const { value, done } = await reader.read(); if (done) break;
         buf += dec.decode(value, { stream: true });
-        let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const frame = buf.slice(0, idx); buf = buf.slice(idx + 2); handle(frame, a); }
+        let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const frame = buf.slice(0, idx); buf = buf.slice(idx + 2); handle(frame, a, thread); }
       }
     } catch (e) {
       if (e.name !== "AbortError") a.text += `\n\n*Connection problem: ${e.message}. Is ${me.name} running? Try \`jarvis restart\` in Terminal.*`;
     }
-    a.streaming = false; controller = null; sendBtn.textContent = "Send"; document.body.classList.remove("busy"); saveThread(); render(); refreshStatus();
+    a.streaming = false; controller = null; sendBtn.textContent = "Send"; document.body.classList.remove("busy");
+    if (current === thread) saveThread(true); else persist();
+    // He may have opened another thread while this one was answering: then there's nothing of it on screen to finish.
+    if (shown.get(a) && shown.get(a).isConnected) finish(a);
+    refreshStatus();
   }
-  function handle(frame, a) {
+  function handle(frame, a, thread) {
     let event = "message", data = "";
     for (const line of frame.split("\n")) { if (line.startsWith("event:")) event = line.slice(6).trim(); else if (line.startsWith("data:")) data += line.slice(5).trim(); }
     if (!data) return; let d; try { d = JSON.parse(data); } catch { return; }
-    if (event === "text") { a.text += d.delta; patchLast(a); }
-    else if (event === "session") { current.sessionId = d.sessionId; }
-    else if (event === "tool") { insertBefore(a, { role: "tool", text: d.summary }); }
-    else if (event === "approval") { insertBefore(a, { role: "approval", id: d.id, tool: d.tool, summary: d.summary, detail: d.detail }); }
+    if (event === "text") { a.text += d.delta; queuePaint(); }
+    else if (event === "session") { thread.sessionId = d.sessionId; }
+    else if (event === "tool") { insertBefore(thread, a, { role: "tool", text: d.summary }); }
+    else if (event === "approval") { insertBefore(thread, a, { role: "approval", id: d.id, tool: d.tool, summary: d.summary, detail: d.detail }); }
     else if (event === "status") { /* shown via tool chips */ }
-    else if (event === "done") { a.text = a.text.trim() || d.text || ""; a.cost = d.costUsd; if (d.sessionId) current.sessionId = d.sessionId; if (d.error) a.text += `\n\n*${d.error}*`; }
+    else if (event === "done") { a.text = a.text.trim() || d.text || ""; a.cost = d.costUsd; if (d.sessionId) thread.sessionId = d.sessionId; if (d.error) a.text += `\n\n*${d.error}*`; }
   }
-  function insertBefore(a, m) { const i = current.messages.indexOf(a); current.messages.splice(i, 0, m); saveThread(); render(); }
-  function patchLast(a) { const last = log.lastElementChild; if (last && last.classList.contains("assistant")) { last.querySelector(".bubble").innerHTML = md(a.text) + '<span class="typing"></span>'; scroll(); } else render(); }
+  function insertBefore(thread, a, m) {
+    const i = thread.messages.indexOf(a);
+    if (i < 0) return;
+    thread.messages.splice(i, 0, m);
+    if (current === thread) saveThread(); else if (!saveTimer) saveTimer = setTimeout(persist, 800);
+    // On screen only if this thread is the one he's looking at.
+    if (shown.get(a) && shown.get(a).isConnected) add(m, a);
+  }
 
   // ---------- status ----------
+  let statusShown = "";
+  const setStatus = (html) => { if (html !== statusShown) { statusShown = html; $("status").innerHTML = html; } };
   async function refreshStatus() {
     try {
       const s = await (await fetch("/api/status")).json();
@@ -348,21 +478,67 @@
       const noSignIn = s.brain === "claude" && s.auth !== "subscription" && !s.anthropicKey;
       const cls = noSignIn ? "bad" : s.busy ? "warn" : "ok";
       const devs = (s.devices || []).map((d) => d.name === "arm" ? `<a href="/arm" target="_blank">arm</a>` : esc(d.name));
-      $("status").innerHTML = `<span class="dot ${cls}"></span><span>${esc(s.model)}${s.brain === "mock" ? " (mock)" : ""} · ollama ${s.ollama ? "on" : "off"}${s.hands && s.hands.running ? " · hands" : ""}${s.canvas ? " · canvas" : ""}${s.telegram ? " · telegram" : ""}${devs.length ? " · devices: " + devs.join(", ") : ""}${s.brain === "claude" && s.auth === "subscription" ? " · your Claude plan" : ""}${noSignIn ? " · <b>not signed in: kairo login</b>" : ""}</span>`;
-    } catch { $("status").innerHTML = `<span class="dot bad"></span> ${esc(me.name)} is offline`; }
+      setStatus(`<span class="dot ${cls}"></span><span>${esc(s.model)}${s.brain === "mock" ? " (mock)" : ""} · ollama ${s.ollama ? "on" : "off"}${s.hands && s.hands.running ? " · hands" : ""}${s.canvas ? " · canvas" : ""}${s.telegram ? " · telegram" : ""}${devs.length ? " · devices: " + devs.join(", ") : ""}${s.brain === "claude" && s.auth === "subscription" ? " · your Claude plan" : ""}${noSignIn ? " · <b>not signed in: kairo login</b>" : ""}</span>`);
+    } catch { setStatus(`<span class="dot bad"></span> ${esc(me.name)} is offline`); }
   }
 
   // ---------- background tasks ----------
   const ago = (iso) => { if (!iso) return ""; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
   async function post(url, body) { await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); }
+  // The list is changed in place (the same way the board does it: see morph in ui/board.html): a row that didn't
+  // change isn't touched, so its dot keeps pulsing evenly and a button under the pointer stays the same button.
+  const keyOf = (n) => (n.nodeType === 1 ? n.getAttribute("data-key") || n.id || null : null);
+  const kindOf = (n) => (n.nodeType === 1 ? n.localName : n.nodeType);
+  function morph(el, html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    kids(el, t.content);
+  }
+  function kids(parent, from) {
+    if (!parent.firstChild) { parent.appendChild(from); return; }
+    const want = Array.from(from.childNodes), have = Array.from(parent.childNodes);
+    const keyed = new Map(), loose = new Map();
+    for (const n of have) {
+      const k = keyOf(n);
+      if (k != null && !keyed.has(k)) keyed.set(k, n);
+      else if (loose.has(kindOf(n))) loose.get(kindOf(n)).push(n);
+      else loose.set(kindOf(n), [n]);
+    }
+    const pair = want.map((w) => {
+      const k = keyOf(w);
+      if (k == null) { const q = loose.get(kindOf(w)); return q && q.length ? q.shift() : null; }
+      const o = keyed.get(k);
+      if (!o || o.localName !== w.localName) return null;
+      keyed.delete(k);
+      return o;
+    });
+    const kept = new Set(pair);
+    for (const n of have) if (!kept.has(n)) parent.removeChild(n);
+    // Put them in order, last to first; a node already in its place isn't moved (moving restarts its animations).
+    let next = null;
+    for (let i = want.length - 1; i >= 0; i--) {
+      const o = pair[i], n = o || want[i];
+      if (o) same(o, want[i]);
+      if (n.parentNode !== parent || n.nextSibling !== next) parent.insertBefore(n, next);
+      next = n;
+    }
+  }
+  function same(old, neu) {
+    if (old.nodeType !== 1) { if (old.nodeValue !== neu.nodeValue) old.nodeValue = neu.nodeValue; return; }
+    if (old.isEqualNode(neu)) return;
+    for (const a of Array.from(neu.attributes)) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    for (const a of Array.from(old.attributes)) if (!neu.hasAttribute(a.name)) old.removeAttribute(a.name);
+    kids(old, neu);
+  }
+
+  let tasksShown = "";
   async function refreshTasks() {
     let tasks = [];
     try { tasks = (await (await fetch("/api/tasks")).json()).tasks || []; } catch { return; }
     const el = $("tasks");
     const day = Date.now() - 24 * 3600e3;
     const rows = tasks.filter((t) => ["queued", "running", "waiting"].includes(t.status) || Date.parse(t.endedAt || t.createdAt) > day).slice(0, 8);
-    el.hidden = rows.length === 0;
-    el.innerHTML = rows.length ? `<h3>In the background</h3>` + rows.map((t) => {
+    const html = rows.length ? `<h3>In the background</h3>` + rows.map((t) => {
       const dot = { running: "run", waiting: "ask", done: "ok", failed: "bad" }[t.status] || "";
       const meta = t.status === "running" ? (t.activity || "Working…")
         : t.status === "queued" ? "Waiting to start"
@@ -372,16 +548,24 @@
       const summary = t.status === "done" && t.summary ? `<div class="s">${esc(t.summary)}</div>` : "";
       const buttons = t.status === "waiting" && t.approval
         ? `<div class="b"><button class="ok" data-yes="${esc(t.approval.id)}">Yes</button><button class="bad" data-no="${esc(t.approval.id)}">No</button><button class="always" data-always="${esc(t.approval.id)}">Always</button></div>`
-        : ["running", "queued"].includes(t.status) ? `<div class="b"><button data-stop="${t.id}">Stop</button></div>` : "";
-      return `<div class="task ${t.status}"><div class="row"><span class="dot ${dot}"></span><span class="t" title="${esc(t.title)}">${esc(t.title)}</span></div><div class="m">${esc(meta)}</div>${summary}${buttons}</div>`;
+        : ["running", "queued"].includes(t.status) ? `<div class="b"><button data-stop="${esc(t.id)}">Stop</button></div>` : "";
+      return `<div class="task ${esc(t.status)}" data-key="t${esc(t.id)}"><div class="row"><span class="dot ${dot}"></span><span class="t" title="${esc(t.title)}">${esc(t.title)}</span></div><div class="m">${esc(meta)}</div>${summary}${buttons}</div>`;
     }).join("") : "";
-    el.querySelectorAll("[data-yes],[data-no],[data-always]").forEach((b) => (b.onclick = async () => {
-      const id = b.dataset.yes || b.dataset.no || b.dataset.always;
-      await post("/api/approve", { id, approve: !b.dataset.no, always: Boolean(b.dataset.always) });
-      refreshTasks();
-    }));
-    el.querySelectorAll("[data-stop]").forEach((b) => (b.onclick = async () => { await post("/api/tasks/cancel", { id: b.dataset.stop }); refreshTasks(); }));
+    if (html === tasksShown) return;
+    tasksShown = html;
+    el.hidden = rows.length === 0;
+    try { morph(el, html); } catch { el.innerHTML = html; }
   }
+  // One listener for the whole list, so the buttons work however often the rows are brought up to date.
+  $("tasks").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-yes],[data-no],[data-always],[data-stop]");
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    if (b.dataset.stop) await post("/api/tasks/cancel", { id: b.dataset.stop });
+    else await post("/api/approve", { id: b.dataset.yes || b.dataset.no || b.dataset.always, approve: !b.dataset.no, always: Boolean(b.dataset.always) });
+    tasksShown = "";
+    refreshTasks();
+  });
 
   // ---------- wiring ----------
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
@@ -403,8 +587,10 @@
     history.replaceState({}, "", "/");
   } else if (threads.length) { current = threads[0]; render(); renderThreads(); }
   else newThread();
-  refreshStatus(); setInterval(refreshStatus, 20000);
-  refreshTasks(); setInterval(refreshTasks, 5000);
+  // Nothing is asked for while the page is out of sight; it catches up the moment he looks again.
+  refreshStatus(); setInterval(() => { if (!document.hidden) refreshStatus(); }, 20000);
+  refreshTasks(); setInterval(() => { if (!document.hidden) refreshTasks(); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshStatus(); refreshTasks(); } });
 })();
 </script>
 </body>

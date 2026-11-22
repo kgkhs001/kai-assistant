@@ -196,6 +196,13 @@ export function gate(tool: string, input: Record<string, unknown>, ctx: GateCont
     if (level !== "money" && /\bsend\b/i.test(script) && /application\s+"(Mail|Messages)"/i.test(script)) return { kind: "send", why: "send a message as him" };
     return null;
   }
+  // Kai's own browser: a control that looks like it pays or deletes is refused until it's asked for with confirm, and
+  // confirm is what brings it here (desk.ts). The page's wording never decides this; the control's own label does.
+  if (tool === "mcp__jarvis__desk_click" || tool === "mcp__jarvis__desk_type") {
+    if (input.confirm !== true) return null;
+    const what = String(input.what ?? input.text ?? "a button").slice(0, 120);
+    return { kind: /\b(delet|remov|eras|wip|destroy|clos|deactivat)/i.test(what) ? "delete" : "money", why: `press "${what}" in its own browser` };
+  }
   if (tool === "mcp__jarvis__send_imessage") return level === "money" ? null : { kind: "send", why: "text someone as him" };
   if (tool === "mcp__jarvis__project_deploy") return level === "careful" ? { kind: "ship", why: "deploy to production" } : null;
   // Passing on his yes to a parked step is itself the step: money or deletion, so he confirms it himself.
@@ -290,6 +297,7 @@ export function autoModeConfig(level = config.autonomy): { environment: string[]
     [...supa, ...stripe].length ? `Key internal services: ${[...supa, ...stripe].join("; ")}; Vercel, Resend, Channex, Seam and Sifely accounts that his apps use.` : "",
     `Org-specific CLIs: \`${config.name.toLowerCase()} as <company> <command>\` (also \`kairo\`, \`jarvis\`) runs any CLI with that company's own credentials.`,
     "Secrets management: each project's own .env files and its Vercel project environment variables; the assistant's settings in ~/.jarvis/jarvis.env.",
+    `The assistant's own browser: the desk_open, desk_click and desk_type tools drive a separate headless Chrome with its own profile (not ${user}'s browser or screen). Opening, reading and moving around web pages there is ordinary research and form-filling. The tools themselves refuse to type into password or card fields, and hold any control that pays for or deletes something for ${user}'s approval.`,
     ...(extraRules().environment ?? []),
   ].filter(Boolean);
 

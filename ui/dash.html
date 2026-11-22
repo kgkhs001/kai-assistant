@@ -114,7 +114,7 @@
     <div class="col" id="left"></div>
     <div class="col" id="right"></div>
   </main>
-  <footer id="foot"></footer>
+  <footer id="foot" data-flip="foot"></footer>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -129,15 +129,113 @@
   };
   const mins = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`);
 
-  const row = (r, side = "") => {
+  // ---------------------------------------------------------------- changing the page in place
+  //
+  // The page used to rebuild both columns every five seconds whether or not anything had changed. Now the new HTML
+  // is parsed off to the side and the page is brought in line with it node by node (the same way the board does it:
+  // see ui/board.html). What didn't change isn't touched; cards and rows are matched by data-key.
+
+  const keyOf = (n) => (n.nodeType === 1 ? n.getAttribute("data-key") || n.id || null : null);
+  const kindOf = (n) => (n.nodeType === 1 ? n.localName : n.nodeType);
+  function morph(el, html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    kids(el, t.content);
+  }
+  function kids(parent, from) {
+    if (!parent.firstChild) { parent.appendChild(from); return; }
+    const want = Array.from(from.childNodes), have = Array.from(parent.childNodes);
+    const keyed = new Map(), loose = new Map();
+    for (const n of have) {
+      const k = keyOf(n);
+      if (k != null && !keyed.has(k)) keyed.set(k, n);
+      else if (loose.has(kindOf(n))) loose.get(kindOf(n)).push(n);
+      else loose.set(kindOf(n), [n]);
+    }
+    const pair = want.map((w) => {
+      const k = keyOf(w);
+      if (k == null) { const q = loose.get(kindOf(w)); return q && q.length ? q.shift() : null; }
+      const o = keyed.get(k);
+      if (!o || o.localName !== w.localName) return null;
+      keyed.delete(k);
+      return o;
+    });
+    const kept = new Set(pair);
+    for (const n of have) if (!kept.has(n)) parent.removeChild(n);
+    // Put them in order, last to first; a node already in its place isn't moved.
+    let next = null;
+    for (let i = want.length - 1; i >= 0; i--) {
+      const o = pair[i], n = o || want[i];
+      if (o) same(o, want[i]);
+      if (n.parentNode !== parent || n.nextSibling !== next) parent.insertBefore(n, next);
+      next = n;
+    }
+  }
+  function same(old, neu) {
+    if (old.nodeType !== 1) { if (old.nodeValue !== neu.nodeValue) old.nodeValue = neu.nodeValue; return; }
+    if (old.isEqualNode(neu)) return;
+    for (const a of Array.from(neu.attributes)) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    for (const a of Array.from(old.attributes)) if (!neu.hasAttribute(a.name)) old.removeAttribute(a.name);
+    kids(old, neu);
+  }
+
+  // When a card or a row appears, goes, or changes places, the others slide to where they belong and the new one
+  // fades in: note where each piece is, change the page, note where it landed, start it from where it was. Only
+  // transform and opacity move. Not on the first paint, not out of sight, not for anyone who asked for less motion.
+  const CALM = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const last = {};
+  let painted = false, quietUntil = 0;
+  const flying = new Set();
+  const places = () => new Map(Array.from(document.querySelectorAll("[data-flip]"), (el) => [el.getAttribute("data-flip"), el.getBoundingClientRect()]));
+  const onScreen = (r) => r.bottom > 0 && r.top < innerHeight;
+  function commit(patches) {
+    const todo = patches.filter(([id, html]) => last[id] !== html);
+    if (!todo.length) return;
+    const glide = painted && performance.now() > quietUntil && !CALM.matches && !document.hidden && Boolean(document.body.animate);
+    const before = glide ? places() : null;
+    for (const [id, html] of todo) {
+      last[id] = html;
+      // Should bringing a piece in line ever fail, it's rebuilt outright, the way the page used to do everything.
+      try { morph($(id), html); } catch { $(id).innerHTML = html; }
+    }
+    if (!glide) return;
+    try { slide(before); } catch { /* the motion is a nicety: the page is already right without it */ }
+  }
+  function slide(before) {
+    for (const a of flying) a.cancel();
+    flying.clear();
+    const els = Array.from(document.querySelectorAll("[data-flip]"));
+    const rects = els.map((el) => el.getBoundingClientRect());   // every read before any write
+    const off = new Map(), born = new Set();
+    els.forEach((el, i) => {
+      const r = rects[i], was = before.get(el.getAttribute("data-flip"));
+      const up = el.parentElement.closest("[data-flip]");
+      const carried = (up && off.get(up)) || { x: 0, y: 0 };
+      if (!was) {
+        off.set(el, carried);
+        if (!(up && born.has(up)) && onScreen(r)) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+        born.add(el);
+        return;
+      }
+      const total = { x: was.left - r.left, y: was.top - r.top };
+      off.set(el, total);
+      const x = Math.round(total.x - carried.x), y = Math.round(total.y - carried.y);
+      if ((x || y) && (onScreen(r) || onScreen(was))) flying.add(el.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" }));
+    });
+  }
+
+  // ---------------------------------------------------------------- the page
+
+  const row = (r, side = "", at = "") => {
     const url = safeUrl(r.url);
     const title = url ? `<a class="t" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(r.text)}</a>` : `<div class="t">${esc(r.text)}</div>`;
-    return `<div class="row"><span class="bar ${esc(r.level || "")}"></span><div class="txt">${title}${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>${side ? `<div class="side">${esc(side)}</div>` : ""}</div>`;
+    const id = esc(`${at}-${r.id}`);
+    return `<div class="row" data-key="${id}" data-flip="${id}"><span class="bar ${esc(r.level || "")}"></span><div class="txt">${title}${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>${side ? `<div class="side">${esc(side)}</div>` : ""}</div>`;
   };
-  const card = (title, rows, opts = {}) => {
+  const card = (key, title, rows, opts = {}) => {
     const pill = opts.pill ? `<span class="pill ${esc(opts.pillClass || "")}">${esc(opts.pill)}</span>` : "";
     const count = opts.count ? `<span class="count">${esc(opts.count)}</span>` : "";
-    return `<section class="${opts.hot ? "hot" : ""}"><div class="head"><h2>${esc(title)}</h2>${count}${pill}</div>${rows || `<div class="empty">${esc(opts.empty || "Nothing here.")}</div>`}</section>`;
+    return `<section class="${opts.hot ? "hot" : ""}" data-key="${esc(key)}" data-flip="${esc(key)}"><div class="head"><h2>${esc(title)}</h2>${count}${pill}</div>${rows || `<div class="empty">${esc(opts.empty || "Nothing here.")}</div>`}</section>`;
   };
   const pillFor = (level) => (level === "bad" ? ["Broken", "bad"] : level === "warn" ? ["Attention", "warn"] : level === "info" ? ["Open items", ""] : ["Clear", "ok"]);
 
@@ -152,76 +250,155 @@
     return parts.join(" ") || "All clear.";
   }
 
+  let D = null;          // the dashboard as last heard
+  const busy = new Set(); // buttons he pressed that the engine is still answering
+
   function render(d) {
-    document.body.dataset.mood = d.mood;
-    document.title = `${d.name}${d.now.length ? ` · ${d.now.length} running` : ""}`;
-    $("name").textContent = d.name;
-    $("checked").textContent = d.checkedAt ? `· checked ${ago(d.checkedAt)}` : "";
-    $("headline").innerHTML = headline(d);
+    D = d;
+    if (document.body.dataset.mood !== d.mood) document.body.dataset.mood = d.mood;
+    const title = `${d.name}${d.now.length ? ` · ${d.now.length} running` : ""}`;
+    if (document.title !== title) document.title = title;
 
     const left = [];
     const asks = d.needsYou.filter((n) => n.kind !== "connect");
     if (asks.length) {
-      left.push(card("Needs you", asks.map((n) => {
-        const base = row(n);
+      left.push(card("needs", "Needs you", asks.map((n) => {
+        const base = row(n, "", "needs");
+        const off = busy.has(n.approvalId) ? " disabled" : "";
         return n.approvalId
-          ? base.replace("</div></div>", `</div><div class="btns"><button class="btn yes" data-ok="${esc(n.approvalId)}">Approve</button><button class="btn no" data-no="${esc(n.approvalId)}">Don't</button></div></div>`)
+          ? base.replace("</div></div>", `</div><div class="btns"><button class="btn yes" data-ok="${esc(n.approvalId)}"${off}>Approve</button><button class="btn no" data-no="${esc(n.approvalId)}"${off}>Don't</button></div></div>`)
           : base;
       }).join(""), { hot: true, count: String(asks.length) }));
     }
-    left.push(card("Running", d.now.map((n) => row({ ...n, level: "run", sub: [n.auto ? "On its own" : "", n.sub].filter(Boolean).join(" · ") }, mins(n.minutes))).join("") + d.queued.map((q) => row({ ...q, sub: "Queued" })).join(""), { count: d.now.length ? String(d.now.length) : "", empty: "Nothing running." }));
+    left.push(card("running", "Running", d.now.map((n) => row({ ...n, level: "run", sub: [n.auto ? "On its own" : "", n.sub].filter(Boolean).join(" · ") }, mins(n.minutes), "run")).join("") + d.queued.map((q) => row({ ...q, sub: "Queued" }, "", "run")).join(""), { count: d.now.length ? String(d.now.length) : "", empty: "Nothing running." }));
     for (const c of d.companies.filter((x) => !(x.key === "clients" && !x.rows.length))) {
       const [p, cls] = pillFor(c.level);
-      left.push(card(c.name, c.rows.map((r) => row(r)).join(""), { pill: p, pillClass: cls, empty: "No open tickets, PRs or failures." }));
+      left.push(card(`c-${c.key}`, c.name, c.rows.map((r) => row(r, "", `c-${c.key}`)).join(""), { pill: p, pillClass: cls, empty: "No open tickets, PRs or failures." }));
     }
-    $("left").innerHTML = left.join("");
 
     const right = [];
     const [mp, mc] = pillFor(d.money.level);
-    right.push(card("Money", d.money.rows.map((r) => row(r)).join(""), { pill: mp, pillClass: mc, empty: "Nothing connected yet." }));
+    right.push(card("money", "Money", d.money.rows.map((r) => row(r, "", "money")).join(""), { pill: mp, pillClass: mc, empty: "Nothing connected yet." }));
     const [sp, sc] = pillFor(d.system.level);
-    right.push(card("Kai itself", d.system.rows.map((r) => row(r)).join("") + d.fixes.map((r) => row(r)).join(""), { pill: sp, pillClass: sc, empty: "Healthy." }));
-    if (d.done.length) right.push(card("Done lately", d.done.map((r) => row({ ...r, level: "ok" })).join("")));
-    if (d.learned.length) right.push(card("Learned", `<ul class="learn">${d.learned.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`));
+    right.push(card("kai", "Kai itself", d.system.rows.map((r) => row(r, "", "sys")).join("") + d.fixes.map((r) => row(r, "", "fix")).join(""), { pill: sp, pillClass: sc, empty: "Healthy." }));
+    if (d.done.length) right.push(card("done", "Done lately", d.done.map((r) => row({ ...r, level: "ok" }, "", "done")).join("")));
+    if (d.learned.length) right.push(card("learned", "Learned", `<ul class="learn">${d.learned.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`));
     const connect = d.needsYou.filter((n) => n.kind === "connect");
-    if (connect.length) right.push(card("Not connected yet", connect.map((n) => row({ ...n, text: n.text.replace(/^Connect /, ""), level: "" })).join("")));
-    $("right").innerHTML = right.join("");
+    if (connect.length) right.push(card("connect", "Not connected yet", connect.map((n) => row({ ...n, text: n.text.replace(/^Connect /, ""), level: "" }, "", "connect")).join("")));
 
-    $("foot").textContent = `${d.skills} skills · updates by itself`;
-    $("foot").classList.remove("offline");
+    commit([
+      ["name", esc(d.name)],
+      ["checked", d.checkedAt ? esc(`· checked ${ago(d.checkedAt)}`) : ""],
+      ["headline", headline(d)],
+      ["left", left.join("")],
+      ["right", right.join("")],
+      ["foot", offline ? `<span class="offline">The engine isn't answering.</span>` : esc(`${d.skills} skills · updates by itself`)],
+    ]);
+    painted = true;
   }
 
-  async function refresh() {
+  // One paint per frame however many things changed; none while the page is out of sight.
+  let queued = 0;
+  function draw() {
+    if (!queued && D) queued = requestAnimationFrame(() => { queued = 0; render(D); });
+  }
+
+  // ---------------------------------------------------------------- staying current
+  //
+  // The engine pushes this page's data when it changes (GET /api/events?feeds=dashboard), so nothing is asked for on
+  // a timer. Out of sight, the line is closed and the engine does no work for this page; back in sight, it
+  // reconnects and is sent how things stand. If the stream keeps failing, the page asks the old way every five
+  // seconds until the stream is back.
+
+  let es = null, strikes = 0, asker = 0, etag = "", triedAt = 0, failed = 0, offline = false;
+
+  function take(d) {
+    D = d;
+    failed = 0;
+    offline = false;
+    draw();
+  }
+  function trouble() {
+    if (++failed < 2 || offline) return;
+    offline = true;
+    if (D) draw(); else commit([["foot", `<span class="offline">The engine isn't answering.</span>`]]);
+  }
+  function listen() {
+    if (es || document.hidden) return;
+    if (!window.EventSource) return askSlowly();
+    triedAt = Date.now();
+    strikes = 0;
+    es = new EventSource("/api/events?feeds=dashboard");
+    es.addEventListener("dashboard", (e) => {
+      strikes = 0;
+      clearInterval(asker); asker = 0;
+      try { take(JSON.parse(e.data)); } catch { /* a cut-off frame: the next one is whole */ }
+    });
+    es.onerror = () => {
+      trouble();
+      // The browser reconnects a dropped line by itself. If it has given up, or keeps failing, ask the old way.
+      if (es && (es.readyState === 2 || ++strikes >= 3)) { hangUp(); askSlowly(); }
+    };
+  }
+  function hangUp() {
+    if (es) es.close();
+    es = null;
+  }
+  function askSlowly() {
+    if (asker) return;
+    asker = setInterval(ask, 5000);
+    ask();
+  }
+  async function ask() {
+    if (document.hidden) return;
     try {
-      render(await (await fetch("/api/dashboard", { cache: "no-store" })).json());
+      const r = await fetch("/api/dashboard", { cache: "no-store", headers: etag ? { "If-None-Match": etag } : {} });
+      if (r.status === 304) { failed = 0; if (offline) { offline = false; draw(); } }
+      else {
+        if (!r.ok) throw new Error();
+        etag = r.headers.get("ETag") || "";
+        take(await r.json());
+      }
+      // The engine is answering: try the stream again (not more than every fifteen seconds).
+      if (!es && Date.now() - triedAt > 15_000) listen();
     } catch {
-      $("foot").textContent = "The engine isn't answering.";
-      $("foot").classList.add("offline");
+      trouble();
     }
   }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hangUp(); clearInterval(asker); asker = 0; return; }
+    quietUntil = performance.now() + 1500;   // catching up isn't news: show how things stand, without the slides
+    listen();
+  });
+
   async function post(url, body) {
     return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   }
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-ok],[data-no]");
     if (!t) return;
-    t.disabled = true;
-    await post("/api/approve", { id: t.dataset.ok ?? t.dataset.no, approve: Boolean(t.dataset.ok) });
-    refresh();
+    const id = t.dataset.ok ?? t.dataset.no;
+    if (busy.has(id)) return;
+    // The button stays pressed until the page has had a moment to show the result (the row usually just goes).
+    busy.add(id); draw();
+    await post("/api/approve", { id, approve: Boolean(t.dataset.ok) }).catch(() => {});
+    if (!es) ask();
+    setTimeout(() => { busy.delete(id); draw(); }, 1500);
   });
   $("run").addEventListener("click", async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
     b.textContent = "Checking…";
     try {
-      render(await (await post("/api/checks/run", {})).json());
+      take(await (await post("/api/checks/run", {})).json());
     } finally {
       b.disabled = false;
       b.textContent = "Check now";
     }
   });
-  refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  listen();
+  // "checked 3m ago" is worked out here, so it's brought up to date now and then even when nothing else changes.
+  setInterval(() => { if (!document.hidden) draw(); }, 30_000);
 </script>
 </body>
 </html>

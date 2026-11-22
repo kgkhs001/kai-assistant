@@ -4,7 +4,10 @@
 
 import fs from "node:fs";
 import { config, log, paths } from "./config.js";
+import { tidyIfDue, tidyText } from "./housekeeping.js";
+import { initiativeTick } from "./initiative.js";
 import { buildDigest } from "./learn.js";
+import { presence } from "./presence.js";
 import { readChecks, runMonitors } from "./monitors.js";
 import { applyReadyRepairs, startSelfHeal } from "./selfheal.js";
 import { isDue, parseSchedule, skills, type Skill } from "./skills.js";
@@ -69,6 +72,16 @@ export function startScheduler(): void {
       await applyReadyRepairs();
     } catch (e) {
       log("scheduler tick failed", e instanceof Error ? e.message : String(e));
+    }
+    // What it does without being asked: due follow-ups, a heads-up worth giving (initiative.ts).
+    await initiativeTick().catch((e) => log("initiative tick failed", e instanceof Error ? e.message : String(e)));
+    // Clearing out after itself, once a day, when he isn't in the middle of something (housekeeping.ts).
+    try {
+      const p = await presence().catch(() => null);
+      const report = await tidyIfDue(!p?.known || p.idleSec > 600);
+      if (report) log("tidy-up done", tidyText(report).split("\n")[0]);
+    } catch (e) {
+      log("tidy-up failed", e instanceof Error ? e.message : String(e));
     }
   };
   // Give the engine a moment to settle first.

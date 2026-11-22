@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050505">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>Kai's desk</title>
+<style>
+  /* The same control room as the board (ui/board.html): this is the monitor that shows what Kai's own browser is
+     looking at. It has no window anywhere else, so this page is the only place it can be watched. */
+  :root {
+    --screen: #050505; --panel: #111416; --panel-hi: #1a1e21; --rule: #2c3236;
+    --amber: #ffa31a; --amber-dim: #8a5a12; --amber-ink: #241400;
+    --green: #2ee59d; --green-ink: #00241a;
+    --plate: #e8e0cc; --plate-ink: #15130f;
+    --text: #f2ead8; --dim: #a59c88; --faint: #6f695c;
+    --dot: "DotGothic16", "Hiragino Kaku Gothic ProN", ui-monospace, monospace;
+    --read: "Hiragino Sans", "Hiragino Kaku Gothic ProN", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--screen); }
+  body { margin: 0; min-height: 100dvh; color: var(--text); font: 14px/1.5 var(--read); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; }
+  a { color: var(--amber); }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  header { display: flex; align-items: stretch; border-bottom: 2px solid var(--amber); background: var(--panel); }
+  .brand { background: var(--amber); color: var(--amber-ink); padding: 8px 16px 6px; display: flex; flex-direction: column; justify-content: center; }
+  .brand b { font: 28px/1 var(--dot); font-weight: 400; }
+  .brand span { font: 15px/1.2 var(--dot); white-space: nowrap; }
+  .lamp { align-self: center; margin: 0 14px; width: 84px; padding: 7px 0 5px; text-align: center; background: #191b1c; color: #5d5a52; border: 2px solid #000; box-shadow: inset 0 0 0 1px #ffffff14; }
+  .lamp b { display: block; font: 16px/1.15 var(--dot); font-weight: 400; }
+  .lamp i { display: block; font: 600 10.5px/1.2 var(--read); font-style: normal; margin-top: 2px; }
+  .lamp[data-on] { background: var(--green); color: var(--green-ink); }
+  .addr { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+  .addr .plate { background: var(--plate); color: var(--plate-ink); padding: 3px 10px 1px; font: 15px/1.25 var(--dot); white-space: nowrap; box-shadow: inset 0 0 0 1px #fff8, 0 1px 0 #000; }
+  .addr .plate small { font: 600 12px/1 var(--read); }
+  #url { font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .key { align-self: center; margin-right: 12px; font: 15px/1.25 var(--dot); background: var(--panel-hi); border: 1px solid var(--rule); border-bottom-width: 3px; color: var(--text); padding: 5px 12px 3px; text-decoration: none; white-space: nowrap; }
+  .key:hover { border-color: var(--amber); }
+  main { flex: 1; display: grid; place-items: center; padding: 16px; min-height: 0; }
+  /* The monitor: two pictures stacked. The new one is decoded off screen and faded in over the old, so a refresh never
+     flashes or tears; only opacity changes, which the compositor does without repainting. */
+  .tv { position: relative; width: min(100%, 1280px); aspect-ratio: 1280 / 900; border: 10px solid var(--panel-hi); outline: 1px solid var(--rule); background: #020703; overflow: hidden; contain: layout paint; }
+  .tv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .18s linear; will-change: opacity; }
+  .tv img[data-top] { opacity: 1; }
+  .tv::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: repeating-linear-gradient(0deg, transparent 0 2px, rgba(46, 229, 157, .03) 2px 3px); }
+  .idle { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px; color: var(--faint); padding: 24px; transition: opacity .18s linear; }
+  .idle b { font: 28px/1.2 var(--dot); font-weight: 400; color: var(--amber-dim); }
+  .tv[data-live] .idle { opacity: 0; }
+  footer { color: var(--faint); font-size: 12.5px; padding: 0 16px 20px; display: flex; gap: 6px 18px; flex-wrap: wrap; }
+  @media (max-width: 640px) { .brand span, .addr .plate { display: none; } .brand b { font-size: 18px; } .lamp { width: 64px; margin: 0 8px; } main { padding: 8px; } }
+  @media (prefers-reduced-motion: reduce) { .tv img, .idle { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b id="name">Kai</b><span>作業机</span></div>
+  <div class="lamp" id="lamp"><b id="lampk">待機</b><i id="lampw">Idle</i></div>
+  <div class="addr"><span class="plate">接続先 <small>Looking at</small></span><span id="url">nothing yet</span></div>
+  <a class="key" href="/board">盤 Board</a>
+</header>
+<main>
+  <div class="tv" id="tv" role="img" aria-label="What Kai's own browser is showing">
+    <img id="a" alt=""><img id="b" alt="">
+    <div class="idle"><b>待機中</b><span id="idle">Kai's desk is its own browser. It has no window: this is the only place to watch it. Nothing is open right now.</span></div>
+  </div>
+</main>
+<footer>
+  <span>It never types passwords or card numbers, and a button that pays or deletes waits for your yes.</span>
+  <span>To sign it in to a site: <code>kai desk &lt;address&gt;</code>, sign in, close the window.</span>
+</footer>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let front = $("a"), back = $("b"); // ("top" is taken: it's the window's)
+  let lastAt = 0, busy = false, failed = 0, timer = 0;
+
+  // Swap pictures only after the new one has decoded, so there's never a half-drawn frame on screen.
+  async function show(at) {
+    const img = back;
+    img.src = `/api/desk/shot?at=${at}`;
+    try { await img.decode(); } catch { return; }
+    img.setAttribute("data-top", "");
+    front.removeAttribute("data-top");
+    [front, back] = [img, front];
+    $("tv").setAttribute("data-live", "");
+  }
+
+  async function tick() {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const r = await fetch("/api/desk", { cache: "no-store" });
+      const d = await r.json();
+      failed = 0;
+      if ($("name").textContent !== d.name) $("name").textContent = d.name;
+      const lamp = $("lamp");
+      if (d.running !== lamp.hasAttribute("data-on")) {
+        lamp.toggleAttribute("data-on", d.running);
+        $("lampk").textContent = d.running ? "運転" : "待機";
+        $("lampw").textContent = d.running ? "Working" : "Idle";
+      }
+      const url = d.url || "nothing yet";
+      if ($("url").textContent !== url) $("url").textContent = url;
+      if (d.at && d.at !== lastAt) { lastAt = d.at; await show(d.at); }
+      if (!d.at) $("idle").textContent = "Kai's desk is its own browser. It has no window: this is the only place to watch it. Nothing is open right now.";
+      else if (!d.running) $("idle").textContent = "";
+      // Fast while it's working, slow while it isn't.
+      schedule(d.running ? 700 : 4000);
+    } catch {
+      if (++failed >= 2) $("url").textContent = "The engine isn't answering. This picks up again by itself.";
+      schedule(5000);
+    } finally { busy = false; }
+  }
+  function schedule(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  tick();
+</script>
+</body>
+</html>

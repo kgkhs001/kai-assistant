@@ -113,6 +113,20 @@ export const ALWAYS_ALLOW: string[] = [
     "bluetooth_devices",
     "bluetooth_connect",
     "phone_send",
+    // Scripts over its own tools: a script can only call lookups and bookkeeping (codemode.ts CODE_CALLABLE), from a
+    // sandbox with no files, network or keys. Tools it builds are saved scripts of the same kind.
+    "run_code",
+    "tool_save",
+    "tools_mine",
+    // Its own follow-ups, and tidying its own files (nothing of his is deleted: housekeeping.ts).
+    "agenda_add",
+    "agenda_list",
+    "agenda_done",
+    "tidy_run",
+    // Looking at its own browser. Opening, pressing and typing there are reviewed like any other action.
+    "desk_read",
+    "desk_shot",
+    "desk_close",
   ].map((n) => `mcp__jarvis__${n}`),
 ];
 
@@ -153,6 +167,8 @@ export const BACKGROUND_OFF: string[] = [
   // Only the conversation he's in speaks for him: a task can't say he's away, or answer for him.
   "away_mode",
   "parked_answer",
+  // Puts a browser window on his screen.
+  "desk_show",
 ].map((n) => `mcp__jarvis__${n}`);
 
 /** Tools his level lets run without a question (they'd otherwise go to review). */
@@ -431,6 +447,22 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
     case "Task":
     case "Agent":
       return "Working on it…";
+    case "run_code":
+      return "Pulling it together…";
+    case "tool_save":
+      return "Building a tool for that…";
+    case "desk_open":
+      return `Opening ${host(input.url) || "a page"} on its own desk…`;
+    case "desk_read":
+    case "desk_shot":
+      return "Reading the page on its desk…";
+    case "desk_click":
+    case "desk_type":
+      return "Working on its own desk…";
+    case "agenda_add":
+      return "Noting that for later…";
+    case "tidy_run":
+      return "Tidying up…";
     case "memory_search":
     case "memory_list":
       return "Checking memory…";

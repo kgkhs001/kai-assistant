@@ -25,6 +25,10 @@
 //   jarvis heal            self-repairs; jarvis heal apply <id> ships a waiting one
 //   jarvis learn           run the learning pass now
 //   jarvis cleanup [--dry-run]  clear finished task copies of the repos
+//   jarvis tidy [--dry-run] [part…]  clear out after itself: memory, transcripts, workspace, copies, logs, records, tools
+//   jarvis initiative      what it's holding to follow up on, and what it has done on its own lately
+//   jarvis tools           the tools it has built for itself
+//   jarvis desk [url]      open its own browser on your screen, to sign it in to a site
 //   jarvis phone <token>   connect Telegram: sets the bot token and prints a one-time pairing code
 //   jarvis update          rebuild and restart everything from the source folder (after editing it)
 //   jarvis restart | logs  restart the engine / follow its log
@@ -57,7 +61,7 @@ import { listProjects, refreshScan, tildify } from "./projects.js";
 import { enabledRoutines, ROUTINES, runRoutine, type Routine } from "./routines.js";
 import { ollamaModels, ollamaVersion } from "./ollama.js";
 import { startServer } from "./server.js";
-import { clearSession, getSession, touchSession } from "./sessions.js";
+import { clearSession, currentSession, touchSession } from "./sessions.js";
 import { startTelegram } from "./telegram.js";
 import { prewarmTts, synthesize, ttsEnabled, ttsInstalled, VOICE_LIST } from "./tts.js";
 
@@ -165,6 +169,33 @@ async function main(): Promise<void> {
     case "cleanup":
       console.log(cleanupText(await cleanupCopies({ dryRun: rest.includes("--dry-run") })));
       return;
+    case "tidy": {
+      const { tidy, tidyText } = await import("./housekeeping.js");
+      const only = rest.filter((r) => !r.startsWith("--"));
+      console.log(tidyText(await tidy({ dryRun: rest.includes("--dry-run"), only: only.length ? only : undefined })));
+      return;
+    }
+    case "initiative": {
+      const { initiativeText } = await import("./initiative.js");
+      console.log(initiativeText());
+      return;
+    }
+    case "tools": {
+      const { ownTools, signature } = await import("./forge.js");
+      const mine = ownTools();
+      console.log(mine.length ? mine.map((t) => `${signature(t)}  [used ${t.uses}×]`).join("\n") : `None yet. ${config.name} saves a script as a tool the second time it writes the same one.`);
+      return;
+    }
+    case "desk": {
+      // The engine holds the browser when it's in use, so it has to be the one to put it on screen.
+      const viaEngine = await fetch(`http://127.0.0.1:${config.port}/api/desk/show`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: rest[0] }), signal: AbortSignal.timeout(15_000) }).then((r) => r.ok, () => false);
+      if (!viaEngine) {
+        const { desk } = await import("./desk.js");
+        await desk.show(rest[0]);
+      }
+      console.log(`${config.name}'s own browser is open. Sign in to what it should have, then close the window.\n(If the engine was using it, it starts again by itself, signed in.)`);
+      return;
+    }
     case "phone":
       return phoneCmd(rest[0] ?? "");
     case "brief":
@@ -240,7 +271,7 @@ function cliApprover(rl: readline.Interface) {
 
 async function oneShot(prompt: string): Promise<void> {
   const rl = readline.createInterface({ input: stdin, output: stdout });
-  const prev = getSession("cli");
+  const prev = currentSession("cli");
   const r = await runJarvis(prompt, {
     channel: "cli",
     sessionId: prev?.id,
@@ -257,7 +288,7 @@ async function oneShot(prompt: string): Promise<void> {
 async function repl(): Promise<void> {
   const rl = readline.createInterface({ input: stdin, output: stdout });
   console.log(`${config.name} — ${config.model}. /new starts a fresh thread, /quit exits.`);
-  let sessionId = getSession("cli")?.id;
+  let sessionId = currentSession("cli")?.id;
   // eslint-disable-next-line no-constant-condition
   while (true) {
     const line = (await rl.question("\n› ")).trim();

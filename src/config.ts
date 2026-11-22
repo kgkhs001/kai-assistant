@@ -62,6 +62,19 @@ export const paths = {
   /** What Claude's safety check is told about his systems: his own extra rules, and the file the engine hands it. */
   autoModeRules: path.join(HOME, "automode.json"),
   engineSettings: path.join(HOME, "engine-settings.json"),
+  /** Tools Kai built for itself: saved scripts it calls by name (forge.ts). */
+  tools: path.join(HOME, "tools"),
+  /** Where tidy-up puts what it retires instead of deleting it: old memories, unused tools. */
+  archive: path.join(HOME, "archive"),
+  /** What tidy-up did last, and when. */
+  tidy: path.join(HOME, "tidy.json"),
+  /** What Kai did or said on its own initiative, so it never repeats itself; and what it's holding to follow up on. */
+  initiative: path.join(HOME, "initiative.json"),
+  agenda: path.join(HOME, "agenda.json"),
+  /** Kai's own desk: a browser of its own, with its own profile, that never appears on his screen. */
+  desk: path.join(HOME, "desk"),
+  /** The last few things he asked on each surface, so a fresh conversation still knows what he was just doing. */
+  recentAsks: path.join(HOME, "recent-asks.json"),
 };
 
 /** Keys that came from jarvis.env (so they're passed through to the engine even if they look internal). */

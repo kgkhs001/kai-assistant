@@ -9,7 +9,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { canvas } from "./canvas.js";
+import { codeTools } from "./codemode.js";
 import { config } from "./config.js";
+import { deskTools } from "./deskTools.js";
+import { tidy, tidyText } from "./housekeeping.js";
+import { initiativeTools } from "./initiative.js";
 import * as hands from "./control.js";
 import * as mac from "./mac.js";
 import { lifeTools } from "./lifeTools.js";
@@ -59,18 +63,29 @@ export function jarvisTools(ctx: ToolContext = {}) {
       { text: z.string().min(3).max(2000), tags: z.array(z.string()).max(8).optional() },
       async ({ text: t, tags }) => guard(async () => {
         const item = await memory.save(t, tags ?? []);
-        return `Saved (id ${item.id}).`;
+        return item.replaced ? `Saved (id ${item.id}). It replaces the older note ${item.replaced}, which said the same thing.` : `Saved (id ${item.id}).`;
       }),
+      { alwaysLoad: true },
     ),
     tool(
       "memory_search",
       "Search long-term memory semantically. Call this before answering anything about Krishna's life, businesses, projects, preferences or past decisions.",
-      { query: z.string().min(1), limit: z.number().int().min(1).max(20).optional() },
-      async ({ query, limit }) => guard(async () => {
+      {
+        query: z.string().min(1),
+        limit: z.number().int().min(1).max(20).optional(),
+        full: z.boolean().optional().describe("Every hit in full. Default: the best three in full, the rest cut short"),
+        archived: z.boolean().optional().describe("Also look through notes that were retired or replaced"),
+      },
+      async ({ query, limit, full, archived }) => guard(async () => {
         const hits = await memory.search(query, limit ?? 8);
-        if (hits.length === 0) return "No matching memories.";
-        return hits.map((h) => `[${h.id}] (${h.createdAt.slice(0, 10)}${h.tags.length ? ", " + h.tags.join(", ") : ""}) ${h.text}`).join("\n");
+        // The best few in full; the long tail is there to show what else exists, not to be read word for word.
+        const line = (h: { id: string; createdAt: string; tags: string[]; text: string }, i: number) =>
+          `[${h.id}] (${h.createdAt.slice(0, 10)}${h.tags.length ? ", " + h.tags.join(", ") : ""}) ${full || i < 3 || h.text.length <= 320 ? h.text : `${h.text.slice(0, 300).trimEnd()}… (cut: full: true for all of it)`}`;
+        const out = hits.map(line);
+        if (archived) out.push(...memory.searchArchive(query).map((h) => `[retired ${h.retiredAt.slice(0, 10)}: ${h.why}] ${h.text}`));
+        return out.length ? out.join("\n") : "No matching memories.";
       }),
+      { alwaysLoad: true },
     ),
     tool(
       "memory_list",
@@ -431,16 +446,39 @@ end tell`);
     );
   }
 
-  return [...tools, ...lifeTools(), ...opsTools(), ...threadTools(ctx)];
+  const tidyRun = tool(
+    "tidy_run",
+    "Tidy up after yourself now: fold repeated memories together, delete old conversation transcripts, dependency folders and logs, move stale scratch files to the Trash. It runs by itself once a day; use this when he asks to clean up, or asks what it would clear (dry_run). Nothing of his is deleted: anything that might be the only copy goes to the Trash or the archive.",
+    { dry_run: z.boolean().optional().describe("Say what it would do, and do nothing") },
+    async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
+  );
+
+  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background })]);
+}
+
+/**
+ * The engine keeps tool descriptions out of the prompt until a tool is searched for, which costs a round trip the first
+ * time each one is used. These are the ones nearly every conversation reaches for, so they're always there; the long
+ * tail stays out of the way until it's wanted (and most of it is reachable through run_code anyway).
+ */
+const HOT = new Set([
+  "memory_search", "memory_save", "calendar_events", "reminders_add", "frontmost_app", "open", "applescript", "notify",
+  "background_task", "tasks_list", "status_board", "threads_list", "thread_history", "show", "agenda_add", "desk_open",
+]);
+function hot<T extends { name: string; _meta?: Record<string, unknown> }>(tools: T[]): T[] {
+  for (const t of tools) if (HOT.has(t.name)) t._meta = { ...(t._meta ?? {}), "anthropic/alwaysLoad": true };
+  return tools;
 }
 
 /** `without`: tool names (mcp__jarvis__…) left out entirely, so the model never sees them (background tasks). */
 export function createJarvisServer(without: string[] = [], ctx: ToolContext = {}) {
   const skip = new Set(without.map((n) => n.replace(/^mcp__jarvis__/, "")));
+  const direct = jarvisTools(ctx).filter((t) => !skip.has(t.name));
   return createSdkMcpServer({
     name: "jarvis",
     version: "1.0.0",
-    instructions: "Krishna's personal tools: memory, local models, the Mac, Canvas, his own world (projects, work list, job hunt, training, learning), the threads of everything he's asked for, and pictures for the board.",
-    tools: jarvisTools(ctx).filter((t) => !skip.has(t.name)),
+    instructions: "Krishna's personal tools: memory, local models, the Mac, Canvas, his own world (projects, work list, job hunt, training, learning), the threads of everything he's asked for, and pictures for the board. For two or more lookups at once, write one run_code script instead of calling them one by one.",
+    // run_code reaches the lookups and bookkeeping among them as functions (codemode.ts).
+    tools: [...direct, ...codeTools(direct, { without })],
   });
 }

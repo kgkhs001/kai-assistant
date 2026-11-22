@@ -6,7 +6,7 @@ import path from "node:path";
 import { runJarvis, type ApprovalRequest } from "./brain.js";
 import { config, log, paths, setEnvValue } from "./config.js";
 import { answerApproval, waitForApproval } from "./approvals.js";
-import { clearSession, getSession, touchSession } from "./sessions.js";
+import { clearSession, currentSession, touchSession } from "./sessions.js";
 
 const api = (method: string) => `https://api.telegram.org/bot${config.telegram.token}/${method}`;
 
@@ -114,7 +114,7 @@ async function handle(u: Update): Promise<void> {
     return;
   }
   await call("sendChatAction", { chat_id: chatId, action: "typing" }, 10_000);
-  const prev = getSession("telegram");
+  const prev = currentSession("telegram");
   const result = await runJarvis(text, {
     channel: "telegram",
     sessionId: prev?.id,
