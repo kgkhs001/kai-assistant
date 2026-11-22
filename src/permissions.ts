@@ -97,6 +97,9 @@ export const ALWAYS_ALLOW: string[] = [
     "money_status",
     "money_expect",
     "money_mark",
+    // Marketing numbers: Google Analytics, through a key that can only read (marketing.ts).
+    "marketing_ga4_report",
+    "marketing_ga4_properties",
     // Growing: skills live in ~/.jarvis; self-repairs run on a branch and go through selfheal.ts's gate.
     "skills_list",
     "skill_read",

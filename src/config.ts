@@ -204,6 +204,15 @@ export const config = {
   /** A Stripe restricted key with read-only scopes (rk_live_…). Money checks use it; nothing here can move money. */
   stripeReadKey: env("STRIPE_READ_KEY"),
   /**
+   * Google Analytics 4, read-only (marketing.ts). keyFile: a service-account JSON key that has Viewer on the properties.
+   * propertyId: the default property (digits). properties: names for the others, "kanha=123,merrill=456".
+   */
+  ga4: {
+    keyFile: env("GA4_KEY_FILE").replace(/^~(?=\/|$)/, home),
+    propertyId: env("GA4_PROPERTY_ID").replace(/^properties\//, ""),
+    properties: env("GA4_PROPERTIES"),
+  },
+  /**
    * What happens to a self-repair. auto: tests pass and no protected file changed, so it's merged and applied when he's idle.
    * ask: the branch waits for his okay. off: no self-repairs at all.
    */
@@ -340,6 +349,13 @@ TELEGRAM_CHAT_ID=
 # Optional: Stripe restricted key, read-only (Dashboard → Developers → API keys → Create restricted key).
 # Money checks use it for balance, payouts, subscriptions, invoices and disputes. It can't move money.
 STRIPE_READ_KEY=
+
+# Optional: Google Analytics 4, read-only. In Google Cloud: enable the Analytics Data and Admin APIs, make a service
+# account, download its JSON key, then in GA4 Admin → Property access management add its email as a Viewer.
+# GA4_PROPERTY_ID is the default property (digits); GA4_PROPERTIES names the others: kanha=123,merrill=456,haveli=789
+GA4_KEY_FILE=
+GA4_PROPERTY_ID=
+GA4_PROPERTIES=
 
 # Self-repair: auto (tests pass, no protected file touched: applied when you're idle), ask, or off.
 JARVIS_SELF_HEAL=auto
