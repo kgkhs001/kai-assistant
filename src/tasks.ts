@@ -559,6 +559,7 @@ function taskPrompt(t: Task, resumed = false): string {
 - If the safety check blocks a step, don't fight it or route around it: it's logged where he can allow it for good. Do the rest and say plainly what you couldn't check.
 - If the result is long (research, drafts, reports), put it in a Markdown file in ${tildify(config.taskOutputDir)}/ with a clear name and say where it is. Short answers go straight in your report.
 - If the result has a shape (steps that happened, before and after, a few numbers, how things connect), call show once at the end so he can see it at a glance.
+- Research, comparisons, market or "state of X" looks, anything with several findings: end with hud_present instead of show. 6 to 13 blocks, the headline numbers first, every figure from a source you read, and the sources listed. It goes up on his whole screen the moment he pauses.
 - End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
 - Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him, and say exactly what that is.]
 

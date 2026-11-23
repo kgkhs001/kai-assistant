@@ -10,6 +10,7 @@ import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.j
 import { awayState, lookSeq, openParked } from "./away.js";
 import { allowBlocked, askThread, board, recentShows, threadDetail } from "./board.js";
 import { renameThread } from "./threads.js";
+import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
 import { ensureCompanies } from "./companies.js";
@@ -258,6 +259,21 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && p === "/api/board") return sendSnapshot(req, res, boardSnap.get());
       if (req.method === "GET" && p === "/api/look") return json(res, 200, { seq: lookSeq() });
       if (req.method === "GET" && p === "/api/shows") return json(res, 200, recentShows(20));
+      // The big screen (hud.ts): the page, what's on it now (the voice app asks every second or so), and the reports.
+      if (req.method === "GET" && (p === "/hud" || p === "/hud.html")) return await sendFile(req, res, "hud.html", html);
+      if (req.method === "GET" && p === "/api/hud/now") return json(res, 200, await hudNow());
+      if (req.method === "GET" && p === "/api/huds") return json(res, 200, recentHuds(20).map((h) => ({ id: h.id, title: h.title, note: h.note, at: h.at, blocks: h.blocks.length, sources: h.sources.length })));
+      if (req.method === "POST" && p === "/api/hud/close") return json(res, 200, { closed: closeHud() });
+      if (req.method === "POST" && p === "/api/hud/open") {
+        const body = await readBody(req);
+        const h = getHud(String(body.id ?? ""));
+        return h ? json(res, 200, { now: await presentHud(h.id, { now: true }) }) : json(res, 404, { error: "no such report" });
+      }
+      const hud = /^\/api\/hud\/([0-9a-f]{8})$/.exec(p);
+      if (hud && req.method === "GET") {
+        const h = getHud(hud[1]);
+        return h ? json(res, 200, h) : json(res, 404, { error: "no such report" });
+      }
       const th = /^\/api\/threads\/(\d+)(\/ask|\/rename)?$/.exec(p);
       if (th && req.method === "GET" && !th[2]) {
         const d = threadDetail(Number(th[1]));

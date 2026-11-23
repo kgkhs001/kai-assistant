@@ -83,6 +83,9 @@ export const ALWAYS_ALLOW: string[] = [
     "thread_history",
     "thread_rename",
     "show",
+    "hud_present",
+    "hud_open",
+    "hud_close",
     "away_mode",
     "parked_list",
     "parked_answer",
@@ -571,6 +574,12 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
       return "Renaming the thread…";
     case "show":
       return "Drawing it…";
+    case "hud_present":
+      return "Putting it on your screen…";
+    case "hud_open":
+      return "Pulling it up…";
+    case "hud_close":
+      return "Closing it…";
     case "away_mode":
       return "Noting that…";
     case "parked_list":

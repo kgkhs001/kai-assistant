@@ -3072,6 +3072,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         control.start()
         controller.start()
         DashboardPanel.shared.start(base: serverBase)
+        TakeoverPanel.shared.start(base: serverBase) { [weak self] up in
+            // The pill stays above the big screen, so he can keep talking to Kai over it.
+            self?.panel?.level = up ? TakeoverPanel.pillLevel : .floating
+        }
         watchDesktops()
         // After the microphone/speech prompts, ask for the two permissions the hands need.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Hands.requestPermissionsIfNeeded() }
@@ -3082,7 +3086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        panel.level = .floating
+        panel.level = TakeoverPanel.isUp ? TakeoverPanel.pillLevel : .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false // the pill draws its own shadow

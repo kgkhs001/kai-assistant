@@ -57,6 +57,8 @@ export const paths = {
   threadLogs: path.join(HOME, "threads"),
   /** Pictures Kai drew for him (flowcharts, timelines, before/after). */
   shows: path.join(HOME, "shows"),
+  /** Big-screen reports: research laid out across the whole screen (src/hud.ts). */
+  hud: path.join(HOME, "hud"),
   /** Away mode, what he cleared before leaving, and steps parked for his yes. */
   away: path.join(HOME, "away.json"),
   /** What Claude's safety check is told about his systems: his own extra rules, and the file the engine hands it. */
