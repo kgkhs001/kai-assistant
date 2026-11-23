@@ -18,6 +18,7 @@ import * as hands from "./control.js";
 import * as mac from "./mac.js";
 import { lifeTools } from "./lifeTools.js";
 import { memory } from "./memory.js";
+import { noteMade, noteSearched } from "./recall.js";
 import { localLlm, ocrDocument } from "./ocr.js";
 import { opsTools } from "./opsTools.js";
 import { gate } from "./policy.js";
@@ -59,17 +60,18 @@ export function jarvisTools(ctx: ToolContext = {}) {
     // ---- memory ----
     tool(
       "memory_save",
-      "Save a durable fact, preference, decision or follow-up to long-term memory. Use for things Krishna states about himself, his businesses, his school, his projects, or asks you to remember.",
+      "Save a durable fact, preference, decision or follow-up to long-term memory. Use when Krishna says to remember something, and for what you worked out that his words don't show (a gotcha, where something lives, how a thing got fixed). What he simply tells you in conversation is filed for you afterwards.",
       { text: z.string().min(3).max(2000), tags: z.array(z.string()).max(8).optional() },
       async ({ text: t, tags }) => guard(async () => {
         const item = await memory.save(t, tags ?? []);
+        noteMade(item.id, { replaced: item.replaced }); // wired to whatever was in mind when it was saved
         return item.replaced ? `Saved (id ${item.id}). It replaces the older note ${item.replaced}, which said the same thing.` : `Saved (id ${item.id}).`;
       }),
       { alwaysLoad: true },
     ),
     tool(
       "memory_search",
-      "Search long-term memory semantically. Call this before answering anything about Krishna's life, businesses, projects, preferences or past decisions.",
+      "Dig further into long-term memory, by meaning. What bears on the current ask has already been brought to mind with it; call this when that doesn't answer a question about Krishna's life, businesses, projects, preferences or past decisions (use different words than his), for a note in full (full: true), or for retired notes (archived: true).",
       {
         query: z.string().min(1),
         limit: z.number().int().min(1).max(20).optional(),
@@ -78,6 +80,7 @@ export function jarvisTools(ctx: ToolContext = {}) {
       },
       async ({ query, limit, full, archived }) => guard(async () => {
         const hits = await memory.search(query, limit ?? 8);
+        noteSearched(hits.map((h) => h.id));
         // The best few in full; the long tail is there to show what else exists, not to be read word for word.
         const line = (h: { id: string; createdAt: string; tags: string[]; text: string }, i: number) =>
           `[${h.id}] (${h.createdAt.slice(0, 10)}${h.tags.length ? ", " + h.tags.join(", ") : ""}) ${full || i < 3 || h.text.length <= 320 ? h.text : `${h.text.slice(0, 300).trimEnd()}… (cut: full: true for all of it)`}`;

@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { allParked, awayNow, awayState, askToLook, findParked, noteBlocked, noteResumed, openParked, park, recentBlocked, setAway, settleParked, type Parked } from "./away.js";
 import { onParkedAnswer, resolveApproval, waitForApproval } from "./approvals.js";
 import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
+import { recallFor, recallText } from "./recall.js";
 import { companyEnv, companyOfProject, type Company } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { notify } from "./mac.js";
@@ -428,8 +429,11 @@ async function execute(task: Task): Promise<void> {
   let result: RunResult;
   const r = routeTask(task);
   log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})`);
+  // What Kai already knows that bears on the task (his rules for that project, where things live) goes in with it,
+  // the same way it does in conversation. Not for its own scheduled runs: those say what to read.
+  const remembered = task.origin ? "" : await recallFor(`${task.title}. ${task.instructions}`.slice(0, 900), { waitMs: 3000 }).then((m) => recallText(m.notes), () => "");
   const go = (resume?: string) =>
-    runBackground(taskPrompt(task, Boolean(resume)), {
+    runBackground(taskPrompt(task, Boolean(resume)) + (remembered && !resume ? `\n\n${remembered}` : ""), {
       route: r,
       channel: `task-${task.id}`,
       title: `Task ${task.id}: ${task.title}`,

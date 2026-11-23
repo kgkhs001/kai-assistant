@@ -75,6 +75,10 @@ export const paths = {
   desk: path.join(HOME, "desk"),
   /** The last few things he asked on each surface, so a fresh conversation still knows what he was just doing. */
   recentAsks: path.join(HOME, "recent-asks.json"),
+  /** Which memories go together: the links recall follows, learned from use (recall.ts). */
+  links: path.join(HOME, "jarvis.memory.links.json"),
+  /** Conversations waiting to be gone over for things worth remembering, and what was filed (filing.ts). */
+  filing: path.join(HOME, "filing.json"),
 };
 
 /** Keys that came from jarvis.env (so they're passed through to the engine even if they look internal). */
@@ -131,6 +135,8 @@ export const config = {
     // Quick requests: the fast model at low effort. (Not Haiku: switching a live conversation to it hangs, and Claude
     // Code's auto mode safety review doesn't run on it.)
     quick: env("JARVIS_MODEL_QUICK", "sonnet"),
+    /** Going over a finished conversation for things worth remembering: one short call, a few times a day (filing.ts). */
+    filing: env("JARVIS_MODEL_FILING", "haiku"),
     standard: env("JARVIS_MODEL", "sonnet"),
     deep: env("JARVIS_MODEL_DEEP", "opus"),
   },
@@ -183,6 +189,8 @@ export const config = {
   ollama: {
     host: env("OLLAMA_HOST", "http://127.0.0.1:11434").replace(/\/$/, ""),
     embedModel: env("JARVIS_EMBED_MODEL", "qwen3-embedding:0.6b"),
+    /** How long the embedding model stays loaded after its last use. It's 1.3 GB while loaded; a cold start is two seconds. */
+    embedKeep: env("JARVIS_EMBED_KEEP", "10m"),
     ocrModel: env("JARVIS_OCR_MODEL", "glm-ocr:q8_0"),
     localModel: env("JARVIS_LOCAL_MODEL", "qwen3.5:2b-q4_K_M"),
   },

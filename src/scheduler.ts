@@ -75,6 +75,14 @@ export function startScheduler(): void {
     }
     // What it does without being asked: due follow-ups, a heads-up worth giving (initiative.ts).
     await initiativeTick().catch((e) => log("initiative tick failed", e instanceof Error ? e.message : String(e)));
+    // Memory's upkeep: the local model up, every note findable by meaning, and a conversation that's gone quiet gone
+    // over for things worth keeping (mind.ts).
+    try {
+      const [{ mindTick }, { isBusy, quietAsk }] = await Promise.all([import("./mind.js"), import("./brain.js")]);
+      await mindTick({ busy: isBusy(), ask: quietAsk });
+    } catch (e) {
+      log("memory upkeep failed", e instanceof Error ? e.message : String(e));
+    }
     // Clearing out after itself, once a day, when he isn't in the middle of something (housekeeping.ts).
     try {
       const p = await presence().catch(() => null);

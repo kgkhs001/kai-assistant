@@ -23,6 +23,8 @@ import { skillsPrompt } from "./skills.js";
 import { ownToolsPrompt } from "./forge.js";
 import { reflex, spokenWords } from "./reflex.js";
 import { noteAsk, recentAsksNote } from "./sessions.js";
+import { recallFor, recallText, warm as warmRecall } from "./recall.js";
+import { noteExchange } from "./filing.js";
 import { grantOnce } from "./approvals.js";
 import { activity, ALWAYS_ALLOW, BACKGROUND_OFF, detail, gateSummary, grabsScreen, isCatastrophic, levelAllowed, remember, rememberedRules, ruleFor, smartDecide, stealsFocus, summarize } from "./permissions.js";
 import { engineSettingsFile, gate, type Gate, type GateContext } from "./policy.js";
@@ -281,7 +283,8 @@ Act on the most likely meaning. Say the assumption only if it matters, in under 
 - Times are Eastern. "Today" is today. "This week" runs through Sunday.
 - Do it, then report. The only things that wait for his yes are listed under Rules.
 - Ask only when the answer changes what you'd do. One question at most. Spoken requests can get cut off: if it really trails off mid-thought, say "Go on?". A message marked [He wasn't finished…] replaces the one before it.
-- Check instead of guessing: memory_search for ${me}'s world, the web for anything that may have changed. memory_save anything durable, without announcing it.
+- Check instead of guessing. What you remember that bears on an ask arrives with it ("What you remember…"): that lookup is already done, so don't repeat it. When the ask is about ${me}'s world and what came to mind doesn't answer it (or nothing did), memory_search in different words than his before you answer. The web for anything that may have changed.
+- What he tells you in conversation that's worth keeping (a fact about him, a decision, a correction) is written down for you once the conversation goes quiet, so don't stop mid-answer to save it. memory_save yourself, without announcing it, when he says to remember something, and for what you worked out the hard way that his words don't show: a gotcha, where something lives, how a thing got fixed.
 
 ## Running the companies
 - status_board: where everything stands (tasks, tickets, money, checks). Use it for "where am I", "what's going on", and before morning or end-of-day talk.
@@ -601,9 +604,31 @@ class LiveSession {
     log("route", r.lane, r.model, r.effort, `(${r.why})`);
   }
 
+  /** Notes already handed to this conversation, and at which turn: they aren't handed over again for a while. */
+  private shown = new Map<string, number>();
+  private turns = 0;
+
+  /** What Kai already knows that bears on this, as a note to go with the ask (recall.ts). Empty if nothing comes to mind. */
+  private async remember(prompt: string, before: string): Promise<string> {
+    if (process.env.JARVIS_RECALL === "off") return "";
+    try {
+      this.turns++;
+      // After a dozen turns a note may have been summarised away, so it can come up again.
+      for (const [id, at] of this.shown) if (this.turns - at > 12) this.shown.delete(id);
+      const r = await recallFor(whatHeSaid(prompt), { context: before ? whatHeSaid(before) : undefined, exclude: new Set(this.shown.keys()) });
+      for (const n of r.notes) this.shown.set(n.id, this.turns);
+      if (r.fired.length) log("recalled", `${r.notes.length} note${r.notes.length === 1 ? "" : "s"}${r.fired.length > r.notes.length ? ` (+${r.fired.length - r.notes.length} it already has)` : ""}`, r.mode === "words" ? "by words" : "by meaning", `${r.ms}ms`);
+      return recallText(r.notes);
+    } catch (e) {
+      log("recall failed", String(e));
+      return "";
+    }
+  }
+
   async run(prompt: string, opts: RunOptions): Promise<RunResult> {
     const chat = isChat(prompt);
     const status = !chat && isStatusAsk(prompt);
+    const before = this.lastAsk;
     const pushed = !status && !chat && isPushback(prompt, this.lastAsk);
     this.lastAsk = prompt;
     // A conversation that's just starting doesn't know what he was doing an hour ago in the last one: tell it.
@@ -627,7 +652,11 @@ class LiveSession {
 
     const r = routeFor(prompt, opts);
     if (r) await this.applyRoute(r).catch((e) => log("route failed", String(e)));
-    const here = PRESENCE_CHANNELS.has(this.key) ? await presenceNote().catch(() => "") : "";
+    // What he's looking at, and what Kai already knows about what he just said: both fetched while the other is.
+    const [here, remembered] = await Promise.all([
+      PRESENCE_CHANNELS.has(this.key) ? presenceNote().catch(() => "") : "",
+      PRESENCE_CHANNELS.has(this.key) && !chat && !status ? this.remember(prompt, before) : "",
+    ]);
 
     const acc = newAccumulator();
     const replied = new Promise<void>((done) => {
@@ -637,7 +666,7 @@ class LiveSession {
     else
       this.input.push({
         type: "user",
-        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${carried ? carried + "\n" : ""}${aside ? aside + "\n" : ""}${status ? statusNote() + "\n" : ""}${pushed ? pushbackNote() + "\n" : ""}${chat ? chatNote() + "\n" : ""}${prompt}` },
+        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${carried ? carried + "\n" : ""}${aside ? aside + "\n" : ""}${status ? statusNote() + "\n" : ""}${pushed ? pushbackNote() + "\n" : ""}${chat ? chatNote() + "\n" : ""}${remembered ? remembered + "\n" : ""}${prompt}` },
         parent_tool_use_id: null,
         uuid: mine,
       } as SDKUserMessage);
@@ -686,6 +715,7 @@ function fits(s: LiveSession, key: string, wanted: string | undefined, effort: E
  */
 export function warmUp(opts: { channel: string; sessionId?: string; effort?: Effort; fresh?: boolean }): "warm" | "starting" | "busy" | "off" {
   if (config.brain === "mock") return "off";
+  warmRecall(); // the embedding model too: loaded by the time he's finished the sentence
   if (busy) return "busy";
   const stale = opts.fresh && live && live.key === opts.channel && Boolean(live.sessionId);
   if (live && !stale && fits(live, opts.channel, opts.sessionId, opts.effort)) {
@@ -1193,8 +1223,9 @@ export async function runJarvis(prompt: string, opts: RunOptions): Promise<RunRe
   if (config.brain === "mock") return mockRun(prompt, opts);
   const quick = await onTheSpot(prompt, opts);
   if (quick) return quick;
-  if (!opts.oneShot && PRESENCE_CHANNELS.has(opts.channel ?? "default")) noteAsk(opts.channel ?? "default", whatHeSaid(prompt));
-  return withLock(async () => {
+  const present = !opts.oneShot && PRESENCE_CHANNELS.has(opts.channel ?? "default");
+  if (present) noteAsk(opts.channel ?? "default", whatHeSaid(prompt));
+  const result = await withLock(async () => {
     if (opts.oneShot) return oneShot(prompt, opts);
     const key = opts.channel ?? "default";
     const wanted = opts.sessionId || undefined;
@@ -1208,6 +1239,46 @@ export async function runJarvis(prompt: string, opts: RunOptions): Promise<RunRe
     if (live.closed) live = null;
     return result;
   });
+  // Queued to be gone over for things worth remembering, once the conversation goes quiet (filing.ts).
+  if (present && !result.error && result.text && !opts.abort?.signal.aborted && !isChat(prompt)) noteExchange(opts.channel ?? "default", whatHeSaid(prompt), result.text);
+  return result;
+}
+
+/**
+ * One plain question to a small model: no tools, nothing spoken, no conversation kept on disk. For the engine's own
+ * chores (filing.ts), alongside whatever conversation is going on. Returns "" if it couldn't be asked.
+ */
+export async function quietAsk(prompt: string, system: string): Promise<string> {
+  if (config.brain === "mock") return "";
+  const base = buildOptions({ model: config.models.filing, effort: "low", background: true, canUseTool: async () => ({ behavior: "deny", message: "There are no tools here." }) });
+  const options: Options = {
+    ...base,
+    systemPrompt: system,
+    maxTurns: 1,
+    tools: [],
+    allowedTools: [],
+    disallowedTools: [],
+    mcpServers: {},
+    hooks: {},
+    settings: undefined,
+    permissionMode: "default",
+    includePartialMessages: false,
+    persistSession: false,
+    title: undefined,
+    resume: undefined,
+  };
+  let text = "";
+  try {
+    for await (const msg of query({ prompt, options })) {
+      if (msg.type !== "result") continue;
+      if (msg.subtype === "success") text = msg.result;
+      else log("quiet ask failed", msg.subtype);
+      break;
+    }
+  } catch (e) {
+    log("quiet ask failed", friendlyError(e));
+  }
+  return text;
 }
 
 /** A throwaway session (morning brief, quick actions) that doesn't disturb the live one. */

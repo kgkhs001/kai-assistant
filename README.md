@@ -4,6 +4,17 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+### What changed on Nov 22, 2026
+
+Memory that comes to mind instead of being looked up (`src/recall.ts`, `src/filing.ts`, `src/mind.ts`, `kai mind`).
+
+- **What it knows arrives with what you said.** Before a turn reaches the model, the engine turns your words into a vector with the local embedding model, measures every note against it (by meaning, and by the rare words they share), and hands the model the few that match. No tool call, about 40 ms. On the same question ("what time do I usually go to sleep") the old build stopped to search memory and answered in about 6.6 s; this one answers in about 3 s.
+- **Notes are linked, and the links learn.** Activation spreads from the notes that match to their neighbours: notes that mean nearly the same, and notes that have come up together before. Notes that fire for the same ask get a stronger link; a note saved while others were in mind is wired to them; a link nothing uses loses half its strength every 45 days. So naming a project also brings its rules. Links are in `~/.jarvis/jarvis.memory.links.json`.
+- **Written down afterwards.** Six minutes after a conversation goes quiet, one small model call with no tools reads what you said next to what's already on file and keeps at most three notes, usually none (tag `auto`). Kai no longer stops mid-answer to save what you tell it. The nightly learn run still goes over the whole day.
+- **The embedding model looks after itself.** The engine starts Ollama if it isn't running, gives a vector to notes that were saved without one, loads the model when you say the wake word, and lets it go ten minutes after the last use. It's held to 1.3 GB while loaded (it was 2.4 GB at Ollama's default window, for the same vectors). With no model, memory still works by words.
+- `kai mind` shows how memory stands (notes, links, what was filed); `kai mind <something you'd say>` shows what would come to mind for it.
+- Switches in `~/.jarvis/jarvis.env`: `JARVIS_RECALL=off`, `JARVIS_FILING=off`, `JARVIS_OLLAMA_START=off`, `JARVIS_EMBED_KEEP=10m`, `JARVIS_MODEL_FILING=haiku`.
+
 ### What changed on Nov 21, 2026
 
 - **Smoother.** The board no longer rebuilds itself every three seconds: the engine pushes a change when there is one (`/api/events`), and only what changed on the page is touched, so lamps keep flashing in rhythm, scrolling stays put, and threads slide into place. The pill's bars follow your voice at the display's rate instead of in steps (the loudness used to redraw the whole pill, text and all, on every audio buffer). The side panel's slide is a spring the window server runs, so it doesn't stutter when the page inside it is busy, and it answers the screen edge the moment the mouse arrives.
@@ -50,6 +61,7 @@ kai cleanup [--dry-run]   clear finished task copies
 kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, logs)
 kai initiative            what it's holding to follow up on, and what it did on its own
 kai tools                 the tools it has built for itself
+kai mind [something]      how memory stands, or what would come to mind for something you'd say
 kai desk [url]            open its own browser on screen, to sign it in to a site
 kai phone <token>         connect Telegram
 ```

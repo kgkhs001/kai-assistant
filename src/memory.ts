@@ -7,11 +7,13 @@
 //     corrected).
 //   - What a search returns is counted. Notes that nothing has recalled in a long time are retired by tidy-up.
 //   - Retired and replaced notes aren't deleted: they move to an archive file, which a search can still reach on request.
+//
+// Recall itself (what comes to mind for an ask, and which notes go together) is recall.ts; this file is the store.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { paths } from "./config.js";
+import { config, paths } from "./config.js";
 import { embed as ollamaEmbed } from "./ollama.js";
 
 export type MemoryItem = {
@@ -23,6 +25,15 @@ export type MemoryItem = {
 };
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
+
+/** The local model, as an Embedder. */
+const localModel: Embedder = (texts) => ollamaEmbed(texts);
+
+/**
+ * What goes ahead of something he said before it's embedded. The embedding model is trained to take the task this
+ * way for the question side only (notes are embedded as they are), and it ranks his notes noticeably better with it.
+ */
+const ASK_PREFIX = "Instruct: Given something the user just said to his assistant, retrieve the assistant's saved notes that bear on it\nQuery: ";
 
 /** Deterministic bag-of-words embedding used for tests and as an offline fallback. */
 export const hashEmbedder: Embedder = async (texts) =>
@@ -80,7 +91,17 @@ const KEEP_TAGS = new Set(["rule", "rules", "correction", "preference", "style",
 
 type Stats = { since: string; ids: Record<string, { uses: number; last: string }> };
 export type RetiredItem = MemoryItem & { retiredAt: string; why: string; replacedBy?: string };
-export type MemoryTidy = { before: number; after: number; merged: number; retired: number; embedded: number; bytesBefore: number; bytesAfter: number };
+export type MemoryTidy = {
+  before: number;
+  after: number;
+  merged: number;
+  retired: number;
+  embedded: number;
+  bytesBefore: number;
+  bytesAfter: number;
+  /** Notes folded into a newer one that says the same: old id to the id that stays (so links can follow). */
+  moved: Record<string, string>;
+};
 
 const DAY = 86_400_000;
 /** Five decimals is more than a cosine needs, and it halves the file. */
@@ -90,6 +111,10 @@ export class MemoryStore {
   private items: MemoryItem[] | null = null;
   private stats: Stats | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
+  /** Goes up whenever the set of notes or their vectors may have changed, so what's worked out from them can be redone. */
+  version = 0;
+  /** Vectors of the last things he said: the same ask twice (a retry, a warm-up) doesn't go to the model twice. */
+  private asks = new Map<string, number[]>();
   private readonly archiveFile: string;
   private readonly statsFile: string;
 
@@ -106,12 +131,13 @@ export class MemoryStore {
     if (this.embedder) return this.embedder;
     if (process.env.JARVIS_EMBED === "hash") return hashEmbedder;
     if (process.env.JARVIS_EMBED === "none") return null;
-    return ollamaEmbed;
+    return localModel;
   }
 
   load(): MemoryItem[] {
     if (this.items) return this.items;
     this.items = [];
+    this.version++;
     if (fs.existsSync(this.file)) {
       for (const line of fs.readFileSync(this.file, "utf8").split("\n")) {
         if (!line.trim()) continue;
@@ -131,6 +157,7 @@ export class MemoryStore {
   reload(): void {
     this.items = null;
     this.stats = null;
+    this.version++;
   }
 
   private append(rec: object): void {
@@ -167,6 +194,11 @@ export class MemoryStore {
     }
   }
 
+  /** These notes just came to mind for something: counted, so tidy-up knows which ones nothing ever asks for. */
+  counted(ids: string[]): void {
+    if (ids.length) this.noteRecall(ids);
+  }
+
   private noteRecall(ids: string[]): void {
     const s = this.loadStats();
     const now = new Date().toISOString();
@@ -190,12 +222,51 @@ export class MemoryStore {
     }
   }
 
-  /** Save a note. If it restates one that's already there, it takes that one's place (`replaced` is the old id). */
-  async save(text: string, tags: string[] = []): Promise<MemoryItem & { replaced?: string }> {
+  /**
+   * The vector for something he said (not for a note: see ASK_PREFIX). Null when there's no model, it failed, or it
+   * didn't answer within `waitMs`; the request is left to finish either way, so a model that was still loading is
+   * warm, and this ask is ready, the next time.
+   */
+  async embedAsk(text: string, waitMs?: number): Promise<number[] | null> {
+    let e: Embedder | null;
+    try {
+      e = await this.getEmbedder();
+    } catch {
+      return null;
+    }
+    if (!e) return null;
+    const ask = e === localModel && /qwen3-embedding/i.test(config.ollama.embedModel) ? ASK_PREFIX + text : text;
+    const known = this.asks.get(ask);
+    if (known) return known;
+    const work = e([ask]).then(
+      (v) => {
+        const vec = v[0]?.length ? v[0] : null;
+        if (vec) {
+          this.asks.set(ask, vec);
+          if (this.asks.size > 48) this.asks.delete(this.asks.keys().next().value as string);
+        }
+        return vec;
+      },
+      () => null,
+    );
+    if (!waitMs) return work;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => done(null), waitMs);
+      timer.unref();
+    });
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Save a note. If it restates one that's already there, it takes that one's place (`replaced` is the old id);
+   * with `ifNew`, the one that's there is left alone and returned instead (`same`), for notes nobody asked to save.
+   */
+  async save(text: string, tags: string[] = [], opts: { ifNew?: boolean } = {}): Promise<MemoryItem & { replaced?: string; same?: boolean }> {
     const items = this.load();
     const clean = text.trim();
     const dup = items.find((m) => m.text === clean);
-    if (dup) return dup;
+    if (dup) return opts.ifNew ? { ...dup, same: true } : dup;
     const item: MemoryItem = {
       id: crypto.randomBytes(4).toString("hex"),
       text: clean,
@@ -204,6 +275,7 @@ export class MemoryStore {
       embedding: slim(await this.embedOne(clean)),
     };
     const old = items.find((m) => sameFact(m, item));
+    if (old && opts.ifNew) return { ...old, same: true };
     if (old) {
       item.tags = [...new Set([...old.tags, ...item.tags])].slice(0, 12);
       items.splice(items.indexOf(old), 1);
@@ -212,6 +284,7 @@ export class MemoryStore {
     }
     items.push(item);
     this.append(item);
+    this.version++;
     return old ? { ...item, replaced: old.id } : item;
   }
 
@@ -220,6 +293,7 @@ export class MemoryStore {
     const idx = items.findIndex((m) => m.id === id);
     if (idx < 0) return false;
     items.splice(idx, 1);
+    this.version++;
     this.append({ id, deleted: true, createdAt: new Date().toISOString() });
     return true;
   }
@@ -245,7 +319,7 @@ export class MemoryStore {
   async search(query: string, limit = 8): Promise<(MemoryItem & { score: number })[]> {
     const items = this.load();
     if (items.length === 0) return [];
-    const q = await this.embedOne(query);
+    const q = await this.embedAsk(query);
     const top = this.score(items, query, q)
       .filter((m) => m.score > 0.05)
       .sort((a, b) => b.score - a.score)
@@ -282,6 +356,51 @@ export class MemoryStore {
 
   // ---- looking after itself
 
+  /** How many notes have no vector (saved while the local model was off): recall can only match those by their words. */
+  bare(): number {
+    return this.load().filter((m) => !m.embedding?.length).length;
+  }
+
+  /**
+   * Give the notes that have no vector one, now, without waiting for the nightly tidy-up. The slow part (the model)
+   * runs first, on a copy; the file is then re-read and rewritten in one go, so a note saved or forgotten in the
+   * meantime is neither lost nor brought back.
+   */
+  async fillVectors(): Promise<number> {
+    const e = await this.getEmbedder().catch(() => null);
+    const todo = this.load().filter((m) => !m.embedding?.length).map((m) => ({ id: m.id, text: m.text }));
+    if (!e || !todo.length) return 0;
+    const made = new Map<string, number[]>();
+    try {
+      for (let i = 0; i < todo.length; i += 16) {
+        const batch = todo.slice(i, i + 16);
+        const vectors = await e(batch.map((m) => m.text));
+        batch.forEach((m, j) => {
+          if (vectors[j]?.length) made.set(m.id, slim(vectors[j]) as number[]);
+        });
+      }
+    } catch {
+      /* the model went away part-way: keep what was made */
+    }
+    if (!made.size) return 0;
+    this.reload();
+    let filled = 0;
+    const fresh = this.load();
+    for (const m of fresh) {
+      const v = made.get(m.id);
+      if (v && !m.embedding?.length) {
+        m.embedding = v;
+        filled++;
+      }
+    }
+    if (!filled) return 0;
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+    this.version++;
+    return filled;
+  }
+
   /**
    * The housekeeping pass: give notes that have no vector one (when the local model is up), fold together notes that
    * say the same thing (the newer wording wins, tags are kept), retire notes nothing has recalled in `retireDays`
@@ -294,7 +413,7 @@ export class MemoryStore {
     this.reload();
     const items = [...this.load()];
     const bytesBefore = fs.existsSync(this.file) ? fs.statSync(this.file).size : 0;
-    const result: MemoryTidy = { before: items.length, after: items.length, merged: 0, retired: 0, embedded: 0, bytesBefore, bytesAfter: bytesBefore };
+    const result: MemoryTidy = { before: items.length, after: items.length, merged: 0, retired: 0, embedded: 0, bytesBefore, bytesAfter: bytesBefore, moved: {} };
 
     // 1. Vectors for the notes saved while the local model was off.
     const bare = items.filter((m) => !m.embedding);
@@ -327,6 +446,7 @@ export class MemoryStore {
       if (twin) {
         twin.tags = [...new Set([...twin.tags, ...m.tags])].slice(0, 12);
         gone.push({ ...m, retiredAt: stamp, why: "said again in a newer note", replacedBy: twin.id });
+        result.moved[m.id] = twin.id;
         result.merged++;
       } else keep.push(m);
     }

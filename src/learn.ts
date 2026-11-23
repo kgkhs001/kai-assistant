@@ -23,6 +23,7 @@ const CORRECTION = /\b(no,|wrong|that'?s not|not what|i said|i told you|you didn
 export function cleanUserText(raw: string): string {
   return raw
     .replace(/^\[[^\]\n]*\](?: \[[^\]\n]*\])?\n/, "")
+    .replace(/^\[What you remember[^\]]*\]\n/m, "")
     .replace(/^\[Voice\.[\s\S]*?\]\s*/, "")
     .trim();
 }

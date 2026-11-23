@@ -164,6 +164,12 @@ async function tidyMemory(o: Required<Pick<TidyOptions, "dryRun">> & TidyOptions
   const store = o.store ?? memory;
   const r = await store.tidy({ dryRun: o.dryRun, now: o.now });
   const did: string[] = [];
+  // The links between notes follow what happened to the notes (only for his real memory, not a store handed in).
+  if (!o.dryRun && !o.store) {
+    const { tidyLinks } = await import("./recall.js");
+    const faded = tidyLinks(store, r.moved);
+    if (faded) did.push(`${faded} link${faded === 1 ? "" : "s"} between notes dropped (faded, or the note is gone)`);
+  }
   if (r.merged) did.push(`${r.merged} note${r.merged === 1 ? "" : "s"} that repeated a newer one folded in`);
   if (r.retired) did.push(`${r.retired} note${r.retired === 1 ? "" : "s"} nothing had recalled in two months moved to the archive`);
   if (r.embedded) did.push(`${r.embedded} note${r.embedded === 1 ? "" : "s"} made searchable by meaning (saved while the local model was off)`);

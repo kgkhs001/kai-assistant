@@ -41,7 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { runJarvis, type ApprovalAnswer, type ApprovalRequest } from "./brain.js";
+import { closeLiveSession, runJarvis, type ApprovalAnswer, type ApprovalRequest } from "./brain.js";
 import { runBrief } from "./brief.js";
 import { canvas } from "./canvas.js";
 import { cleanupCopies, cleanupText } from "./cleanup.js";
@@ -122,6 +122,7 @@ async function main(): Promise<void> {
       console.log(`${config.name} is at http://localhost:${config.port}`);
       void startTelegram();
       startScheduler();
+      void import("./mind.js").then((m) => m.mindStart());
       return;
     case "as":
       return asCmd(rest);
@@ -173,6 +174,11 @@ async function main(): Promise<void> {
       const { tidy, tidyText } = await import("./housekeeping.js");
       const only = rest.filter((r) => !r.startsWith("--"));
       console.log(tidyText(await tidy({ dryRun: rest.includes("--dry-run"), only: only.length ? only : undefined })));
+      return;
+    }
+    case "mind": {
+      const { mindText } = await import("./mind.js");
+      console.log(await mindText(rest.join(" ").trim() || undefined));
       return;
     }
     case "initiative": {
@@ -283,6 +289,8 @@ async function oneShot(prompt: string): Promise<void> {
   stdout.write("\n");
   if (r.error) stdout.write(`(${r.error})\n`);
   rl.close();
+  // One question, one answer: let go of the engine, or this command sits there holding it until it idles out.
+  closeLiveSession();
 }
 
 async function repl(): Promise<void> {
