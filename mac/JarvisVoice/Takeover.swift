@@ -18,8 +18,8 @@ private final class TakeoverWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// The web view's delegate. WebKit calls it on the main thread; it hands everything to the panel.
-private final class TakeoverDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+/// The web view's delegate (also Kai's desktop's, KaiSpace.swift). WebKit calls it on the main thread; it hands everything on.
+final class TakeoverDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var base = ""
     var onExternal: ((URL) -> Void)?
     var onClose: (() -> Void)?
@@ -169,6 +169,11 @@ final class TakeoverPanel: NSObject {
     }
 
     func show(_ id: String) {
+        // Kai's desktop, when it's on: the report goes up there and he's taken over to it; his own desktop stays as it was.
+        if KaiSpace.shared.presentHud(id) {
+            showing = id
+            return
+        }
         guard let screen = currentScreen() else { return }
         if window == nil { makeWindow() }
         guard let window, let web else { return }
@@ -204,6 +209,7 @@ final class TakeoverPanel: NSObject {
     func hide(tellEngine: Bool, giveBackFocus: Bool = true) {
         showing = nil
         if tellEngine { post("/api/hud/close") }
+        if KaiSpace.shared.hud != nil { KaiSpace.shared.closeHud(goBack: giveBackFocus, tellEngine: false) }
         guard let window, window.isVisible else { return }
         watchEscape(false)
         Self.isUp = false
