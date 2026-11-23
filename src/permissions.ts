@@ -83,6 +83,9 @@ export const ALWAYS_ALLOW: string[] = [
     "thread_history",
     "thread_rename",
     "show",
+    "hud_present",
+    "hud_open",
+    "hud_close",
     "away_mode",
     "parked_list",
     "parked_answer",
@@ -127,6 +130,10 @@ export const ALWAYS_ALLOW: string[] = [
     "desk_read",
     "desk_shot",
     "desk_close",
+    // Looking at its own desktop, and taking him over to watch. Working there is reviewed like any other action.
+    "desktop_look",
+    "desktop_controls",
+    "desktop_show",
   ].map((n) => `mcp__jarvis__${n}`),
 ];
 
@@ -169,6 +176,8 @@ export const BACKGROUND_OFF: string[] = [
   "parked_answer",
   // Puts a browser window on his screen.
   "desk_show",
+  // Takes him over to Kai's desktop.
+  "desktop_show",
 ].map((n) => `mcp__jarvis__${n}`);
 
 /** Tools his level lets run without a question (they'd otherwise go to review). */
@@ -459,6 +468,23 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
     case "desk_click":
     case "desk_type":
       return "Working on its own desk…";
+    case "desktop_open":
+      return "Opening it on its own desktop…";
+    case "desktop_look":
+    case "desktop_controls":
+      return "Looking at its desktop…";
+    case "desktop_show":
+      return "Taking you to its desktop…";
+    case "desktop_press":
+    case "desktop_set_text":
+    case "desktop_menu":
+    case "desktop_click":
+    case "desktop_type":
+    case "desktop_keys":
+    case "desktop_scroll":
+    case "desktop_drag":
+    case "desktop_arrange":
+      return "Working on its own desktop…";
     case "agenda_add":
       return "Noting that for later…";
     case "tidy_run":
@@ -571,6 +597,12 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
       return "Renaming the thread…";
     case "show":
       return "Drawing it…";
+    case "hud_present":
+      return "Putting it on your screen…";
+    case "hud_open":
+      return "Pulling it up…";
+    case "hud_close":
+      return "Closing it…";
     case "away_mode":
       return "Noting that…";
     case "parked_list":

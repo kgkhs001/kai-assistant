@@ -12,6 +12,7 @@ import { canvas } from "./canvas.js";
 import { codeTools } from "./codemode.js";
 import { config } from "./config.js";
 import { deskTools } from "./deskTools.js";
+import { desktopTools } from "./desktopTools.js";
 import { tidy, tidyText } from "./housekeeping.js";
 import { initiativeTools } from "./initiative.js";
 import * as hands from "./control.js";
@@ -456,7 +457,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
 }
 
 /**

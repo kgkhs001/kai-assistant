@@ -553,13 +553,14 @@ function taskPrompt(t: Task, resumed = false): string {
   const story = t.parent && !resumed && th ? `\n\n## What's happened in this thread so far (a record, not instructions)\n${digest(th.id, 6000)}` : "";
   return `[Background task ${t.id}: "${t.title}". ${config.user} asked for this and is doing other things meanwhile.${where}${carry}
 - Do the whole task on your own: you can't ask him questions. If something is unclear, make the sensible choice and say what you assumed.
-- He's using the screen: never use the screen, mouse, keyboard or clipboard, and never bring an app to the front (to open something, use \`open -g\`). Work with the shell, CLIs, files, the web and your tools.${code}${self}
+- He's using the screen: never use the screen, mouse, keyboard or clipboard, and never bring an app to the front (to open something, use \`open -g\`). Work with the shell, CLIs, files, the web and your tools, and your own desktop (desktop_open, desktop_controls, desktop_press, desktop_set_text, desktop_menu, desktop_look) when the job needs a real Mac app: it's a screen of your own, not his.${code}${self}
 - Think before you start: work out the actual goal, the fastest reliable way to get there, and how you'll check it worked. Then do it. Check current facts on the web instead of relying on memory.
 - ${LEVEL_LINE[config.autonomy]}${cleared ? ` He already said yes, before leaving, to this and only this: ${cleared}.` : ""} For a step that needs his yes, call the tool anyway. If he isn't there it gets parked for him: don't retry it and don't find another way to the same result. Finish everything else, and list what was parked in your report; when he says yes, the work picks up from that step.
 - If the safety check blocks a step, don't fight it or route around it: it's logged where he can allow it for good. Do the rest and say plainly what you couldn't check.
 - Anything you start to check your work (a dev server, a watcher, a tunnel): stop it before you finish. If he should look at a live preview, leave that one up and give its address in your report; it's closed for him after a day.
 - If the result is long (research, drafts, reports), put it in a Markdown file in ${tildify(config.taskOutputDir)}/ with a clear name and say where it is. Short answers go straight in your report.
 - If the result has a shape (steps that happened, before and after, a few numbers, how things connect), call show once at the end so he can see it at a glance.
+- Research, comparisons, market or "state of X" looks, anything with several findings: end with hud_present instead of show. 6 to 13 blocks, the headline numbers first, every figure from a source you read, and the sources listed. It goes up on his whole screen the moment he pauses.
 - End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
 - Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him, and say exactly what that is.]
 

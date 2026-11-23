@@ -6,6 +6,7 @@ import { z } from "zod";
 import { takeGrant } from "./approvals.js";
 import { askToLook, awayState, findParked, openParked } from "./away.js";
 import { config } from "./config.js";
+import { addHud, closeHud, findHud, pendingHud, presentHud, recentHuds, type HudBlock, type HudBody } from "./hud.js";
 import { addShow, type ShowSpec } from "./shows.js";
 import { digest, findThread, recordOnThread, renameThread, threadOfTask, threadsText } from "./threads.js";
 
@@ -23,6 +24,83 @@ const guard = async (fn: () => Promise<string> | string): Promise<Result> => {
 };
 
 const tone = z.enum(["done", "now", "ask", "blocked", "failed", "todo"]).optional().describe("done (finished), now (happening), ask (waiting on him), blocked, failed, todo (not started)");
+
+const hudKinds = ["numbers", "bars", "compare", "table", "steps", "timeline", "flow", "text", "quote", "media"] as const;
+
+const hudBlock = z.object({
+  title: z.string().min(1).max(70).describe("What this block is, in a few words"),
+  note: z.string().max(180).optional().describe("Its takeaway, one line"),
+  kind: z.enum(hudKinds),
+  size: z.enum(["s", "m", "l", "xl"]).optional().describe("How much of the screen: s (a quarter), m (a third, the default), l (half), xl (two thirds)"),
+  cites: z.array(z.number().int().min(1)).max(12).optional().describe("Which sources it came from: their numbers in the sources list, from 1"),
+  items: z
+    .array(
+      z.object({
+        label: z.string().max(90).optional(),
+        sub: z.string().max(160).optional(),
+        when: z.string().max(24).optional(),
+        value: z.union([z.string().max(18), z.number()]).optional(),
+        display: z.string().max(18).optional(),
+        state: tone,
+        tone: z.enum(["good", "bad", "warn"]).optional(),
+        title: z.string().max(90).optional(),
+        url: z.string().max(600).optional(),
+        image: z.string().max(600).optional(),
+      }),
+    )
+    .max(20)
+    .optional()
+    .describe("numbers: label, value (a short string, e.g. \"20M\"), sub, tone. bars: label, value (a NUMBER), display (how to print it, e.g. \"$499\"), tone. steps: label, sub, state. timeline: when, label, sub, state. media: title, url (a video or page), image (optional; YouTube links get their own thumbnail), sub"),
+  unit: z.string().max(16).optional().describe("bars: the unit, e.g. \"M units\""),
+  nodes: z.array(z.object({ id: z.string().max(40), label: z.string().max(60), sub: z.string().max(110).optional(), state: tone })).max(24).optional().describe("flow: the boxes"),
+  edges: z.array(z.array(z.string().max(40)).min(2).max(3)).max(40).optional().describe("flow: [from id, to id] or [from id, to id, label]"),
+  columns: z.array(z.object({ title: z.string().max(40), items: z.array(z.string().max(140)).max(10), tone: z.enum(["before", "after", "good", "bad"]).optional() })).max(3).optional().describe("compare: two or three columns"),
+  headers: z.array(z.string().max(30)).max(6).optional().describe("table: column names"),
+  rows: z.array(z.array(z.string().max(90)).max(6)).max(20).optional().describe("table: the rows"),
+  text: z.string().max(700).optional().describe("text: a short paragraph. quote: the quote itself"),
+  points: z.array(z.string().max(200)).max(8).optional().describe("text: short bullet points"),
+  who: z.string().max(60).optional().describe("quote: who said it"),
+});
+
+/** One block as the tool takes it (flat fields) into the spec the page draws. */
+function hudBody(b: z.infer<typeof hudBlock>): HudBody {
+  const items = b.items ?? [];
+  const need = (ok: unknown, what: string) => {
+    if (!ok) throw new Error(`Block "${b.title}": ${b.kind} needs ${what}.`);
+  };
+  switch (b.kind) {
+    case "numbers":
+      need(items.length, "items");
+      return { kind: "numbers", items: items.map((i) => ({ label: i.label ?? "", value: String(i.value ?? i.display ?? ""), sub: i.sub, tone: i.tone })) };
+    case "bars":
+      need(items.length, "items with a number for value");
+      return { kind: "bars", unit: b.unit, items: items.map((i) => ({ label: i.label ?? "", value: typeof i.value === "number" ? i.value : Number(String(i.value ?? "").replace(/[^\d.-]/g, "")), display: i.display, sub: i.sub, tone: i.tone })) };
+    case "steps":
+      need(items.length, "items");
+      return { kind: "steps", items: items.map((i) => ({ label: i.label ?? "", sub: i.sub, state: i.state })) };
+    case "timeline":
+      need(items.length, "items");
+      return { kind: "timeline", items: items.map((i) => ({ when: i.when ?? "", label: i.label ?? "", sub: i.sub, state: i.state })) };
+    case "flow":
+      need(b.nodes?.length, "nodes");
+      return { kind: "flow", nodes: b.nodes!, edges: (b.edges ?? []).map((e) => [e[0], e[1], e[2]] as [string, string, string?]) };
+    case "compare":
+      need(b.columns?.length, "columns");
+      return { kind: "compare", columns: b.columns! };
+    case "table":
+      need(b.headers?.length && b.rows?.length, "headers and rows");
+      return { kind: "table", columns: b.headers!, rows: b.rows! };
+    case "text":
+      need(b.text || b.points?.length, "text or points");
+      return { kind: "text", text: b.text, points: b.points };
+    case "quote":
+      need(b.text, "text");
+      return { kind: "quote", text: b.text!, who: b.who };
+    case "media":
+      need(items.some((i) => i.url), "items with a url");
+      return { kind: "media", items: items.filter((i) => i.url).map((i) => ({ title: i.title ?? i.label ?? "", url: i.url!, image: i.image, sub: i.sub })) };
+  }
+}
 
 export function threadTools(ctx: ToolContext = {}) {
   return [
@@ -113,6 +191,50 @@ export function threadTools(ctx: ToolContext = {}) {
         }),
     ),
     tool(
+      "hud_present",
+      `Put a finished piece of research up on ${config.user}'s whole screen: the big-screen report. It covers his desktop with blocks of figures, bars, comparisons, timelines and notes, with the sources stacked behind, so he can see it all at once and walk through it. Use it at the end of research, comparisons, market or competitor looks, "what's the state of X", anything with several findings. 6 to 13 blocks: lead with the headline numbers (size l or xl), then the comparisons and trends, then what it means for him. Every figure is from a source you actually read: list the sources, and give each block its cites. Short labels; the screen is the detail. For one simple picture use show instead.`,
+      {
+        title: z.string().min(2).max(80).describe("What the report is, e.g. \"State of VR, late 2026\""),
+        note: z.string().max(240).optional().describe("The whole report in one sentence"),
+        blocks: z.array(hudBlock).min(1).max(16),
+        sources: z.array(z.object({ title: z.string().max(120), url: z.string().max(600), site: z.string().max(40).optional() })).max(80).optional().describe("Everything you drew on, numbered from 1 in this order"),
+        thread: z.string().optional().describe("The thread this belongs to (number or name)"),
+      },
+      async (a) =>
+        guard(async () => {
+          const blocks: HudBlock[] = a.blocks.map((b) => ({ title: b.title, note: b.note, size: b.size, cites: b.cites, body: hudBody(b) }));
+          const th = (a.thread ? findThread(a.thread) : undefined) ?? (ctx.taskId !== undefined ? threadOfTask(ctx.taskId) : undefined);
+          const h = addHud({ title: a.title, note: a.note, blocks, sources: a.sources, thread: th?.id, task: ctx.taskId });
+          if (th) recordOnThread(th.id, "note", `Big-screen report: ${h.title}`, { ref: `hud:${h.id}`, detail: h.note });
+          const how = await presentHud(h.id, { now: !ctx.background });
+          const size = `${h.blocks.length} block${h.blocks.length === 1 ? "" : "s"}, ${h.sources.length} source${h.sources.length === 1 ? "" : "s"}`;
+          if (ctx.background) {
+            if (how === "shown") return `It's up on his screen (${size}). In your report, say the headline; the screen has the rest.`;
+            return `Ready (${size}). It goes up on his screen ${awayState().on ? "when he's back" : how === "call" ? "after his call" : "the moment he pauses"}. In your report, say the headline and that it's ready to look at.`;
+          }
+          if (how === "call") return `Saved (${size}): he's on a call, so it goes up after. Say it's ready when he is.`;
+          return `It's on his screen now (${size}). Say the headline in one line and nothing else: don't read the screen out. He closes it with Esc or "close it" (hud_close).`;
+        }),
+    ),
+    tool(
+      "hud_open",
+      `Put a big-screen report back up: "show it", "show me the VR report again", "pull that up". Without which: the newest one.`,
+      { which: z.string().max(80).optional().describe("Words from its title, a thread number, or its id") },
+      async ({ which }) =>
+        guard(async () => {
+          const h = (which ? findHud(which) : pendingHud()) ?? findHud(which);
+          if (!h) {
+            const some = recentHuds(5);
+            throw new Error(some.length ? `No report matches "${which}". Recent ones: ${some.map((x) => `"${x.title}"`).join(", ")}.` : "There aren't any big-screen reports yet.");
+          }
+          const how = await presentHud(h.id, { now: true });
+          return how === "call" ? `"${h.title}" goes up after his call.` : `"${h.title}" is on his screen. Say nothing more than "There it is" or so.`;
+        }),
+    ),
+    tool("hud_close", `Take the big-screen report down and give ${config.user} his desktop back: "close it", "put it away", "I'm done".`, {}, async () =>
+      guard(() => (closeHud() ? "Closed." : "Nothing was up.")),
+    ),
+    tool(
       "away_mode",
       `Turn away mode on when ${config.user} says he's leaving and wants things done by the time he's back, and off when he's back. On: steps that need his yes are parked at once instead of waiting, and nothing is announced. Off: returns the debrief (what finished, what didn't, what's parked for him).`,
       { on: z.boolean(), note: z.string().max(200).optional().describe("How long he said he'd be, or what he wants done by then") },
@@ -127,6 +249,8 @@ export function threadTools(ctx: ToolContext = {}) {
           for (const t of d.failed) lines.push(`Didn't finish: thread ${t.thread ?? "?"}, ${t.title}: ${t.error ?? "error"}.`);
           for (const p of d.parked) lines.push(`Parked for his yes: ${p.summary} (thread ${p.thread ?? "?"}, ${p.title}). The app asks him.`);
           if (d.blocked) lines.push(`${d.blocked} step${d.blocked === 1 ? " was" : "s were"} blocked by the safety check: listed on the board.`);
+          const ready = pendingHud();
+          if (ready) lines.push(`A big-screen report is ready: "${ready.title}". Mention it in a few words; it goes up on its own when he pauses, or straight away if he says "show it" (hud_open).`);
           lines.push("Say the first line only, plus anything that didn't finish. The board has the rest.");
           return lines.join("\n");
         }),

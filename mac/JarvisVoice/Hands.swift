@@ -265,6 +265,8 @@ final class Hands {
     }
 
     func perform(_ action: String, _ r: [String: Any]) -> [String: Any] {
+        // Kai's own desktop (KaiDisplay.swift): looking, the pointer, the keys and opening things go there instead.
+        if (r["display"] as? String) == "kai", let out = KaiHands.shared.perform(action, r) { return out }
         switch action {
         case "screenshot": return screenshot()
         case "click": return click(r)
@@ -610,9 +612,11 @@ final class Hands {
         guard let root = window else { return ["error": "\(target.name) has no open window."] }
         let windowTitle = text(root, "AXTitle") ?? ""
         let windowFrame = frame(root)
-        let screen = CGDisplayBounds(CGMainDisplayID())
+        // On Kai's desktop: its screen, and positions in its screenshots.
+        let onKai = (r["display"] as? String) == "kai" && KaiDisplay.shared.isReady
+        let screen = onKai ? KaiDisplay.shared.bounds : CGDisplayBounds(CGMainDisplayID())
         let focused = element(app, "AXFocusedUIElement")
-        let scale = Hands.imageScale()
+        let scale = onKai ? KaiDisplay.shared.imageScale : Hands.imageScale()
 
         var found: [AXUIElement] = []
         var lines: [String] = []
@@ -637,7 +641,7 @@ final class Hands {
                 }
                 if let enabled = attr(el, "AXEnabled") as? Bool, !enabled { line += " (disabled)" }
                 if let focused, CFEqual(focused, el) { line += " (focused)" }
-                line += " @ \(Int((Double(f.midX) * scale).rounded())),\(Int((Double(f.midY) * scale).rounded()))"
+                line += " @ \(Int((Double(f.midX - screen.minX) * scale).rounded())),\(Int((Double(f.midY - screen.minY) * scale).rounded()))"
                 found.append(el)
                 lines.append(line)
             }
@@ -665,6 +669,12 @@ final class Hands {
         // Rows, cells and custom views often don't support AXPress: click their middle instead.
         guard let f = frame(el) else { return ["error": "Couldn't press it (accessibility error \(err.rawValue))."] }
         let p = CGPoint(x: f.midX, y: f.midY)
+        // On Kai's desktop the pointer is borrowed and given back.
+        if KaiDisplay.shared.contains(p) {
+            var out = KaiHands.shared.clickGlobal(p)
+            if out["ok"] != nil { out["how"] = "clicked" }
+            return out
+        }
         mouse(.mouseMoved, p)
         usleep(40_000)
         mouse(.leftMouseDown, p)
@@ -683,6 +693,13 @@ final class Hands {
             return ["ok": true]
         }
         // Some fields (many web forms) ignore AXValue: click in, select all, and type.
+        if let f = frame(el), KaiDisplay.shared.contains(CGPoint(x: f.midX, y: f.midY)) {
+            let clicked = KaiHands.shared.clickGlobal(CGPoint(x: f.midX, y: f.midY))
+            if clicked["error"] != nil { return clicked }
+            let all = KaiHands.shared.perform("key", ["keys": "cmd+a"]) ?? [:]
+            if all["error"] != nil { return all }
+            return KaiHands.shared.perform("type", ["text": value]) ?? ["error": "Couldn't type there."]
+        }
         if let f = frame(el) {
             let p = CGPoint(x: f.midX, y: f.midY)
             mouse(.leftMouseDown, p)
