@@ -52,7 +52,8 @@ final class KaiSpace: NSObject, NSWindowDelegate {
                 if self.hud != nil { self.closeHud(goBack: false, tellEngine: false) } else { self.goBack() }
             }
         }
-        delegate.onLoaded = { _ in }
+        // If the page can't load (the engine is restarting), the plain caption line says where he is.
+        delegate.onLoaded = { [weak self] ok in MainActor.assumeIsolated { self?.caption?.isHidden = ok } }
         delegate.onSlot = { [weak self] body in MainActor.assumeIsolated { self?.place(body) } }
         KaiDisplay.shared.onFrame = { [weak self] pixels in
             guard let surface = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue() else { return }

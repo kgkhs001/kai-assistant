@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.js";
 import { awayState, lookSeq, openParked } from "./away.js";
 import { allowBlocked, askThread, board, recentShows, threadDetail } from "./board.js";
-import { renameThread } from "./threads.js";
+import { renameThread, threadOfTask } from "./threads.js";
+import { trailFor } from "./trail.js";
 import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
@@ -264,6 +265,29 @@ export function startServer(port = config.port): http.Server {
       // Kai's desktop: the HUD that's always up on its own Space, around its live screen (KaiSpace.swift).
       if (req.method === "GET" && (p === "/space" || p === "/space.html")) return await sendFile(req, res, "space.html", html);
       if (req.method === "GET" && p === "/api/hud/now") return json(res, 200, await hudNow());
+      // Research as it happens, for the HUD on Kai's desktop: each running task's searches, pages read and steps.
+      if (req.method === "GET" && p === "/api/live") {
+        const live = allTasks()
+          .filter((t) => t.status === "running" || t.status === "waiting")
+          .map((t) => {
+            const trail = trailFor(t.id);
+            const th = threadOfTask(t.id);
+            return {
+              id: t.id,
+              title: t.title,
+              thread: th ? { id: th.id, name: th.name } : undefined,
+              status: t.status,
+              startedAt: t.startedAt,
+              activity: t.activity?.replace(/…$/, ""),
+              searches: trail.filter((x) => x.kind === "search").length,
+              sources: trail.filter((x) => x.kind === "read").length,
+              steps: trail.length,
+              research: trail.some((x) => x.kind === "search" || x.kind === "read"),
+              trail: trail.slice(-40),
+            };
+          });
+        return json(res, 200, live);
+      }
       if (req.method === "GET" && p === "/api/huds") return json(res, 200, recentHuds(20).map((h) => ({ id: h.id, title: h.title, note: h.note, at: h.at, blocks: h.blocks.length, sources: h.sources.length })));
       if (req.method === "POST" && p === "/api/hud/close") return json(res, 200, { closed: closeHud() });
       if (req.method === "POST" && p === "/api/hud/open") {

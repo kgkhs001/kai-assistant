@@ -40,7 +40,7 @@ export type Approver = (req: ApprovalRequest, signal: AbortSignal) => Promise<Ap
 
 export type RunEvent =
   | { type: "session"; sessionId: string }
-  | { type: "tool"; name: string; summary: string }
+  | { type: "tool"; name: string; summary: string; input?: Record<string, unknown> }
   | { type: "status"; message: string };
 
 export type RunOptions = {
@@ -1138,7 +1138,7 @@ function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
       const blocks = (msg.message as { content?: { type: string; name?: string; input?: unknown }[] }).content ?? [];
       for (const b of blocks) {
         if (b.type === "tool_use" && b.name) {
-          turn?.onEvent?.({ type: "tool", name: b.name, summary: activity(b.name, (b.input ?? {}) as Record<string, unknown>) });
+          turn?.onEvent?.({ type: "tool", name: b.name, summary: activity(b.name, (b.input ?? {}) as Record<string, unknown>), input: (b.input ?? {}) as Record<string, unknown> });
         }
       }
       if (!turn?.voice && acc.streamed && !acc.streamed.endsWith("\n\n")) emit(acc, turn, "\n\n");

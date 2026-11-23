@@ -10,6 +10,7 @@
 // minutes; if he isn't, the step is parked (away.ts), the task finishes everything else, and when he says yes a
 // follow-up task picks up from exactly that step. While he's away nothing is announced; he gets one debrief.
 
+import { endTrail, noteTool } from "./trail.js";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -454,6 +455,7 @@ async function execute(task: Task): Promise<void> {
         }
         if (ev.type !== "tool") return;
         task.activity = ev.summary;
+        noteTool(task.id, ev.name, ev.input, ev.summary);
         record(task.id, "step", ev.summary.replace(/…$/, ""));
         saveSoon();
       },
@@ -473,6 +475,7 @@ async function execute(task: Task): Promise<void> {
   }
   task.endedAt = nowIso();
   task.activity = undefined;
+  endTrail(task.id);
   task.costUsd = result.costUsd;
   if (result.sessionId) task.sessionId = result.sessionId;
   // (cancelTask may have stopped it while it ran)
