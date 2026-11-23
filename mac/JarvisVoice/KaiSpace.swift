@@ -1,7 +1,9 @@
 // Kai's own desktop, part two: the desktop itself. A full-screen window called "Kai" gets a Space of its own in
-// Mission Control, next to his: three fingers across the trackpad (or Ctrl-→) and he's watching Kai work, live, on
-// the screen KaiDisplay.swift made for it. Reports from the big screen (src/hud.ts) go up here too, over Kai's screen,
-// instead of covering his; "show it" brings him over, and Esc takes him back to whatever he was in.
+// Mission Control, next to his: three fingers across the trackpad (or Ctrl-→) and he's there. It's a HUD, always on
+// (ui/space.html): Kai's live screen (KaiDisplay.swift) framed in the middle, what it's doing, what needs him and its
+// reports around it. The page leaves a hole for the screen and says where it is; the screen is drawn under the page.
+// A report from the big screen (src/hud.ts) takes over the whole HUD; Esc goes back to the HUD, Esc again (or Ctrl-←)
+// back to whatever he was in.
 //
 // The window is made the first time Kai needs its desktop. Making a full-screen window always slides over to it, so
 // when it's made for background work, he's slid straight back.
@@ -43,9 +45,15 @@ final class KaiSpace: NSObject, NSWindowDelegate {
                 self?.closeHud(goBack: true, tellEngine: true)
             }
         }
-        // The page's own close (Esc, 閉じる) already told the engine.
-        delegate.onClose = { [weak self] in MainActor.assumeIsolated { self?.closeHud(goBack: true, tellEngine: false) } }
+        // The page's own close (Esc, 閉じる) already told the engine. Off a report: back to the HUD. Off the HUD: home.
+        delegate.onClose = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.hud != nil { self.closeHud(goBack: false, tellEngine: false) } else { self.goBack() }
+            }
+        }
         delegate.onLoaded = { _ in }
+        delegate.onSlot = { [weak self] body in MainActor.assumeIsolated { self?.place(body) } }
         KaiDisplay.shared.onFrame = { [weak self] pixels in
             guard let surface = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue() else { return }
             DispatchQueue.main.async {
@@ -122,13 +130,16 @@ final class KaiSpace: NSObject, NSWindowDelegate {
         v.navigationDelegate = delegate
         v.uiDelegate = delegate
         v.autoresizingMask = [.width, .height]
-        v.isHidden = true
         root.addSubview(v)
+        // Kai's screen stays hidden until the page says where it goes.
+        screen.isHidden = true
 
         w.contentView = root
         window = w
         web = v
         caption = cap
+        cap.isHidden = true // the HUD says all this itself; the line only shows if the page can't load
+        loadHome()
         updateCaption(haveScreen)
         slideBackWhenReady = !bringForward
         w.makeKeyAndOrderFront(nil)
@@ -183,16 +194,36 @@ final class KaiSpace: NSObject, NSWindowDelegate {
             web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
         }
         hud = id
-        web.isHidden = false
+        screen.isHidden = true
         window?.makeFirstResponder(web)
         return true
+    }
+
+    /// The HUD: Kai's desktop as it is between reports.
+    private func loadHome() {
+        guard let web, let url = URL(string: base + "/space") else { return }
+        web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
+    }
+
+    /// The page's hole for Kai's screen, in page points from the top left: put the screen there.
+    private func place(_ b: [String: Any]) {
+        guard hud == nil, let root = window?.contentView,
+              let x = (b["x"] as? NSNumber)?.doubleValue, let y = (b["y"] as? NSNumber)?.doubleValue,
+              let w = (b["w"] as? NSNumber)?.doubleValue, let h = (b["h"] as? NSNumber)?.doubleValue, w > 10, h > 10 else { return }
+        let vw = (b["vw"] as? NSNumber)?.doubleValue ?? Double(root.bounds.width)
+        let k = vw > 0 ? Double(root.bounds.width) / vw : 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        screen.autoresizingMask = []
+        screen.frame = CGRect(x: x * k, y: Double(root.bounds.height) - (y + h) * k, width: w * k, height: h * k)
+        screen.isHidden = false
+        CATransaction.commit()
     }
 
     func closeHud(goBack back: Bool, tellEngine: Bool) {
         let had = hud != nil
         hud = nil
-        web?.isHidden = true
-        web?.loadHTMLString("", baseURL: nil)
+        if had { loadHome() }
         if tellEngine, had { post("/api/hud/close") }
         if back, had { goBack() }
     }

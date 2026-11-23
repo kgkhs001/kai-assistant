@@ -24,6 +24,8 @@ final class TakeoverDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     var onExternal: ((URL) -> Void)?
     var onClose: (() -> Void)?
     var onLoaded: ((Bool) -> Void)?
+    /// Kai's desktop page says where its screen goes (ui/space.html).
+    var onSlot: (([String: Any]) -> Void)?
 
     private func isOwn(_ url: URL) -> Bool {
         guard let own = URL(string: base) else { return false }
@@ -35,7 +37,7 @@ final class TakeoverDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
             decisionHandler(.allow)
             return
         }
-        if scheme == "about" || ((scheme == "http" || scheme == "https") && isOwn(url) && url.path == "/hud") {
+        if scheme == "about" || ((scheme == "http" || scheme == "https") && isOwn(url) && (url.path == "/hud" || url.path == "/space")) {
             decisionHandler(.allow)
             return
         }
@@ -55,8 +57,12 @@ final class TakeoverDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], (body["action"] as? String) == "close" else { return }
-        onClose?()
+        guard let body = message.body as? [String: Any] else { return }
+        switch body["action"] as? String {
+        case "close": onClose?()
+        case "slot": onSlot?(body)
+        default: break
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onLoaded?(true) }
@@ -209,7 +215,7 @@ final class TakeoverPanel: NSObject {
     func hide(tellEngine: Bool, giveBackFocus: Bool = true) {
         showing = nil
         if tellEngine { post("/api/hud/close") }
-        if KaiSpace.shared.hud != nil { KaiSpace.shared.closeHud(goBack: giveBackFocus, tellEngine: false) }
+        if KaiSpace.shared.hud != nil { KaiSpace.shared.closeHud(goBack: false, tellEngine: false) }
         guard let window, window.isVisible else { return }
         watchEscape(false)
         Self.isUp = false

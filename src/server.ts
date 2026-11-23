@@ -261,6 +261,8 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && p === "/api/shows") return json(res, 200, recentShows(20));
       // The big screen (hud.ts): the page, what's on it now (the voice app asks every second or so), and the reports.
       if (req.method === "GET" && (p === "/hud" || p === "/hud.html")) return await sendFile(req, res, "hud.html", html);
+      // Kai's desktop: the HUD that's always up on its own Space, around its live screen (KaiSpace.swift).
+      if (req.method === "GET" && (p === "/space" || p === "/space.html")) return await sendFile(req, res, "space.html", html);
       if (req.method === "GET" && p === "/api/hud/now") return json(res, 200, await hudNow());
       if (req.method === "GET" && p === "/api/huds") return json(res, 200, recentHuds(20).map((h) => ({ id: h.id, title: h.title, note: h.note, at: h.at, blocks: h.blocks.length, sources: h.sources.length })));
       if (req.method === "POST" && p === "/api/hud/close") return json(res, 200, { closed: closeHud() });
