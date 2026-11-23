@@ -39,11 +39,12 @@ export async function ollamaModels(): Promise<string[]> {
 }
 
 /**
- * The embedding model's context window. Nothing embedded here is long (a note, something he said), and at Ollama's
- * default window a 0.6 GB model holds 2.4 GB of memory while loaded; at this size it's 1.3 GB. The vectors come out
- * identical. Every embedding call uses the same size, because changing it reloads the model.
+ * The embedding model's context window. Nothing embedded here is long (something he said; a note, which is capped at
+ * 2,000 characters, about 500 tokens), and the window is what the model's memory use hangs on: 2.4 GB loaded at
+ * Ollama's default, 1.3 GB at 1024, just under 1 GB at this size, for vectors that come out identical (measured on
+ * his longest notes). Every embedding call uses the same size, because changing it reloads the model.
  */
-const EMBED_CTX = 1024;
+const EMBED_CTX = 512;
 
 export async function embed(texts: string[], model = config.ollama.embedModel, timeoutMs = 120_000): Promise<number[][]> {
   const data = await post<{ embeddings: number[][] }>("/api/embed", { model, input: texts, keep_alive: config.ollama.embedKeep, options: { num_ctx: EMBED_CTX } }, timeoutMs);
