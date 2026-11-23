@@ -12,6 +12,7 @@ Memory that comes to mind instead of being looked up (`src/recall.ts`, `src/fili
 - **Notes are linked, and the links learn.** Activation spreads from the notes that match to their neighbours: notes that mean nearly the same, and notes that have come up together before. Notes that fire for the same ask get a stronger link; a note saved while others were in mind is wired to them; a link nothing uses loses half its strength every 45 days. So naming a project also brings its rules. Links are in `~/.jarvis/jarvis.memory.links.json`.
 - **Written down afterwards.** Six minutes after a conversation goes quiet, one small model call with no tools reads what you said next to what's already on file and keeps at most three notes, usually none (tag `auto`). Kai no longer stops mid-answer to save what you tell it. The nightly learn run still goes over the whole day.
 - **The embedding model looks after itself.** The engine starts Ollama if it isn't running, gives a vector to notes that were saved without one, loads the model when you say the wake word, and lets it go a minute after the last use on a Mac with 8 GB (ten minutes with more memory; it loads again in about a second). It's held to just under 1 GB while loaded (it was 2.4 GB at Ollama's default window, for the same vectors). With no model, memory still works by words.
+- **Stops the dev servers its tasks leave behind** (`src/leftovers.ts`, part of `kai tidy`, also `kai tidy servers`). A background task starts a server in its own copy of a project to check its work, and nothing used to stop it: nine had piled up, the oldest 32 days old, three of them holding 8.7 GB. Tidy-up now stops a server in a task copy once no task is working there, it has been up a day, and nothing is connected to it (or it's been up three days). Servers in your own project folders are never touched. Tasks are also told to stop what they start.
 - `kai mind` shows how memory stands (notes, links, what was filed); `kai mind <something you'd say>` shows what would come to mind for it.
 - Switches in `~/.jarvis/jarvis.env`: `JARVIS_RECALL=off`, `JARVIS_FILING=off`, `JARVIS_OLLAMA_START=off`, `JARVIS_EMBED_KEEP=1m`, `JARVIS_MODEL_FILING=haiku`.
 
@@ -58,7 +59,7 @@ kai skills                what it knows how to do
 kai heal                  self-repairs (kai heal apply <id> ships a waiting one)
 kai learn                 run the learning pass now
 kai cleanup [--dry-run]   clear finished task copies
-kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, logs)
+kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, leftover dev servers, logs)
 kai initiative            what it's holding to follow up on, and what it did on its own
 kai tools                 the tools it has built for itself
 kai mind [something]      how memory stands, or what would come to mind for something you'd say

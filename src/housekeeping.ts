@@ -33,7 +33,7 @@ const REGENERABLE = new Set(["node_modules", ".next", ".turbo", ".venv", "venv",
 
 export type TidyOptions = {
   dryRun?: boolean;
-  /** Only these parts: memory, transcripts, workspace, copies, logs, records, tools. */
+  /** Only these parts: memory, transcripts, workspace, servers, copies, logs, records, tools. */
   only?: string[];
   now?: number;
   // Where things are (tests point these at a temp folder).
@@ -381,6 +381,14 @@ async function tidyWorkspace(o: TidyOptions & { dryRun: boolean; now: number }):
   return { part: "workspace", did, freedKb: freed };
 }
 
+/** Dev servers that finished tasks left running in their copies (leftovers.ts). Before the copies themselves are looked at. */
+async function tidyServers(o: TidyOptions & { dryRun: boolean }): Promise<TidyPart> {
+  if (o.home) return { part: "servers", did: [], freedKb: 0 }; // a test's folder has no processes of ours
+  const { leftoversLine, stopLeftovers } = await import("./leftovers.js");
+  const line = leftoversLine(await stopLeftovers({ dryRun: o.dryRun, now: o.now }));
+  return { part: "servers", did: line ? [line] : [], freedKb: 0 };
+}
+
 async function tidyCopies(o: { dryRun: boolean }): Promise<TidyPart> {
   const r = await cleanupCopies({ dryRun: o.dryRun });
   const did: string[] = [];
@@ -501,6 +509,7 @@ export async function tidy(opts: TidyOptions = {}): Promise<TidyReport> {
   await step("memory", () => tidyMemory(o));
   await step("transcripts", () => tidyTranscripts(o));
   await step("workspace", () => tidyWorkspace(o));
+  await step("servers", () => tidyServers(o));
   await step("copies", () => tidyCopies(o));
   await step("logs", () => tidyLogs(o));
   await step("records", () => tidyRecords(o));
