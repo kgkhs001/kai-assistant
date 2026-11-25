@@ -7,6 +7,7 @@ import { cleanupCopies, cleanupText } from "./cleanup.js";
 import { companies, findCompany } from "./companies.js";
 import { boardText } from "./dashboard.js";
 import { audioDevices, audioRoute, audioText, bluetoothConnect, bluetoothText, scanDevices, tv } from "./homeTools.js";
+import { ga4Properties, ga4Report, reportText } from "./marketing.js";
 import { addExpected, markPaid, moneyReport, moneyText } from "./money.js";
 import { runMonitors } from "./monitors.js";
 import { sendTelegram } from "./telegram.js";
@@ -121,6 +122,26 @@ export function opsTools() {
       "It arrived or got paid: mark a ledger item. A recurring one rolls to its next date.",
       { query: z.string().min(1), on: z.string().optional().describe("YYYY-MM-DD, default today") },
       async ({ query, on }) => guard(() => markPaid(query, on)),
+    ),
+    tool(
+      "marketing_ga4_report",
+      "Google Analytics 4, read-only: traffic, channels, landing pages, conversions (keyEvents) and funnels for gargreservations.com and the client sites. Says plainly when GA4 isn't connected yet.",
+      {
+        property: z.string().optional().describe("Which site: a name from GA4_PROPERTIES (kanha, merrill, haveli) or the property id. Default: the main one"),
+        start: z.string().optional().describe("YYYY-MM-DD, today, yesterday or NdaysAgo. Default 28daysAgo"),
+        end: z.string().optional().describe("Default today"),
+        metrics: z.array(z.string()).max(10).optional().describe("GA4 API names: sessions, totalUsers, newUsers, keyEvents, engagementRate, screenPageViews, ecommercePurchases, purchaseRevenue… Default sessions, totalUsers, keyEvents"),
+        dimensions: z.array(z.string()).max(9).optional().describe("sessionDefaultChannelGroup, sessionSourceMedium, landingPage, pagePath, eventName, date, deviceCategory, city…"),
+        filter: z.object({ dimension: z.string(), contains: z.string() }).optional().describe("Only rows where this dimension contains this text"),
+        limit: z.number().int().positive().max(250).optional(),
+      },
+      async (q) => guard(async () => reportText(await ga4Report(q))),
+    ),
+    tool(
+      "marketing_ga4_properties",
+      "Every GA4 property the analytics key can read, with its id.",
+      {},
+      async () => guard(() => ga4Properties()),
     ),
     tool(
       "skills_list",
