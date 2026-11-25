@@ -192,11 +192,11 @@ export const config = {
     host: env("OLLAMA_HOST", "http://127.0.0.1:11434").replace(/\/$/, ""),
     embedModel: env("JARVIS_EMBED_MODEL", "qwen3-embedding:0.6b"),
     /**
-     * How long the embedding model stays loaded after its last use. It holds about 1 GB while loaded, memory that
-     * can't be swapped out, and loads again in about a second, so on a Mac with 8 GB it's let go after a minute
-     * (enough to cover the wake word to the end of the sentence, and a follow-up); with more memory, ten.
+     * How long the embedding model stays loaded after its last use: ten minutes, the span a stretch of work with
+     * Krishna usually takes, so recall stays warm between asks. It holds about 1 GB while loaded; JARVIS_EMBED_KEEP=1m
+     * lets it go sooner on a tight Mac.
      */
-    embedKeep: env("JARVIS_EMBED_KEEP", os.totalmem() < 12 * 2 ** 30 ? "1m" : "10m"),
+    embedKeep: env("JARVIS_EMBED_KEEP", "10m"),
     ocrModel: env("JARVIS_OCR_MODEL", "glm-ocr:q8_0"),
     localModel: env("JARVIS_LOCAL_MODEL", "qwen3.5:2b-q4_K_M"),
   },

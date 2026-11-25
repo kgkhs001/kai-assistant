@@ -14,6 +14,7 @@ process.env.JARVIS_EMBED = "hash";
 process.env.JARVIS_ADDRESS = "sir";
 process.env.TZ = "America/New_York";
 process.env.JARVIS_TZ = "America/New_York";
+delete process.env.JARVIS_EMBED_KEEP;
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 const DAY = 86_400_000;
@@ -423,4 +424,10 @@ test("a conversation is gone over once it's quiet: new facts are kept, known one
   const none = await fileIfDue({ busy: false, ask: async () => "I couldn't find anything.", now: t0 + 40 * 60_000, store, links });
   assert.deepEqual(none?.saved, []);
   assert.equal(store.load().length, before + 1);
+});
+
+test("the embedding model stays loaded ten minutes after each use, whatever the Mac's memory", async () => {
+  // He works in stretches of about ten minutes; a model let go after one is cold again by the next ask.
+  const { config } = await import("../config.js");
+  assert.equal(config.ollama.embedKeep, "10m");
 });
