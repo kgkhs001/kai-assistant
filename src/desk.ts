@@ -40,6 +40,14 @@ export type PageView = { title: string; url: string; text: string; controls: Con
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Headless Chrome says so in every request ("HeadlessChrome/…" in the user agent and the client-hint brands), and
+ * sites behind bot walls (Reddit's, Cloudflare's) block it outright. The desk is Kai browsing for him, not a crawler,
+ * so it presents as the same Chrome he'd see in a window: same version, just without the word Headless.
+ */
+export const desktopUserAgent = (ua: string) => ua.replace(/HeadlessChrome\//g, "Chrome/");
+export const desktopBrands = (brands: { brand: string; version: string }[] = []) => brands.map((b) => ({ ...b, brand: b.brand.replace(/^HeadlessChrome$/, "Google Chrome") }));
+
 /** Runs in the page: what's on it, and the things on it that can be pressed or typed into, numbered. */
 const READ = (max: number) => `(() => {
   const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && s.display !== "none"; };
@@ -163,6 +171,27 @@ export class Desk {
     await this.send("Page.enable");
     await this.send("Runtime.enable");
     await this.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await this.presentAsDesktop();
+  }
+
+  /** Drop the "Headless" mark from the user agent and client hints, so bot walls see an ordinary Chrome. */
+  private async presentAsDesktop(): Promise<void> {
+    try {
+      const { userAgent = "" } = (await this.send("Browser.getVersion", {}, "")) as { userAgent?: string };
+      if (!/HeadlessChrome/.test(userAgent)) return;
+      const hints = await this.evaluate<{ brands?: { brand: string; version: string }[]; fullVersionList?: { brand: string; version: string }[]; platform?: string; platformVersion?: string; architecture?: string; bitness?: string; model?: string } | null>(
+        `(async () => { const d = navigator.userAgentData; if (!d) return null; return { brands: d.brands, ...(await d.getHighEntropyValues(["platformVersion", "architecture", "bitness", "model", "fullVersionList"])) }; })()`,
+      ).catch(() => null);
+      await this.send("Emulation.setUserAgentOverride", {
+        userAgent: desktopUserAgent(userAgent),
+        acceptLanguage: "en-US,en;q=0.9",
+        ...(hints?.brands
+          ? { userAgentMetadata: { brands: desktopBrands(hints.brands), fullVersionList: desktopBrands(hints.fullVersionList), platform: hints.platform || "macOS", platformVersion: hints.platformVersion ?? "", architecture: hints.architecture ?? "", bitness: hints.bitness ?? "", model: hints.model ?? "", mobile: false } }
+          : {}),
+      });
+    } catch (e) {
+      log("desk", `couldn't set the desktop user agent: ${(e as Error).message}`);
+    }
   }
 
   /** Start the browser if it isn't up (or pick up one left running by an engine that restarted). */
