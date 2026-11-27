@@ -604,7 +604,7 @@ test("a check that goes online waits for the network instead of calling every si
 
 test("the ticket and money checks are the ones that wait for the network", () => {
   const net = MONITORS.filter((m) => m.net).map((m) => m.id).sort();
-  assert.deepEqual(net, ["money", "tickets"]);
+  assert.deepEqual(net, ["anomalies", "money", "tickets"]);
 });
 
 test("a task's report is its last message, never the narration on the way there", () => {

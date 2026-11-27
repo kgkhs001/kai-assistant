@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { alert, isQuiet } from "./alerts.js";
+import { anomalyChecks } from "./anomalies.js";
 import { companies } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { controlStatus } from "./control.js";
@@ -186,6 +187,13 @@ export const MONITORS: Monitor[] = [
       const top = r.findings.find((f) => f.level === level)?.text;
       return [{ id: "money.status", group: "money", title: "Money", level: level === "ok" && !r.lines.length ? "info" : level, summary: top ?? r.lines[0] ?? "Nothing connected yet", detail: moneyText(r) }];
     },
+  },
+  {
+    // Off normal rather than broken: bookings, processors, traffic and ticket volume against their own baseline.
+    id: "anomalies",
+    everyMin: 60,
+    net: true,
+    run: () => anomalyChecks(),
   },
   {
     id: "hands",

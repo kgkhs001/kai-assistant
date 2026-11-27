@@ -44,6 +44,8 @@ export const paths = {
   skillsState: path.join(HOME, "skills.state.json"),
   /** The last result of every automatic check. */
   monitors: path.join(HOME, "monitors.json"),
+  /** What normal looks like for the things only Kai counts (open tickets, failing builds): one number a day. */
+  anomalies: path.join(HOME, "anomalies.json"),
   /** The consolidated ticket list (support, issues, PRs, CI, deploys). */
   tickets: path.join(HOME, "tickets.json"),
   /** Money he expects to receive and bills he has to pay. */
