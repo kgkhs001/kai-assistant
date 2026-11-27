@@ -59,12 +59,15 @@ export function dashboard(): Dashboard {
 
   const of = (group: string) => checks.filter((c) => c.group === group);
   const row = (c: Check): Row => ({ id: c.id, text: c.title, sub: c.summary, level: c.level });
+  const offNormal = (group: string) => of(group).filter((c) => c.id.startsWith("anomaly.") && (c.level === "warn" || c.level === "bad"));
 
   const companyRows = companies().map((c) => {
     const mine = tickets.tickets.filter((t) => t.company === c.key).sort(byPriority);
     const rows: Row[] = mine.slice(0, c.minor ? 2 : 6).map((t) => ({ id: t.id, text: t.title, sub: `${t.source}, ${t.status}`, level: t.priority === "urgent" ? "bad" : t.priority === "high" ? "warn" : t.priority === "normal" ? "info" : "ok", url: t.url }));
     const check = store.checks[`company.${c.key}.tickets`];
-    return { key: c.key, name: c.name, level: check?.level ?? "ok", rows };
+    // What's off normal for this company sits at the top of its block and counts toward its colour.
+    const off = offNormal(c.key);
+    return { key: c.key, name: c.name, level: worst([check?.level ?? "ok", ...off.map((x) => x.level)]), rows: [...off.map(row), ...rows] };
   });
 
   const moneyCheck = store.checks["money.status"];
@@ -117,6 +120,7 @@ export function boardText(): string {
   const open = readTickets().tickets.filter((t) => t.priority === "urgent" || t.priority === "high");
   list("Hot tickets", open.slice(0, 10).map(ticketLine));
   for (const c of d.companies) if (!["ok"].includes(c.level)) lines.push(`${c.name}: ${c.rows.length} open, ${c.level}`);
+  list("Off normal", Object.values(readChecks().checks).filter((c) => c.id.startsWith("anomaly.") && (c.level === "warn" || c.level === "bad")).map((c) => `${c.title}: ${c.summary}`));
   list("Money", d.money.rows.map((r) => r.text));
   list("Kai itself", d.system.rows.map((r) => `${r.text}: ${r.sub}`));
   list("Done lately", d.done.map((r) => `${r.text}: ${r.sub}`));
