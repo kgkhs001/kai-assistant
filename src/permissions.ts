@@ -133,6 +133,11 @@ export const ALWAYS_ALLOW: string[] = [
     "desk_read",
     "desk_shot",
     "desk_close",
+    // Looking at its Playwright browsers and its saved flows (pw.ts). Running steps is reviewed like any other action.
+    "pw_read",
+    "pw_shot",
+    "pw_sessions",
+    "pw_close",
     // Looking at its own desktop, and taking him over to watch. Working there is reviewed like any other action.
     "desktop_look",
     "desktop_controls",
@@ -179,6 +184,9 @@ export const BACKGROUND_OFF: string[] = [
   "parked_answer",
   // Puts a browser window on his screen.
   "desk_show",
+  // A Playwright profile on his screen, and attaching to his real Chrome (Chrome puts a question on his screen).
+  "pw_show",
+  "pw_attach",
   // Takes him over to Kai's desktop.
   "desktop_show",
 ].map((n) => `mcp__jarvis__${n}`);
@@ -471,6 +479,14 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
     case "desk_click":
     case "desk_type":
       return "Working on its own desk…";
+    case "pw_run":
+    case "pw_flow_run":
+      return "Running it in its own browser…";
+    case "pw_read":
+    case "pw_shot":
+      return "Reading the page in its browser…";
+    case "pw_attach":
+      return "Connecting to your Chrome…";
     case "desktop_open":
       return "Opening it on its own desktop…";
     case "desktop_look":

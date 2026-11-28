@@ -203,6 +203,15 @@ export function gate(tool: string, input: Record<string, unknown>, ctx: GateCont
     const what = String(input.what ?? input.text ?? "a button").slice(0, 120);
     return { kind: /\b(delet|remov|eras|wip|destroy|clos|deactivat)/i.test(what) ? "delete" : "money", why: `press "${what}" in its own browser` };
   }
+  // Its Playwright browsers (pw.ts): the same rule, step by step. A saved flow can't carry confirm, so pw_flow_run
+  // never gets here; such a run stops at that step and it has to be run again here.
+  if (tool === "mcp__jarvis__pw_run") {
+    const steps = Array.isArray(input.steps) ? (input.steps as Record<string, unknown>[]) : [];
+    const yes = steps.filter((s) => s && s.confirm === true);
+    if (!yes.length) return null;
+    const what = yes.map((s) => String(s.what ?? s.target ?? "a button").slice(0, 120)).join("; ").slice(0, 240);
+    return { kind: /\b(delet|remov|eras|wip|destroy|clos|deactivat)/i.test(what) ? "delete" : "money", why: `press "${what}" in its own browser` };
+  }
   if (tool === "mcp__jarvis__send_imessage") return level === "money" ? null : { kind: "send", why: "text someone as him" };
   if (tool === "mcp__jarvis__project_deploy") return level === "careful" ? { kind: "ship", why: "deploy to production" } : null;
   // Passing on his yes to a parked step is itself the step: money or deletion, so he confirms it himself.
@@ -298,6 +307,7 @@ export function autoModeConfig(level = config.autonomy): { environment: string[]
     `Org-specific CLIs: \`${config.name.toLowerCase()} as <company> <command>\` (also \`kairo\`, \`jarvis\`) runs any CLI with that company's own credentials.`,
     "Secrets management: each project's own .env files and its Vercel project environment variables; the assistant's settings in ~/.jarvis/jarvis.env.",
     `The assistant's own browser: the desk_open, desk_click and desk_type tools drive a separate headless Chrome with its own profile (not ${user}'s browser or screen). Opening, reading and moving around web pages there is ordinary research and form-filling. The tools themselves refuse to type into password or card fields, and hold any control that pays for or deletes something for ${user}'s approval.`,
+    `The assistant's Playwright browsers: pw_run and pw_flow_run drive headless Chrome profiles of its own the same way (steps, assertions and saved regression flows against ${user}'s own sites, staging and previews), under the same refusals. Session "chrome" is a tab of its own in ${user}'s real Chrome, attached only after he turned on remote debugging and Chrome asked him to allow it; his own tabs are never touched.`,
     ...(extraRules().environment ?? []),
   ].filter(Boolean);
 
