@@ -13,6 +13,7 @@ import { codeTools } from "./codemode.js";
 import { config } from "./config.js";
 import { deskTools } from "./deskTools.js";
 import { desktopTools } from "./desktopTools.js";
+import { pwTools } from "./pwTools.js";
 import { tidy, tidyText } from "./housekeeping.js";
 import { initiativeTools } from "./initiative.js";
 import * as hands from "./control.js";
@@ -457,7 +458,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
 }
 
 /**
@@ -467,7 +468,7 @@ end tell`);
  */
 const HOT = new Set([
   "memory_search", "memory_save", "calendar_events", "reminders_add", "frontmost_app", "open", "applescript", "notify",
-  "background_task", "tasks_list", "status_board", "threads_list", "thread_history", "show", "agenda_add", "desk_open",
+  "background_task", "tasks_list", "status_board", "threads_list", "thread_history", "show", "agenda_add", "desk_open", "pw_run",
 ]);
 function hot<T extends { name: string; _meta?: Record<string, unknown> }>(tools: T[]): T[] {
   for (const t of tools) if (HOT.has(t.name)) t._meta = { ...(t._meta ?? {}), "anthropic/alwaysLoad": true };

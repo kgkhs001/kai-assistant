@@ -106,7 +106,7 @@ test("only lookups and bookkeeping are callable from a script, and every one of 
     if (!n.startsWith("canvas_")) assert.ok(names.has(n), `${n} is on the script list but isn't a tool`);
   }
   // Nothing that sends, ships, drives the screen or needs his yes.
-  for (const n of ["send_imessage", "applescript", "project_deploy", "self_apply", "parked_answer", "background_task", "click", "type_text", "open", "desk_click", "desk_type", "desk_open", "phone_send", "run_code"]) {
+  for (const n of ["send_imessage", "applescript", "project_deploy", "self_apply", "parked_answer", "background_task", "click", "type_text", "open", "desk_click", "desk_type", "desk_open", "pw_run", "pw_flow_run", "pw_attach", "pw_show", "phone_send", "run_code"]) {
     assert.ok(!CODE_CALLABLE.includes(n), `${n} must not be callable from a script`);
   }
   const direct = jarvisTools();

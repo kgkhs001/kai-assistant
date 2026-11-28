@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { after, test } from "node:test";
+
+// Kai's Playwright browsers (pw.ts): a scratch home, so nothing here touches his profiles or flows.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-pw-test-"));
+process.env.JARVIS_HOME = home;
+process.env.JARVIS_BRAIN = "mock";
+process.env.JARVIS_EMBED = "hash";
+
+const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText } = await import("../pw.js");
+const { gate } = await import("../policy.js");
+const { ALWAYS_ALLOW, BACKGROUND_OFF } = await import("../permissions.js");
+const { browserPath } = await import("../desk.js");
+
+test("a target is a snapshot ref, a Playwright selector, or the words on a control", () => {
+  assert.equal(targetKind("e12"), "ref");
+  assert.equal(targetKind("f1e3"), "ref");
+  assert.equal(targetKind('role=button[name="Book now"]'), "selector");
+  assert.equal(targetKind("#email"), "selector");
+  assert.equal(targetKind("input[name=q]"), "selector");
+  assert.equal(targetKind("text=Confirm"), "selector");
+  assert.equal(targetKind("form >> button"), "selector");
+  assert.equal(targetKind("Book now"), "words");
+  assert.equal(targetKind("Email"), "words");
+  assert.equal(targetKind("li"), "selector");
+});
+
+test("a saved flow runs anywhere: vars fill in, /paths go against base_url, and a missing var is an error", () => {
+  const flow = { name: "kanha-booking", base_url: "https://staging.example.com", steps: [{ do: "goto" as const, url: "/book?room={{room}}" }, { do: "expect" as const, text: "Room {{room}}" }] };
+  const steps = prepare(flow, { room: "7" });
+  assert.equal(steps[0].url, "https://staging.example.com/book?room=7");
+  assert.equal(steps[1].text, "Room 7");
+  assert.equal(prepare(flow, { room: "7", base_url: "https://pr-12.vercel.app" })[0].url, "https://pr-12.vercel.app/book?room=7");
+  assert.throws(() => prepare(flow, {}), /\{\{room\}\}/);
+  assert.equal(resolveUrl("example.com"), "https://example.com");
+  assert.throws(() => resolveUrl("/x"), /base_url/);
+  assert.ok(urlMatches("https://a.com/confirm/123", "/confirm"));
+  assert.ok(urlMatches("https://a.com/confirm/123", "/\\/confirm\\/\\d+$/"));
+  assert.ok(!urlMatches("https://a.com/cart", "/confirm"));
+});
+
+test("a saved flow never carries his yes", () => {
+  assert.match(checkFlow({ name: "pay", steps: [{ do: "click", target: "Pay now", confirm: true }] }) ?? "", /confirm/);
+  assert.match(checkFlow({ name: "Bad Name", steps: [{ do: "reload" }] }) ?? "", /name/);
+  assert.equal(checkFlow({ name: "ok-flow", steps: [{ do: "reload" }] }), null);
+});
+
+test("a pw_run step that pays or deletes goes to his yes; ordinary steps don't", () => {
+  assert.equal(gate("mcp__jarvis__pw_run", { steps: [{ do: "click", target: "Search" }] }), null);
+  assert.deepEqual(gate("mcp__jarvis__pw_run", { steps: [{ do: "goto", url: "x" }, { do: "click", target: "e4", what: "the Pay now button", confirm: true }] }), { kind: "money", why: 'press "the Pay now button" in its own browser' });
+  assert.equal(gate("mcp__jarvis__pw_run", { steps: [{ do: "click", target: "Delete tenant", confirm: true }] })?.kind, "delete");
+  // Running is reviewed; looking isn't. Putting things on his screen isn't for background tasks.
+  for (const n of ["pw_read", "pw_shot", "pw_sessions", "pw_close"]) assert.ok(ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`), n);
+  for (const n of ["pw_run", "pw_flow_run", "pw_flow_save", "pw_attach"]) assert.ok(!ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`), n);
+  for (const n of ["pw_show", "pw_attach"]) assert.ok(BACKGROUND_OFF.includes(`mcp__jarvis__${n}`), n);
+});
+
+test("the pw tools are on the server, and background tasks don't get the on-screen ones", async () => {
+  const { pwTools } = await import("../pwTools.js");
+  const fg = pwTools().map((t) => t.name);
+  const bg = pwTools({ background: true }).map((t) => t.name);
+  for (const n of ["pw_run", "pw_read", "pw_shot", "pw_sessions", "pw_close", "pw_flow_save", "pw_flow_run", "pw_show", "pw_attach"]) assert.ok(fg.includes(n), n);
+  assert.ok(!bg.includes("pw_show") && !bg.includes("pw_attach"));
+  const { jarvisTools } = await import("../tools.js");
+  assert.ok(jarvisTools().some((t) => t.name === "pw_run"));
+});
+
+// ---------------------------------------------------------------- against a real Chrome, when there is one
+
+const PAGES: Record<string, string> = {
+  "/": `<!doctype html><title>Rates</title><h1>Find a room</h1>
+    <form action="/results"><label>Guest email <input name="email"></label><label>Password <input type="password" name="pw"></label><button>Search</button></form>
+    <form action="/paid"><button>Pay now</button></form>
+    <div id="late"></div><script>setTimeout(() => { document.getElementById("late").innerHTML = "<button onclick=\\"this.textContent='Held'\\">Hold room</button>"; }, 600);</script>`,
+  "/results": `<!doctype html><title>Results</title><p>Results for <span id="who"></span></p><ul><li>Cottage 1</li><li>Cottage 2</li></ul>
+    <script>document.getElementById("who").textContent = new URLSearchParams(location.search).get("email")</script>`,
+  "/ua": `<!doctype html><title>UA</title><p id="ua"></p><script>document.getElementById("ua").textContent = navigator.userAgent + " " + (navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand).join(",") : "")</script>`,
+  "/paid": `<!doctype html><title>Paid</title><p>Charged.</p>`,
+};
+
+const chrome = browserPath();
+const server = http.createServer((req, res) => {
+  const p = new URL(req.url ?? "/", "http://x").pathname;
+  res.writeHead(PAGES[p] ? 200 : 404, { "Content-Type": "text/html" });
+  res.end(PAGES[p] ?? "not found");
+});
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+const pw = new Pw(path.join(home, "pw"), 60_000);
+after(async () => {
+  await pw.close();
+  server.close();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("pw_run: fills, presses and asserts in one call, waiting for the page by itself", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  const r = await pw.run(
+    [
+      { do: "goto", url: `${base}/` },
+      { do: "click", target: "Hold room" }, // drawn 600 ms after load: the step waits for it
+      { do: "expect", text: "Held" },
+      { do: "fill", target: "Guest email", value: "guest@example.com" },
+      { do: "click", target: "Search" },
+      { do: "expect", url: "/results", title: "Results", text: "Results for guest@example.com" },
+      { do: "expect", target: "li", count: 2 },
+      { do: "expect", not_text: "Charged" },
+    ],
+    { session: "test" },
+  );
+  assert.ok(r.ok, runText(r));
+  assert.equal(r.steps.length, 8);
+  assert.match(r.snapshot ?? "", /Cottage 1/);
+  assert.match(r.snapshot ?? "", /\[ref=(f\d+)?e\d+\]/);
+  // Its sign-ins live in a profile of its own, and bot walls see an ordinary Chrome.
+  assert.ok(fs.existsSync(pw.profileDir("test")));
+  const ua = await pw.run([{ do: "goto", url: `${base}/ua` }, { do: "expect", text: "Chrome/" }, { do: "expect", not_text: "Headless" }], { session: "test" });
+  assert.ok(ua.ok, runText(ua));
+  // A ref from the snapshot is something to act on next time.
+  const home1 = await pw.run([{ do: "goto", url: `${base}/` }], { session: "test" });
+  const ref = /button "Search" \[ref=((?:f\d+)?e\d+)\]/.exec(home1.snapshot ?? "")?.[1];
+  assert.ok(ref, home1.snapshot ?? "no snapshot");
+  const byRef = await pw.run([{ do: "click", target: ref }, { do: "expect", url: "/results" }], { session: "test" });
+  assert.ok(byRef.ok, runText(byRef));
+});
+
+test("pw_run won't pay without his yes, won't type a password, and a failed check says where, with a picture", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  const pay = await pw.run([{ do: "goto", url: `${base}/` }, { do: "click", target: "Pay now" }], { session: "test" });
+  assert.ok(!pay.ok && pay.stoppedForYes, runText(pay));
+  assert.ok(!pay.url.includes("/paid"));
+  assert.match(pay.stoppedForYes ?? "", /confirm: true/);
+
+  const secret = await pw.run([{ do: "fill", target: "Password", value: "hunter2" }], { session: "test" });
+  assert.ok(!secret.ok && !secret.stoppedForYes);
+  assert.match(secret.steps[0].error ?? "", /password or card field/);
+
+  const bad = await pw.run([{ do: "expect", text: "Sold out", timeout_ms: 800 }], { session: "test" });
+  assert.ok(!bad.ok);
+  assert.match(bad.steps[0].error ?? "", /"Sold out" isn't on the page/);
+  assert.ok(bad.shot && bad.shotFile && fs.existsSync(bad.shotFile));
+  assert.match(runText(bad), /FAILED · 0\/1 steps/);
+
+  // With his yes (the gate asks him before the tool ever runs), it presses.
+  const yes = await pw.run([{ do: "click", target: "Pay now", confirm: true }, { do: "expect", text: "Charged" }], { session: "test" });
+  assert.ok(yes.ok, runText(yes));
+});
+
+test("a saved flow runs again by name against a base address, and its runs are kept", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  pw.saveFlow({ name: "search", description: "guest search", base_url: base, steps: [{ do: "goto", url: "/" }, { do: "fill", target: "Guest email", value: "{{email}}" }, { do: "press", target: "Guest email", key: "Enter" }, { do: "expect", text: "Results for {{email}}" }] });
+  const one = await pw.runFlow("search", { vars: { email: "a@b.co" }, session: "test" });
+  assert.ok(one.ok, runText(one));
+  assert.equal(one.previous, undefined);
+  const two = await pw.runFlow("search", { vars: { email: "c@d.co" }, session: "test" });
+  assert.ok(two.ok && two.previous?.ok);
+  const listed = pw.flows().find((f) => f.name === "search");
+  assert.ok(listed?.last?.ok);
+  assert.equal(pw.history("search").length, 2);
+  assert.throws(() => pw.saveFlow({ name: "pay", steps: [{ do: "click", target: "Pay now", confirm: true }] }), /confirm/);
+});
+
+test("attaching to a running Chrome gives Kai a tab of its own, and closing leaves that Chrome running", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  // Stands in for his Chrome: a separate one, on a scratch profile, with debugging on.
+  const dir = fs.mkdtempSync(path.join(home, "his-chrome-"));
+  const proc = spawn(chrome!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdio: "ignore" });
+  try {
+    let port = "";
+    for (let i = 0; i < 60 && !port; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      try {
+        port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
+      } catch {
+        /* not yet */
+      }
+    }
+    assert.ok(port, "the stand-in Chrome didn't start");
+    assert.throws(() => pw.chromeEndpoint("ws://example.com:9222/devtools"), /this Mac/);
+    process.env.JARVIS_PW_CHROME_DIR = dir;
+    const before = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length;
+    await pw.attach();
+    const r = await pw.run([{ do: "goto", url: `${base}/results?email=x@y.z` }, { do: "expect", text: "Results for x@y.z" }], { session: "chrome" });
+    assert.ok(r.ok, runText(r));
+    assert.equal(((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length, before + 1);
+    await pw.close("chrome");
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`);
+    assert.ok(res.ok, "closing the session closed his Chrome");
+    const pages = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length;
+    assert.equal(pages, before, "Kai's tab should be the only one closed");
+    await assert.rejects(pw.session("chrome"), /isn't attached/);
+  } finally {
+    delete process.env.JARVIS_PW_CHROME_DIR;
+    proc.kill("SIGKILL");
+  }
+});

@@ -77,6 +77,8 @@ export const paths = {
   agenda: path.join(HOME, "agenda.json"),
   /** Kai's own desk: a browser of its own, with its own profile, that never appears on his screen. */
   desk: path.join(HOME, "desk"),
+  /** Kai's Playwright browsers (pw.ts): a signed-in profile per session, saved test flows, and what each run did. */
+  pw: path.join(HOME, "pw"),
   /** The last few things he asked on each surface, so a fresh conversation still knows what he was just doing. */
   recentAsks: path.join(HOME, "recent-asks.json"),
   /** Which memories go together: the links recall follows, learned from use (recall.ts). */
