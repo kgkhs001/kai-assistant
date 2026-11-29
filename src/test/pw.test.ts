@@ -12,7 +12,7 @@ process.env.JARVIS_HOME = home;
 process.env.JARVIS_BRAIN = "mock";
 process.env.JARVIS_EMBED = "hash";
 
-const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText } = await import("../pw.js");
+const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText, cookiesToRestore } = await import("../pw.js");
 const { gate } = await import("../policy.js");
 const { ALWAYS_ALLOW, BACKGROUND_OFF } = await import("../permissions.js");
 const { browserPath } = await import("../desk.js");
@@ -60,6 +60,15 @@ test("a pw_run step that pays or deletes goes to his yes; ordinary steps don't",
   for (const n of ["pw_show", "pw_attach"]) assert.ok(BACKGROUND_OFF.includes(`mcp__jarvis__${n}`), n);
 });
 
+test("a kept cookie jar puts back the session cookies a closed browser dropped, but not expired or already-present ones", () => {
+  const c = (name: string, expires: number, domain = ".twilio.com") => ({ name, value: name, domain, path: "/", expires, httpOnly: true, secure: true, sameSite: "Lax" as const });
+  const now = 1_800_000_000;
+  const saved = [c("tw-session", -1), c("remember", now + 3600), c("old", now - 10), c("csrf", -1), c("tw-session", -1, "console.twilio.com")];
+  const back = cookiesToRestore(saved, [c("csrf", -1)], now).map((x) => `${x.name}@${x.domain}`);
+  assert.deepEqual(back, ["tw-session@.twilio.com", "remember@.twilio.com", "tw-session@console.twilio.com"]);
+  assert.deepEqual(cookiesToRestore([], [], now), []);
+});
+
 test("the pw tools are on the server, and background tasks don't get the on-screen ones", async () => {
   const { pwTools } = await import("../pwTools.js");
   const fg = pwTools().map((t) => t.name);
@@ -81,11 +90,22 @@ const PAGES: Record<string, string> = {
     <script>document.getElementById("who").textContent = new URLSearchParams(location.search).get("email")</script>`,
   "/ua": `<!doctype html><title>UA</title><p id="ua"></p><script>document.getElementById("ua").textContent = navigator.userAgent + " " + (navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand).join(",") : "")</script>`,
   "/paid": `<!doctype html><title>Paid</title><p>Charged.</p>`,
+  "/me": "",
 };
 
 const chrome = browserPath();
 const server = http.createServer((req, res) => {
   const p = new URL(req.url ?? "/", "http://x").pathname;
+  // A sign-in held only in a session cookie, the way Twilio's console and Retell's dashboard hold theirs.
+  if (p === "/login") {
+    res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "sid=krishna; Path=/; HttpOnly" });
+    return void res.end("<!doctype html><title>Signed in</title><p>Welcome</p>");
+  }
+  if (p === "/me") {
+    const who = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+    res.writeHead(200, { "Content-Type": "text/html" });
+    return void res.end(`<!doctype html><title>Me</title><p>${who ? `Signed in as ${who}` : "Please log in"}</p>`);
+  }
   res.writeHead(PAGES[p] ? 200 : 404, { "Content-Type": "text/html" });
   res.end(PAGES[p] ?? "not found");
 });
@@ -160,6 +180,45 @@ test("a saved flow runs again by name against a base address, and its runs are k
   assert.ok(listed?.last?.ok);
   assert.equal(pw.history("search").length, 2);
   assert.throws(() => pw.saveFlow({ name: "pay", steps: [{ do: "click", target: "Pay now", confirm: true }] }), /confirm/);
+});
+
+test("a sign-in held in a session cookie survives the browser closing (idle) and starting again", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  const first = await pw.run([{ do: "goto", url: `${base}/login` }, { do: "goto", url: `${base}/me` }, { do: "expect", text: "Signed in as krishna" }], { session: "jar", snapshot: false });
+  assert.ok(first.ok, runText(first));
+  await pw.close("jar", "idle");
+  const again = await pw.run([{ do: "goto", url: `${base}/me` }, { do: "expect", text: "Signed in as krishna" }], { session: "jar", snapshot: false });
+  assert.ok(again.ok, runText(again));
+  await pw.close("jar");
+});
+
+test("a session shown on his screen keeps the sign-in he makes there, and quits once its window is closed", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  // Stands in for the window pw_show opens (headless here, so nothing appears on his screen).
+  const dir = pw.profileDir("shown");
+  fs.mkdirSync(dir, { recursive: true });
+  const proc = spawn(chrome!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", `${base}/login`], { stdio: "ignore" });
+  const exited = new Promise<void>((r) => proc.once("exit", () => r()));
+  try {
+    await (pw as unknown as { watchShown(n: string, d: string, ms: number): Promise<void> }).watchShown("shown", dir, 200);
+    let kept: { name: string }[] = [];
+    for (let i = 0; i < 50 && !kept.some((c) => c.name === "sid"); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try {
+        kept = JSON.parse(fs.readFileSync(pw.cookieFile("shown"), "utf8")).cookies;
+      } catch {
+        /* not yet */
+      }
+    }
+    assert.ok(kept.some((c) => c.name === "sid"), "the sign-in cookie wasn't kept");
+    // He closes the window: the watcher quits that Chrome so the profile is free again.
+    const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
+    for (const t of (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { id: string; type: string }[]) if (t.type === "page") await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`);
+    await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error("the shown Chrome didn't quit")), 15_000))]);
+    const r = await pw.run([{ do: "goto", url: `${base}/me` }, { do: "expect", text: "Signed in as krishna" }], { session: "shown", snapshot: false });
+    assert.ok(r.ok, runText(r));
+    await pw.close("shown");
+  } finally {
+    proc.kill("SIGKILL");
+  }
 });
 
 test("attaching to a running Chrome gives Kai a tab of its own, and closing leaves that Chrome running", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
