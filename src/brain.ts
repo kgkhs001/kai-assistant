@@ -217,6 +217,52 @@ export function statusNote(): string {
   return `[Status rundown. One item per line, its own short sentence: "<thing>: <outcome or blocker>", numbers first, under 10 words each, what needs ${config.user} first. Things that are fine and need nothing collapse into one closing count ("Two others on track."). No connecting narrative, no IDs or PR numbers, no recap line, no closing offer.]`;
 }
 
+/**
+ * Studying with him (CS 509 finals prep, system design, interview questions). On 2026-11-23 and twice on 11-28 he
+ * had to ask "show me a visual", "I don't know the spec", "show me the answer diagram again" before the question and
+ * diagram went on the board, though two memory rules and "Show, don't tell" already said to. So these turns get a
+ * note up front, the reply is held back until show has been called, and the turn can't end without it (teachStop).
+ */
+const STUDY_START =
+  /\b(?:stud(?:y|ying)|exams?|finals?|midterm|quiz(?:zes)?|practice (?:exam|test|question|problem)s?|answer key|model answer|homework|lecture|heineman|cs ?509|interview prep|system design)\b/i;
+const STUDY_END = /\b(?:(?:take a |a )?break from (?:studying|the studying|study)|done (?:studying|with (?:the )?studying)|stop studying|(?:enough|that'?s it) (?:studying|for (?:studying|now|today)))\b/i;
+/** Asking to be taught, whatever else is going on. */
+const TEACH =
+  /\b(?:show me (?:a |the |some )?(?:full )?visuals?|(?:show|draw) me (?:the |a )?(?:answer )?diagram|explain (?:it|this|that|them|each|to me)|teach (?:it to )?me|walk me through|go (?:over|through) (?:it|this|that|the (?:question|answer|next one))|i (?:don'?t|do not) (?:know|understand|get) (?:the spec|it|this|that|how)|i(?:'?m| am) (?:confused|lost)|i have no idea|(?:the )?next (?:one|question)|repeat (?:that|it|from|the)|(?:ask|give) me (?:the|a|another) question|q ?\d\b|question (?:\d+|one|two|three|four|five|six|seven|eight)|use case|(?:class|sequence|state|activity) diagram|model answer)\b/i;
+/** Plainly something else, even mid-session: the work going on alongside, or stepping away for a minute. */
+const NOT_TEACHING =
+  /\b(?:deploy\w*|merg\w*|pull requests?|PRs?|push(?:ed)? it|analytics|search console|reddit|retell|twilio|background task|thread \d+|hold on|be right back|brb|bathroom|one (?:sec|second|minute))\b/i;
+
+/** "start": this begins (or keeps up) a study session. "end": he's stepping away from it. */
+export function studySession(prompt: string): "start" | "end" | undefined {
+  const said = whatHeSaid(prompt);
+  if (STUDY_END.test(said)) return "end";
+  return STUDY_START.test(said) ? "start" : undefined;
+}
+
+/** This turn teaches him something: the question and the picture go on the board before a word of explanation. */
+export function isTeaching(prompt: string, inSession = false): boolean {
+  const said = whatHeSaid(prompt);
+  if (!said || STUDY_END.test(said)) return false;
+  if (TEACH.test(said)) return true;
+  if (!inSession && !STUDY_START.test(said)) return false;
+  return !NOT_TEACHING.test(said);
+}
+
+/** Put ahead of a teaching turn. */
+export function teachNote(): string {
+  return `[Teaching ${config.user} (studying). Before a single word of explanation, your first step is show: the full question or concept text word for word (he hasn't seen the spec, so never summarise it), then the diagram, the model answer or the steps (flow for how pieces connect, steps for a procedure, table for attributes or fields, compare for two options). Only after show, explain in a few plain sentences that point at the board. Asking him a question: show the whole question first. He can't keep a spoken explanation in his head; the board is the lesson. Text before show isn't delivered.]`;
+}
+
+/** The Stop hook's word on a teaching turn that's about to end without putting anything on the board. */
+export function teachStop(turn: Pick<Turn, "teach" | "shown"> | null, alreadyPushed: boolean): { decision?: "block"; reason?: string } {
+  if (!turn?.teach || turn.shown || alreadyPushed) return {};
+  return {
+    decision: "block",
+    reason: `This is a study turn and nothing went on the board, so your reply wasn't delivered. Call show now with the full question text and the diagram, model answer or steps. Then give your explanation again, briefly, pointing at the board.`,
+  };
+}
+
 /** An offer tacked on the end ("want me to check it now?"), which the rules ban and he doesn't need to hear. */
 const OFFER = /^(?:want me to|do you want me to|should i|shall i|would you like|let me know|is there anything|i can (?:also|keep|check|look))\b/i;
 
@@ -355,6 +401,7 @@ ${me} thinks in pictures and loses the thread when you talk at length. When an a
 - how things connect: flow
 - before and after, or two options: compare
 - a handful of figures: numbers. Rows of facts: table
+- teaching him (an exam question, a concept, a practice problem): show first, every time, with the full question text and the diagram or model answer; then explain, pointing at the board. Words before the picture aren't delivered.
 The picture goes on the board (it slides out on its own) and is kept with its thread. Out loud, the headline only: "It's on the board: three done, one waiting on you."
 Research, a comparison, "what's the state of X", anything with several findings: hud_present puts it on the big screen instead. It takes over his whole display with blocks (headline numbers, bars, comparisons, timelines, notes, videos) and every source stacked behind, the way the result of real research should look. Out loud: the headline and "it's on your screen". "Show it", "pull up the VR report": hud_open. "Close it", "I'm done": hud_close.
 
@@ -438,6 +485,10 @@ type Turn = Pick<RunOptions, "approver" | "onText" | "onEvent" | "voice" | "onDr
   uiChecked?: boolean;
   /** He asked how several things are going: the reply is shaped to the status template (shapeStatus). */
   status?: boolean;
+  /** Teaching him (isTeaching): nothing is said until show has put the question and picture on the board. */
+  teach?: boolean;
+  /** show or hud_present has been called this turn. */
+  shown?: boolean;
 };
 
 /**
@@ -460,6 +511,9 @@ function routeFor(prompt: string, opts: RunOptions): Route | undefined {
 
 /** He asked to click or type himself, so the terminal-first check doesn't apply this turn. */
 const asksForScreen = (prompt: string) => /(click|tap|press the|type (?:in|into)|scroll|drag|on (?:my|the) screen)/i.test(prompt);
+
+/** How long a study session stays on after the last study ask. */
+const STUDY_SESSION_MS = 45 * 60_000;
 
 /** Conversations he's in (not routines or tasks) get a line about what he's doing at the Mac right now. */
 const PRESENCE_CHANNELS = new Set(["voice", "web", "cli", "telegram", "quick", "default"]);
@@ -527,6 +581,8 @@ class LiveSession {
   private lastAside = 0;
   /** What he asked last time, so asking for the same thing again is noticed (isPushback). */
   private lastAsk = "";
+  /** A study session is on until then (studySession): its follow-ups ("ok, the next one") are teaching turns too. */
+  private studyUntil = 0;
 
   constructor(readonly key: string, resume: string | undefined, effort?: Effort, title?: string, first?: Route) {
     this.sessionId = resume ?? "";
@@ -646,10 +702,15 @@ class LiveSession {
     const before = this.lastAsk;
     const pushed = !status && !chat && isPushback(prompt, this.lastAsk);
     this.lastAsk = prompt;
+    const session = studySession(prompt);
+    if (session === "end") this.studyUntil = 0;
+    const inSession = Date.now() < this.studyUntil;
+    const teach = !chat && !status && isTeaching(prompt, inSession);
+    if (session === "start" || (teach && inSession)) this.studyUntil = Date.now() + STUDY_SESSION_MS;
     // A conversation that's just starting doesn't know what he was doing an hour ago in the last one: tell it.
     const carried = !this.sessionId && PRESENCE_CHANNELS.has(this.key) ? recentAsksNote() : "";
     const aside = PRESENCE_CHANNELS.has(this.key) ? handledNote(this.key) : "";
-    this.turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent, voice: opts.voice, onDraft: opts.onDraft, uiChecked: asksForScreen(prompt), status };
+    this.turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent, voice: opts.voice, onDraft: opts.onDraft, uiChecked: asksForScreen(prompt), status, teach };
     this.lastUsed = Date.now();
     if (this.sessionId) opts.onEvent?.({ type: "session", sessionId: this.sessionId });
     const mine = crypto.randomUUID();
@@ -681,7 +742,7 @@ class LiveSession {
     else
       this.input.push({
         type: "user",
-        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${carried ? carried + "\n" : ""}${aside ? aside + "\n" : ""}${status ? statusNote() + "\n" : ""}${pushed ? pushbackNote() + "\n" : ""}${chat ? chatNote() + "\n" : ""}${remembered ? remembered + "\n" : ""}${prompt}` },
+        message: { role: "user", content: `[${now()}]${here ? " " + here : ""}\n${carried ? carried + "\n" : ""}${aside ? aside + "\n" : ""}${status ? statusNote() + "\n" : ""}${pushed ? pushbackNote() + "\n" : ""}${chat ? chatNote() + "\n" : ""}${teach ? teachNote() + "\n" : ""}${remembered ? remembered + "\n" : ""}${prompt}` },
         parent_tool_use_id: null,
         uuid: mine,
       } as SDKUserMessage);
@@ -803,6 +864,19 @@ function terminalFirst(turn: () => Turn | null) {
   };
 }
 
+/** A teaching turn doesn't end until show has put the question and picture on the board (pushed back once). */
+function teachGuard(turn: () => Turn | null) {
+  return {
+    hooks: [
+      async (input: unknown) => {
+        const out = teachStop(turn(), Boolean((input as { stop_hook_active?: boolean }).stop_hook_active));
+        if (out.decision) log("teach guard", "study turn ended without show; sent back to draw it");
+        return out;
+      },
+    ],
+  };
+}
+
 function buildOptions(o: {
   resume?: string;
   effort?: RunOptions["effort"];
@@ -847,6 +921,7 @@ function buildOptions(o: {
     // In conversation it asks out loud; a task decides and says what it assumed.
     disallowedTools: ["AskUserQuestion", ...(o.background ? BACKGROUND_OFF : [])],
     hooks: {
+      ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : {}),
       PermissionDenied: [
         {
           hooks: [
@@ -1061,8 +1136,13 @@ type Acc = {
   headsUp: boolean;
   headsUpTimer?: NodeJS.Timeout;
   ended: boolean;
+  /** A teaching turn's words from before show was called: dropped once it is, said at the end if it never is. */
+  held: string;
 };
-const newAccumulator = (): Acc => ({ streamed: "", finalText: "", costUsd: 0, turns: 0, sessionId: "", msgText: "", msgHasTool: false, draftFrom: 0, drafts: 0, headsUp: false, ended: false });
+export const newAccumulator = (): Acc => ({ streamed: "", finalText: "", costUsd: 0, turns: 0, sessionId: "", msgText: "", msgHasTool: false, draftFrom: 0, drafts: 0, headsUp: false, ended: false, held: "" });
+
+/** The board tools: once one is called, a teaching turn may talk. */
+const DRAWS = /^mcp__jarvis__(?:show|hud_present)$/;
 const HEADS_UP_AFTER_MS = 2500;
 
 /** A short, natural heads-up ("Yeah, one sec.") is said out loud; longer narration before a tool call isn't. */
@@ -1103,8 +1183,21 @@ function emit(acc: Acc, turn: Turn | null, text: string): void {
   turn?.onText?.(text);
 }
 
+/** The reply's words: a teaching turn holds them until the board has the question and picture (teachNote). */
+function say(acc: Acc, turn: Turn | null, text: string): void {
+  if (turn?.teach && !turn.shown) acc.held += text;
+  else emit(acc, turn, text);
+}
+
+/** Show was called: what was written before it is superseded by what's said after it. */
+function drew(acc: Acc, turn: Turn | null): void {
+  if (!turn?.teach || turn.shown) return;
+  turn.shown = true;
+  acc.held = "";
+}
+
 /** Fold one SDK message into the accumulator. Returns true at the end of the turn. */
-function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
+export function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
   switch (msg.type) {
     case "stream_event": {
       if (msg.parent_tool_use_id) return false; // subagent chatter
@@ -1116,16 +1209,17 @@ function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
         acc.drafts = 0;
       } else if (ev.type === "content_block_start" && /tool_use$/.test(ev.content_block?.type ?? "")) {
         acc.msgHasTool = true;
+        if (DRAWS.test((ev.content_block as { name?: string } | undefined)?.name ?? "")) drew(acc, turn);
       } else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
         if (turn?.voice) {
           acc.msgText += ev.delta.text;
           draft(acc, turn);
-        } else emit(acc, turn, ev.delta.text);
+        } else say(acc, turn, ev.delta.text);
       } else if (ev.type === "message_stop" && turn?.voice) {
         // Spoken replies: a message that ends in a tool call was narration ("let me check…"); keep quiet,
         // except for the first short heads-up of the turn ("Yeah, give me a sec."), which a person would say.
         const t = acc.msgText.trim();
-        if (t && !acc.msgHasTool) emit(acc, turn, (acc.streamed ? " " : "") + (turn.status ? shapeStatus(t) : t));
+        if (t && !acc.msgHasTool) say(acc, turn, (acc.streamed || acc.held ? " " : "") + (turn.status ? shapeStatus(t) : t));
         else if (t && acc.msgHasTool && !acc.headsUp && !acc.streamed && isHeadsUp(t)) {
           acc.headsUp = true;
           acc.headsUpTimer = setTimeout(() => {
@@ -1145,6 +1239,7 @@ function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
       const blocks = (msg.message as { content?: { type: string; name?: string; input?: unknown }[] }).content ?? [];
       for (const b of blocks) {
         if (b.type === "tool_use" && b.name) {
+          if (DRAWS.test(b.name)) drew(acc, turn);
           turn?.onEvent?.({ type: "tool", name: b.name, summary: activity(b.name, (b.input ?? {}) as Record<string, unknown>), input: (b.input ?? {}) as Record<string, unknown> });
         }
       }
@@ -1154,6 +1249,9 @@ function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
     case "result":
       acc.ended = true;
       if (acc.headsUpTimer) clearTimeout(acc.headsUpTimer);
+      // Never drew it even when sent back: better the words than silence.
+      if (acc.held && !acc.streamed) emit(acc, turn, acc.held.trim());
+      acc.held = "";
       acc.sessionId = msg.session_id || acc.sessionId;
       acc.costUsd = msg.total_cost_usd ?? 0;
       acc.turns = msg.num_turns ?? 0;
@@ -1303,14 +1401,15 @@ async function oneShot(prompt: string, opts: RunOptions): Promise<RunResult> {
     live = null;
   }
   const status = isStatusAsk(prompt);
-  const turn: Turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent, voice: opts.voice, onDraft: opts.onDraft, uiChecked: asksForScreen(prompt), status };
+  const teach = !status && !isChat(prompt) && isTeaching(prompt);
+  const turn: Turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent, voice: opts.voice, onDraft: opts.onDraft, uiChecked: asksForScreen(prompt), status, teach };
   const acc = newAccumulator();
   let sessionId = opts.sessionId ?? "";
   let mode = "";
   const r = routeFor(prompt, opts);
   try {
     const q = query({
-      prompt: status ? `${statusNote()}\n${prompt}` : isPushback(prompt) ? `${pushbackNote()}\n${prompt}` : prompt,
+      prompt: status ? `${statusNote()}\n${prompt}` : isPushback(prompt) ? `${pushbackNote()}\n${prompt}` : teach ? `${teachNote()}\n${prompt}` : prompt,
       options: buildOptions({
         resume: opts.sessionId,
         effort: r?.effort ?? opts.effort,
