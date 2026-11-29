@@ -6,7 +6,8 @@
 // Sessions:
 //   - "main" (or any name): Kai's own headless Chrome with its own persistent profile in ~/.jarvis/pw/profiles/<name>,
 //     so sign-ins and cookies survive between calls and restarts. show() opens that same profile on his screen once
-//     so he can sign in himself.
+//     so he can sign in himself. Chrome throws session cookies away when it quits, and many sign-ins are only that, so
+//     Kai keeps each profile's cookie jar itself (kai-cookies.json) and puts back what's missing when the session starts.
 //   - "chrome": his real Chrome, attached over the DevTools protocol, for what only his own session can open (a Vercel
 //     preview behind SSO, a dashboard he's signed in to). Chrome 144+ allows it when he's turned on remote debugging at
 //     chrome://inspect/#remote-debugging, and Chrome itself asks him each time something connects. Kai works in a tab
@@ -145,6 +146,20 @@ export function urlMatches(actual: string, want: string): boolean {
   return m ? new RegExp(m[1], m[2]).test(actual) : actual.includes(want);
 }
 
+type Cookie = Awaited<ReturnType<BrowserContext["cookies"]>>[number];
+
+/**
+ * Which saved cookies go back into a session's browser when it starts. Chrome keeps only cookies with an expiry on
+ * disk: a sign-in held in a session cookie (Twilio's console, Retell's dashboard) is gone the moment the browser closes,
+ * so the next run, a minute later, lands on the login page. Kai keeps the jar itself and puts back what's missing:
+ * session cookies, and dated ones that haven't expired, unless the browser already has that cookie.
+ */
+export function cookiesToRestore(saved: Cookie[], have: Cookie[], nowS = Date.now() / 1000): Cookie[] {
+  const key = (c: Cookie) => `${c.name}\u0000${c.domain}\u0000${c.path}`;
+  const present = new Set(have.map(key));
+  return saved.filter((c) => c && typeof c.name === "string" && typeof c.domain === "string" && (c.expires === -1 || c.expires > nowS) && !present.has(key(c)));
+}
+
 // ---------------------------------------------------------------- in the page
 
 /** Runs in the page on the element about to be pressed or typed into: what it says, and whether it takes secrets. */
@@ -182,6 +197,47 @@ export class Pw {
 
   profileDir(name: string): string {
     return path.join(this.root, "profiles", name);
+  }
+
+  /** Kai's own copy of a profile's cookie jar, session cookies included (Chrome drops those when it closes). */
+  cookieFile(name: string): string {
+    return path.join(this.profileDir(name), "kai-cookies.json");
+  }
+
+  private writeCookies(name: string, cookies: Cookie[]): void {
+    const file = this.cookieFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ saved_at: new Date().toISOString(), cookies }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+
+  /** Keep a session's cookies, so its sign-ins outlive the browser. His own Chrome keeps its own. */
+  private async saveCookies(s: Session): Promise<void> {
+    if (s.attached) return;
+    try {
+      this.writeCookies(s.name, await s.context.cookies());
+    } catch (e) {
+      log("pw", `couldn't keep the cookies of ${s.name}: ${(e as Error).message}`);
+    }
+  }
+
+  private async restoreCookies(name: string, context: BrowserContext): Promise<number> {
+    let saved: Cookie[] = [];
+    try {
+      saved = (JSON.parse(fs.readFileSync(this.cookieFile(name), "utf8")) as { cookies?: Cookie[] }).cookies ?? [];
+    } catch {
+      return 0; // nothing kept yet
+    }
+    const missing = cookiesToRestore(saved, await context.cookies());
+    if (!missing.length) return 0;
+    try {
+      await context.addCookies(missing);
+    } catch {
+      // One bad cookie fails the lot: put them back one by one.
+      for (const c of missing) await context.addCookies([c]).catch(() => {});
+    }
+    return missing.length;
   }
 
   list(): { name: string; attached: boolean; url: string; idleS: number }[] {
@@ -279,6 +335,8 @@ export class Pw {
       ...(Object.keys(headers).length ? { extraHTTPHeaders: headers } : {}),
       args: ["--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-features=Translate,MediaRouter"],
     });
+    const restored = await this.restoreCookies(name, context);
+    if (restored) log("pw", `put back ${restored} cookies`, name);
     const page = context.pages()[0] ?? (await context.newPage());
     await this.presentAsDesktop(context, page);
     const s: Session = { name, attached: false, context, page, idle: null, last: Date.now() };
@@ -355,7 +413,10 @@ export class Pw {
           // His browser stays: only Kai's tab closes, then the connection.
           await s.page.close().catch(() => {});
           await s.browser?.close().catch(() => {});
-        } else await s.context.close();
+        } else {
+          await this.saveCookies(s);
+          await s.context.close();
+        }
       } catch {
         /* already gone */
       }
@@ -375,7 +436,54 @@ export class Pw {
     const dir = this.profileDir(name);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const { spawn } = await import("node:child_process");
-    spawn(bin, [`--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", ...(url ? [url] : [])], { stdio: "ignore", detached: true }).unref();
+    // A debugging port on his window (its own profile, never his Chrome's), so Kai can keep the sign-in he makes there.
+    fs.rmSync(path.join(dir, "DevToolsActivePort"), { force: true });
+    spawn(bin, [`--user-data-dir=${dir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...(url ? [url] : [])], { stdio: "ignore", detached: true }).unref();
+    void this.watchShown(name, dir).catch((e) => log("pw", `couldn't watch the window for ${name}: ${(e as Error).message}`));
+  }
+
+  /**
+   * While a session's window is on his screen: keep its cookies every couple of seconds (his sign-in is usually held in
+   * session cookies, which Chrome throws away when it quits), and once he's closed its last window, quit that Chrome so
+   * the profile is free for the headless session again.
+   */
+  private async watchShown(name: string, dir: string, everyMs = 2000): Promise<void> {
+    let endpoint = "";
+    for (let i = 0; i < 100 && !endpoint; i++) {
+      await sleep(150);
+      try {
+        const [port, wsPath] = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").trim().split("\n");
+        if (/^\d+$/.test(port) && wsPath) endpoint = `ws://127.0.0.1:${port}${wsPath}`;
+      } catch {
+        /* not up yet */
+      }
+    }
+    if (!endpoint) throw new Error("its window never opened for watching");
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
+    let seen = false;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void (async () => {
+        const context = browser.contexts()[0];
+        if (!context) return;
+        const cookies = await context.cookies();
+        this.writeCookies(name, cookies);
+        if (context.pages().length) seen = true;
+        else if (seen) {
+          log("pw", "window closed, sign-in kept", name);
+          clearInterval(timer);
+          const cdp = await browser.newBrowserCDPSession();
+          await cdp.send("Browser.close").catch(() => {});
+        }
+      })()
+        .catch(() => {})
+        .finally(() => (busy = false));
+    }, everyMs);
+    timer.unref();
+    browser.on("disconnected", () => clearInterval(timer));
   }
 
   // ---------------------------------------------------------------- doing things
@@ -594,6 +702,7 @@ export class Pw {
       }
       this.touch(s);
     }
+    await this.saveCookies(s);
     let shotFile: string | undefined;
     if (!ok && !stoppedForYes) {
       shot = await s.page.screenshot({ type: "jpeg", quality: 60, timeout: 5000 }).catch(() => undefined);
