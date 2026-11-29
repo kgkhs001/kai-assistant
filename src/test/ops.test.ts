@@ -879,3 +879,67 @@ test("a frustrated or repeated demand gets the action-first note, not a paragrap
   assert.match(n, /caveat only if he asks why/);
   assert.match(sp(), /asking for the same thing again: the action you took, in under 20 words, first/);
 });
+
+test("a study turn puts the question and the picture on the board before a word is said", async () => {
+  const { isTeaching, studySession, teachNote, teachStop, consume, newAccumulator, systemPrompt: sp } = await import("../brain.js");
+  const notes = `[He's working right now in Google Chrome (last input 0s ago).]\n${voiceNote()}\n\n`;
+  // What he said during CS 509 finals prep on 2026-11-23 and 11-28, after Kai had explained in words first.
+  for (const s of [
+    "Yeah, but you have to show me the full visual cause you're not explaining the question of me very well like I don't know the spec",
+    "OK, I need some help with this one so show me a visual of the answer to go step-by-step and explain to me",
+    "So the controller needs the model passed in and how do I express that? Could you show me the answer diagram again?",
+    "I have no idea why don't you explain it to me and show me a visuals as well, please",
+    "Could you also give me the model answer for this cause I've never done anything like this for a while",
+    "let's go over question four from Heineman's practice exam",
+  ])
+    assert.ok(isTeaching(notes + s), s);
+  // Starting a session makes its plain follow-ups teaching turns too; a break ends it.
+  assert.equal(studySession(notes + "I'm gonna start studying for my final, which is on 1 December"), "start");
+  assert.equal(studySession("OK, let's take a break from studying and look at the Google analytics"), "end");
+  for (const s of ["Could you explain to me what a boundary of controller and model is?", "OK now you ask the question please", "OK, let's do the next one", "So the request name should go first and then the fields?"])
+    assert.ok(isTeaching(notes + s, true), s);
+  for (const s of ["Hold on I'm gonna come back from the bathroom", "go ahead and merge those PRs", "let's take a break from studying"]) assert.ok(!isTeaching(notes + s, true), s);
+  // Ordinary work, outside a session, is left alone.
+  for (const s of ["deploy Kanha", "fix the login bug", "how's the Reddit outreach going?", voiceNote()]) assert.ok(!isTeaching(notes + s), s);
+  assert.match(teachNote(), /first step is show/);
+  assert.match(teachNote(), /word for word/);
+  assert.match(sp(), /teaching him .*show first, every time/);
+
+  // The engine's side: a spoken explanation written before show is held, not said.
+  const said: string[] = [];
+  const turn = { approver: async () => false, voice: true, teach: true, onText: (t: string) => said.push(t) };
+  const acc = newAccumulator();
+  const ev = (event: unknown) => ({ type: "stream_event", parent_tool_use_id: null, event }) as never;
+  const text = (t: string) => {
+    consume(ev({ type: "message_start" }), acc, turn);
+    consume(ev({ type: "content_block_delta", delta: { type: "text_delta", text: t } }), acc, turn);
+    consume(ev({ type: "message_stop" }), acc, turn);
+  };
+  text("The boundary holds the inputs and buttons, the controller gets the model passed in.");
+  assert.deepEqual(said, [], "explained before drawing: nothing goes out");
+  // Ending there is sent back once to draw it; the second time it's let go.
+  assert.equal(teachStop(turn, false).decision, "block");
+  assert.deepEqual(teachStop(turn, true), {});
+  assert.deepEqual(teachStop({ teach: false }, false), {});
+  consume(ev({ type: "message_start" }), acc, turn);
+  consume(ev({ type: "content_block_start", content_block: { type: "tool_use", name: "mcp__jarvis__show" } }), acc, turn);
+  consume(ev({ type: "message_stop" }), acc, turn);
+  assert.deepEqual(teachStop(turn, false), {}, "drawn: the turn may end");
+  text("It's on the board: boundary on the left, controller in the middle, model on the right.");
+  consume({ type: "result", subtype: "success", result: "", session_id: "s", total_cost_usd: 0, num_turns: 1 } as never, acc, turn);
+  assert.deepEqual(said, ["It's on the board: boundary on the left, controller in the middle, model on the right."], "only what came after the picture is said");
+
+  // It never drew it even when sent back: the words still go out rather than silence.
+  const quiet: string[] = [];
+  const t2 = { approver: async () => false, voice: false, teach: true, onText: (t: string) => quiet.push(t) };
+  const a2 = newAccumulator();
+  consume(ev({ type: "content_block_delta", delta: { type: "text_delta", text: "Here's how it works." } }), a2, t2);
+  assert.deepEqual(quiet, []);
+  consume({ type: "result", subtype: "success", result: "Here's how it works.", session_id: "s", total_cost_usd: 0, num_turns: 1 } as never, a2, t2);
+  assert.deepEqual(quiet, ["Here's how it works."]);
+
+  // Not a teaching turn: said as it comes, as before.
+  const plain: string[] = [];
+  consume(ev({ type: "content_block_delta", delta: { type: "text_delta", text: "Deployed." } }), newAccumulator(), { approver: async () => false, voice: false, onText: (t: string) => plain.push(t) });
+  assert.deepEqual(plain, ["Deployed."]);
+});
