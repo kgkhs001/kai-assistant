@@ -899,6 +899,20 @@ test("a study turn puts the question and the picture on the board before a word 
   for (const s of ["Could you explain to me what a boundary of controller and model is?", "OK now you ask the question please", "OK, let's do the next one", "So the request name should go first and then the fields?"])
     assert.ok(isTeaching(notes + s, true), s);
   for (const s of ["Hold on I'm gonna come back from the bathroom", "go ahead and merge those PRs", "let's take a break from studying"]) assert.ok(!isTeaching(notes + s, true), s);
+  // Asking about the studying isn't a lesson (2026-12-01: three of these were sent back to draw a question that didn't exist).
+  const about = [
+    "Did we work on our practice exam together the last two hours?",
+    "So take a look at this open tab and take a look at the CS 509 final.PDF in my downloads folder that's my submission. I just kinda wanna have an insight into how I'm gonna do this test. I already did my submission. You're not helping me.",
+    "Dude, does any of those look AI generated or assisted by AI? I just don't wanna get a flyer or anything that I didn't.",
+  ];
+  for (const s of about) {
+    assert.ok(!isTeaching(notes + s), s);
+    assert.ok(!isTeaching(notes + s, true), s);
+    assert.notEqual(studySession(notes + s), "start", s);
+  }
+  assert.ok(!isTeaching(notes + "And what about before that for the last two hours?", true));
+  // Asking to be taught still wins, even about handed-in work.
+  assert.ok(isTeaching(notes + "I already submitted but walk me through question four"));
   // Ordinary work, outside a session, is left alone.
   for (const s of ["deploy Kanha", "fix the login bug", "how's the Reddit outreach going?", voiceNote()]) assert.ok(!isTeaching(notes + s), s);
   assert.match(teachNote(), /first step is show/);
