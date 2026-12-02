@@ -233,11 +233,20 @@ const TEACH =
 const NOT_TEACHING =
   /\b(?:deploy\w*|merg\w*|pull requests?|PRs?|push(?:ed)? it|analytics|search console|reddit|retell|twilio|background task|thread \d+|hold on|be right back|brb|bathroom|one (?:sec|second|minute))\b/i;
 
+/**
+ * Talking about the studying, not doing it: what we did earlier, his own handed-in work, grades, whether it reads as
+ * AI. On 2026-12-01 "did we work on our practice exam the last two hours?", "how am I gonna do, I already did my
+ * submission" and "does any of it look AI generated?" were taken for lessons and sent back three times to put a
+ * question on the board that didn't exist.
+ */
+const ABOUT_STUDYING =
+  /\b(?:did we|have we|were we|last (?:\w+ )?(?:hours?|minutes?|night)|earlier today|yesterday|my submission|(?:already|i) (?:submitted|turned (?:it )?in|handed (?:it )?in)|already did (?:my|the) (?:submission|exam|test|final)|how (?:am i|i'?m|i am) (?:gonna|going to) do|my (?:grade|score)|ai[- ]?(?:generated|assisted|written)|(?:assisted|written|made|done) (?:by|with) ai|ai detect\w*|look(?:s)? like ai)\b/i;
+
 /** "start": this begins (or keeps up) a study session. "end": he's stepping away from it. */
 export function studySession(prompt: string): "start" | "end" | undefined {
   const said = whatHeSaid(prompt);
   if (STUDY_END.test(said)) return "end";
-  return STUDY_START.test(said) ? "start" : undefined;
+  return STUDY_START.test(said) && !ABOUT_STUDYING.test(said) ? "start" : undefined;
 }
 
 /** This turn teaches him something: the question and the picture go on the board before a word of explanation. */
@@ -246,7 +255,7 @@ export function isTeaching(prompt: string, inSession = false): boolean {
   if (!said || STUDY_END.test(said)) return false;
   if (TEACH.test(said)) return true;
   if (!inSession && !STUDY_START.test(said)) return false;
-  return !NOT_TEACHING.test(said);
+  return !NOT_TEACHING.test(said) && !ABOUT_STUDYING.test(said);
 }
 
 /** Put ahead of a teaching turn. */
