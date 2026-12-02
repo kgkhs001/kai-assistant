@@ -100,6 +100,20 @@ kai phone <token>         connect Telegram
 - **Safety without nagging:** Claude Code's *auto mode* reviews each action with a safety classifier, so routine work just runs. Clearly destructive things (`rm -rf ~`, `sudo`, `curl … | sh`) are refused outright, and sending a text always asks first. Emails, web pages and documents are treated as data, never instructions.
 - **Short answers:** it does the task quietly and tells you the result in a sentence. No narration, no file paths read aloud.
 
+
+## Mail (real mailboxes, by API)
+
+Kanha's inbox, kanhallc9@gargreservations.com, is on Zoho Mail Free, which has no IMAP/SMTP (paid plans only), so Kai
+uses the Zoho Mail REST API with OAuth (src/mail.ts, src/mailTools.ts). Tools: mail_accounts, mail_inbox, mail_search,
+mail_read, mail_mark, mail_draft (saves into Zoho Drafts), mail_send (now, as a threaded reply, or scheduled with
+send_at; Zoho holds scheduled mail, so the Mac can sleep). Reads and drafts run freely; mail_send is gated exactly like
+send_imessage. Scripts (run_code) can call the read-only ones.
+
+Link a mailbox once: `kai mail connect kanha` (opens Zoho's API console; create a Self Client, generate a code with the
+scopes it puts on the clipboard, paste client id, secret and code). The client id, secret and refresh token live in the
+macOS Keychain (service `kai-mail`, account = the address); only Zoho's account and folder ids are cached in
+~/.jarvis/mail.json. `kai mail` shows the latest inbox. compose_email still opens a Gmail compose window for his personal Gmail.
+
 ## Install (one command)
 
 ```bash

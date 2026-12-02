@@ -19,6 +19,7 @@ import { initiativeTools } from "./initiative.js";
 import * as hands from "./control.js";
 import * as mac from "./mac.js";
 import { lifeTools } from "./lifeTools.js";
+import { mailTools } from "./mailTools.js";
 import { memory } from "./memory.js";
 import { noteMade, noteSearched } from "./recall.js";
 import { localLlm, ocrDocument } from "./ocr.js";
@@ -458,7 +459,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
 }
 
 /**

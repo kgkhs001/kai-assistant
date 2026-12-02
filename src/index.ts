@@ -21,6 +21,7 @@
 //   jarvis as <company> <command>   run a command with that company's accounts: jarvis as kanha gh pr list
 //   jarvis tickets [company]  everything that needs fixing or answering, in one list
 //   jarvis money           payments, subscriptions and bills
+//   jarvis mail [account]  latest email in a connected mailbox; jarvis mail connect [account] links one (Kanha's Zoho)
 //   jarvis skills [run <name>]  what Kai knows how to do
 //   jarvis heal            self-repairs; jarvis heal apply <id> ships a waiting one
 //   jarvis learn           run the learning pass now
@@ -69,6 +70,53 @@ const [, , cmd = "", ...rest] = process.argv;
 const arg = rest.join(" ").trim();
 
 /** Run a command with a company's accounts. Nothing global changes, and it's gone when the command ends. */
+/** Link a mailbox (one time, about two minutes in Zoho's API console), or show its latest email. */
+async function mailCmd(args: string[]): Promise<void> {
+  const mail = await import("./mail.js");
+  if (args[0] !== "connect") {
+    const a = mail.findAccount(args[0]);
+    if (!(await mail.isConnected(a))) return void console.log(mail.NOT_CONNECTED(a));
+    console.log(mail.listText(a, await mail.listMail(a, { limit: 15 }), `${a.address} Inbox`));
+    return;
+  }
+  const a = mail.findAccount(args[1]);
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  console.log(`Linking ${a.address} (Zoho Mail) to ${config.name}. In the Zoho API console that just opened, signed in as ${a.address}:
+  1. Add Client → Self Client → Create (skip if one exists).
+  2. "Generate Code" tab → Scope: paste (it's on your clipboard)
+       ${mail.ZOHO_SCOPES}
+     Time Duration: 10 minutes · Description: Kai mail → Create → pick the Kanha LLC portal if asked → copy the code.
+  3. "Client Secret" tab → copy the Client ID and Client Secret.
+`);
+  try {
+    await new Promise<void>((res) => {
+      const p = spawn("/usr/bin/pbcopy");
+      p.on("close", () => res());
+      p.stdin.end(mail.ZOHO_SCOPES);
+    });
+    spawn("/usr/bin/open", [`https://api-console.zoho.${a.dc}/`], { stdio: "ignore", detached: true }).unref();
+  } catch {
+    /* the URL and scope are printed above */
+  }
+  const clientId = (await rl.question("Client ID: ")).trim();
+  const out = stdout.write.bind(stdout);
+  stdout.write("Client Secret (hidden): ");
+  (stdout as unknown as { write: (s: string) => boolean }).write = (s: string) => (s.includes("\n") ? out("\n") : true);
+  const clientSecret = (await rl.question("")).trim();
+  (stdout as unknown as { write: typeof out }).write = out;
+  const code = (await rl.question("Code: ")).trim();
+  rl.close();
+  try {
+    const id = await mail.connectZoho(a, clientId, clientSecret, code);
+    const latest = await mail.listMail(a, { limit: 3 });
+    console.log(`Connected ${a.address} (Zoho account ${id}). Saved in the Keychain as "${mail.KEYCHAIN_SERVICE}". Latest:`);
+    console.log(mail.listText(a, latest, "Inbox"));
+  } catch (e) {
+    console.log(`Not connected: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  }
+}
+
 async function asCmd(args: string[]): Promise<void> {
   const [who, command, ...cmdArgs] = args;
   const c = findCompany(who ?? "");
@@ -140,6 +188,8 @@ async function main(): Promise<void> {
     case "money":
       console.log(moneyText(await moneyReport()));
       return;
+    case "mail":
+      return mailCmd(rest);
     case "skills": {
       if (rest[0] === "run") {
         const s = findSkill(rest[1] ?? "");

@@ -27,6 +27,7 @@ export const CODE_CALLABLE: string[] = [
   "study_next", "brief_today", "tasks_list", "tasks_result", "threads_list", "thread_history", "parked_list",
   "status_board", "company_info", "tickets_list", "ticket_read", "money_status", "marketing_ga4_report", "marketing_ga4_properties", "skills_list", "skill_read",
   "self_status", "devices_scan", "audio_devices", "bluetooth_devices", "agenda_list", "desk_read", "pw_read", "pw_sessions",
+  "mail_accounts", "mail_inbox", "mail_search", "mail_read",
   // local models (private, on this Mac)
   "ocr_document", "local_llm",
   // bookkeeping in his own files
