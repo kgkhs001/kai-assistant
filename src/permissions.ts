@@ -100,6 +100,14 @@ export const ALWAYS_ALLOW: string[] = [
     "money_status",
     "money_expect",
     "money_mark",
+    // Real mailboxes (mail.ts): reading, searching, marking read and saving drafts. The tools hold the Keychain
+    // credentials themselves. Sending (mail_send) is gated like send_imessage (policy.ts).
+    "mail_accounts",
+    "mail_inbox",
+    "mail_search",
+    "mail_read",
+    "mail_mark",
+    "mail_draft",
     // Marketing numbers: Google Analytics, through a key that can only read (marketing.ts).
     "marketing_ga4_report",
     "marketing_ga4_properties",
@@ -195,7 +203,7 @@ export const BACKGROUND_OFF: string[] = [
 export function levelAllowed(level = config.autonomy): string[] {
   const out: string[] = [];
   if (level !== "careful") out.push("mcp__jarvis__project_deploy", "mcp__jarvis__self_apply");
-  if (level === "money") out.push("mcp__jarvis__send_imessage");
+  if (level === "money") out.push("mcp__jarvis__send_imessage", "mcp__jarvis__mail_send");
   return out;
 }
 
@@ -387,6 +395,8 @@ export function summarize(toolName: string, input: Record<string, unknown>): str
       return `edit ${base(input.file_path) || "a file"}`;
     case "mcp__jarvis__send_imessage":
       return `text ${clip(input.name || input.to, 60)}: "${clip(input.text, 300)}"`;
+    case "mcp__jarvis__mail_send":
+      return `${input.send_at ? "schedule an email" : "email"} ${clip(input.to, 60)}: "${clip(input.subject || "(reply)", 120)}"`;
     case "mcp__jarvis__reminders_add":
       return `add a reminder to ${lowerFirst(clip(input.title, 120))}`;
     case "mcp__jarvis__notes_create":
@@ -435,6 +445,8 @@ export function detail(toolName: string, input: Record<string, unknown>): string
       return clip(input.script, 2000);
     case "mcp__jarvis__send_imessage":
       return `To: ${clip(input.to, 80)}\n${clip(input.text, 2000)}`;
+    case "mcp__jarvis__mail_send":
+      return `To: ${clip(input.to, 80)}${input.cc ? `\nCc: ${clip(input.cc, 80)}` : ""}${input.send_at ? `\nSend at: ${clip(input.send_at, 40)}` : ""}\nSubject: ${clip(input.subject || "(reply)", 200)}\n\n${clip(input.body, 2000)}`;
     default:
       return clip(input, 1000);
   }
@@ -566,6 +578,18 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
       return `Looking up ${clip(input.name, 40)}…`;
     case "send_imessage":
       return `Texting ${clip(input.name || input.to, 40)}…`;
+    case "mail_inbox":
+    case "mail_search":
+    case "mail_accounts":
+      return "Checking the inbox…";
+    case "mail_read":
+      return "Reading that email…";
+    case "mail_mark":
+      return "Tidying the inbox…";
+    case "mail_draft":
+      return "Drafting the email…";
+    case "mail_send":
+      return input.send_at ? "Scheduling the email…" : `Emailing ${clip(input.to, 40)}…`;
     case "projects_list":
     case "project_status":
       return input.project ? `Checking ${clip(input.project, 40)}…` : "Checking your projects…";

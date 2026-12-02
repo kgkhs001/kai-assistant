@@ -213,6 +213,7 @@ export function gate(tool: string, input: Record<string, unknown>, ctx: GateCont
     return { kind: /\b(delet|remov|eras|wip|destroy|clos|deactivat)/i.test(what) ? "delete" : "money", why: `press "${what}" in its own browser` };
   }
   if (tool === "mcp__jarvis__send_imessage") return level === "money" ? null : { kind: "send", why: "text someone as him" };
+  if (tool === "mcp__jarvis__mail_send") return level === "money" ? null : { kind: "send", why: "email someone as him" };
   if (tool === "mcp__jarvis__project_deploy") return level === "careful" ? { kind: "ship", why: "deploy to production" } : null;
   // Passing on his yes to a parked step is itself the step: money or deletion, so he confirms it himself.
   if (tool === "mcp__jarvis__parked_answer") {
@@ -230,7 +231,7 @@ export function gate(tool: string, input: Record<string, unknown>, ctx: GateCont
 /** The tools that always put a question to him at this level (the engine is told up front, so it never runs them unasked). */
 export function alwaysAsk(level = config.autonomy): string[] {
   const out: string[] = [];
-  if (level !== "money") out.push("mcp__jarvis__send_imessage");
+  if (level !== "money") out.push("mcp__jarvis__send_imessage", "mcp__jarvis__mail_send");
   if (level === "careful") out.push("mcp__jarvis__project_deploy", "mcp__jarvis__self_apply");
   return out;
 }
