@@ -5,7 +5,8 @@
 
   What it does: checks Node.js, installs dependencies and builds, creates %USERPROFILE%\.jarvis with template files,
   signs you in to Claude (subscription or API key), installs the `jarvis` / `kai` command, and registers a scheduled
-  task that starts the engine at sign-in and keeps it running. Then open http://localhost:4141.
+  task that starts the engine at sign-in and keeps it running, plus the Ctrl+Alt+Space push-to-talk popup
+  (windows\talk.ps1). Then open http://localhost:4141 or press Ctrl+Alt+Space.
 
   -NonInteractive  skip every question (used by self-update and CI)
   -NoService       don't register the scheduled task (run it yourself with: kai serve)
@@ -131,6 +132,10 @@ if /i "%~1"=="logs" (
   powershell.exe -NoProfile -Command "Get-Content -Tail 60 -Wait -LiteralPath '$JHome\logs\jarvis.log'"
   exit /b %errorlevel%
 )
+if /i "%~1"=="talk" (
+  start "" powershell.exe -NoProfile -Sta -WindowStyle Hidden -ExecutionPolicy Bypass -File "$Root\windows\talk.ps1" -Show
+  exit /b 0
+)
 if /i "%~1"=="update" (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\windows\install.ps1" %2 %3
   exit /b %errorlevel%
@@ -157,16 +162,19 @@ if (-not $NoService) {
     try { Invoke-RestMethod -TimeoutSec 2 -Uri "http://127.0.0.1:$Port/api/status" | Out-Null; $up = $true; break } catch { }
   }
   if ($up) { Note "The engine is running: http://localhost:$Port" } else { Note "The engine didn't answer yet. Check: $Lower logs   (or $JHome\logs\serve.log)" }
+  Note "Push-to-talk: press Ctrl+Alt+Space anywhere (the '$Name' icon in the tray). Log: $JHome\logs\talk.log"
 }
 
 Bold 'Done.'
 @"
-  Talk to it:     http://localhost:$Port (chat) and http://localhost:$Port/board (where everything stands)
+  Talk to it:     Ctrl+Alt+Space anywhere: hold and talk, or tap, talk and pause; it answers out loud ($Lower talk opens it)
+                  http://localhost:$Port (chat) and http://localhost:$Port/board (where everything stands)
                   Terminal: $Lower "what's due this week"   ·   phone: $Lower phone <telegram bot token>
   Settings:       $JHome\jarvis.env   then: $Lower restart
   Persona:        $JHome\JARVIS.md · who you are: $JHome\ME.md · open work: $JHome\WORK.md
   Sign-in:        $Lower login (your Claude subscription) · $Lower login key (API key)
   Update:         $Lower update (after pulling new code)
-  On Windows:     no voice app, AppleScript, screen control, Calendar/Reminders/Notes or iMessage (those are macOS-only).
-                  Everything else (chat, the board, background tasks, memory, browsers, Telegram, mail, checks) works.
+  On Windows:     no wake word, AppleScript, screen control, Calendar/Reminders/Notes or iMessage (those are macOS-only).
+                  Everything else (push-to-talk, chat, the board, background tasks, memory, browsers, Telegram, mail,
+                  checks) works. Hotkey and voice settings: KAI_TALK_* in jarvis.env, then $Lower restart.
 "@ | Write-Host

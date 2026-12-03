@@ -176,6 +176,30 @@ test("the Windows install scripts are well-formed", () => {
   }
 });
 
+test("the Windows push-to-talk popup speaks the engine's own chat contract", () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const ps = fs.readFileSync(path.join(root, "windows", "talk.ps1"), "utf8");
+  const cs = fs.readFileSync(path.join(root, "windows", "talk.cs"), "utf8");
+  const server = fs.readFileSync(path.join(root, "src", "server.ts"), "utf8");
+  // The same request the macOS voice app makes, to endpoints the server really has.
+  for (const route of ["/api/chat", "/api/approve"]) {
+    assert.ok(ps.includes(route), `talk.ps1 uses ${route}`);
+    assert.ok(server.includes(`p === "${route}"`), `server has ${route}`);
+  }
+  assert.match(ps, /channel = 'voice'; resumeChannel = \$true; voice = \$true/);
+  // Every event it handles is one the server sends (text and done directly, the rest through onEvent/approval).
+  for (const ev of ["text", "session", "tool", "approval", "done"]) assert.ok(ps.includes(`'${ev}' {`), `handles ${ev}`);
+  assert.ok(server.includes('send("approval"') && server.includes('send("text"') && server.includes('send("done"'));
+  // talk.cs is compiled by the C# 5 compiler in .NET Framework (Add-Type in Windows PowerShell 5.1).
+  const code = cs.replace(/\/\/.*$/gm, "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  assert.doesNotMatch(code, /\$"|\?\.|=>|\bnameof\b|\bis\s+not\b/, "C# 6+ syntax in talk.cs");
+  // It's started at sign-in, restarted with the engine, and removed on uninstall.
+  const svc = fs.readFileSync(path.join(root, "windows", "service.ps1"), "utf8");
+  assert.match(svc, /\$TalkTask = 'Kai talk'/);
+  assert.match(svc, /'restart' \{[\s\S]*?Stop-Talk[\s\S]*?Start-Talk/);
+  assert.match(svc, /foreach \(\$n in @\(\$TaskName, \$TalkTask/);
+});
+
 // ---------------------------------------------------------------- running programs and secrets
 
 test("runCmd runs a program and returns its output", async () => {
