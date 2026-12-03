@@ -109,7 +109,8 @@ function ConvertTo-HotKey([string]$text) {
         if ($k -match '^[0-9]$') { $k = 'D' + $k }
         if ($k -match '^(esc)$') { $k = 'Escape' }
         $key = [System.Windows.Input.Key]::None
-        if (-not [Enum]::TryParse([System.Windows.Input.Key], $k, $true, [ref]$key)) { return $null }
+        try { $key = [System.Windows.Input.Key]([Enum]::Parse([System.Windows.Input.Key], $k, $true)) } catch { return $null }
+        if ($key -eq [System.Windows.Input.Key]::None) { return $null }
         $vk = [uint32][System.Windows.Input.KeyInterop]::VirtualKeyFromKey($key)
       }
     }
