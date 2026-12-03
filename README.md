@@ -4,6 +4,19 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+**Install:** macOS `bash mac/install.sh` · Windows `powershell -ExecutionPolicy Bypass -File windows\install.ps1` · Linux `npm install && npm run build && node dist/index.js serve`. Node 22+. What you need, first-run steps, and what works on each OS: [SETUP.md](SETUP.md).
+
+### What changed on Dec 2, 2026
+
+Runs on Windows (and Linux), not just the Mac (`src/platform.ts`, `windows/`).
+
+- **One place knows the OS.** Opening things, notifications, speech, the clipboard, screenshots, the window in front, idle time, stopping a process tree, finding a browser, Ollama, a venv's Python, disk space, folder sizes and secrets all go through `src/platform.ts`. macOS runs exactly the commands it did; Windows uses PowerShell 5.1 (toasts, `Set-Clipboard`, System.Speech, user32 for idle time and the front window, DPAPI for secrets); Linux uses `xdg-open`, `notify-send`, `wl-copy`/`xclip`.
+- **Mac-only tools are left out elsewhere**, not offered and then failed: AppleScript, Calendar/Reminders/Notes/Contacts, iMessage, Shortcuts, screen/mouse/keyboard control, Kai's desktop, audio routing and Bluetooth. The prompt's "Terminal first" section names the commands that exist on the OS it's running on.
+- **Windows shells get the same safety rules.** Claude Code on Windows runs commands through a `PowerShell` tool (or Git Bash). Every check that looked at `Bash` now covers `PowerShell` too, and the rules know Windows: wiping a drive, the profile or Windows itself is refused (`Remove-Item -Recurse C:\`, `rd /s /q C:\`, `format`, `diskpart`, `vssadmin delete shadows`…); a recursive delete of Documents/Desktop/Downloads/Developer/.ssh waits for his yes; `powershell -Command "…"` and `cmd /c "…"` are read for what they run; `start`/`Start-Process`/`SendKeys` count as grabbing the screen in background tasks.
+- **Windows installer** (`windows/install.ps1`): Node check, build, `~/.jarvis`, Claude sign-in, `jarvis`/`kai` commands on PATH, and scheduled tasks for the engine (at sign-in, restarted if it exits) and the three routines. Self-repairs apply and roll back on Windows too (`windows/self-update.ps1`).
+- npm, vercel and the other `.cmd` CLIs start on Windows (`cross-spawn`); dev servers stop with their whole process tree (`taskkill /T`); paths, PATH and the Claude transcript folder name are built per OS. Node 22+ (the test runner's globs and `--permission` need it).
+- `src/test/platform.test.ts`: every Windows script well-formed and fed only through environment variables, the Windows safety rules, and the whole engine loading with the platform set to `win32`.
+
 ### What changed on Nov 22, 2026
 
 Memory that comes to mind instead of being looked up (`src/recall.ts`, `src/filing.ts`, `src/mind.ts`, `kai mind`).
