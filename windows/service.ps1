@@ -27,13 +27,13 @@ switch ($Action) {
   'install' {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Root\windows\run-engine.ps1`""
-    $action = New-ScheduledTaskAction -Execute $ps -Argument $arg -WorkingDirectory $Root
+    $taskAction = New-ScheduledTaskAction -Execute $ps -Argument $arg -WorkingDirectory $Root
     $me = "$env:USERDOMAIN\$env:USERNAME"
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
       -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
+    Register-ScheduledTask -TaskName $TaskName -Action $taskAction -Trigger $trigger -Settings $settings -Principal $principal `
       -Description 'Runs the Kai assistant engine (http://localhost:4141).' -Force | Out-Null
     Write-Host "  Registered the '$TaskName' scheduled task (starts at sign-in)."
     # Routines (mac/com.krishna.jarvis-brief/-evening/-weekly.plist): morning brief 7:00, wrap-up 21:30, weekly review
