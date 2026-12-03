@@ -199,7 +199,7 @@ export function markAllowed(id: string, sentence: string): void {
 export function suggestRule(b: Pick<Blocked, "tool" | "summary" | "detail">): string {
   const day = new Date().toLocaleDateString("en-US", { timeZone: config.timezone, month: "short", day: "numeric", year: "numeric" });
   const head =
-    b.tool === "Bash"
+    b.tool === "Bash" || b.tool === "PowerShell"
       ? b.detail
           .trim()
           .split(/\s+/)

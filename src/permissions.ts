@@ -10,7 +10,7 @@
 
 import fs from "node:fs";
 import { config, paths } from "./config.js";
-import { alwaysAsk, gate, runnable, type Gate } from "./policy.js";
+import { alwaysAsk, gate, isShellTool, runnable, type Gate } from "./policy.js";
 
 export type Decision = "allow" | "ask" | "deny";
 
@@ -213,6 +213,10 @@ export function stealsFocus(command: string): boolean {
     const p = part.trim().replace(/^(sudo|nohup|exec|command)\s+/, "");
     if (/^open(\s|$)/.test(p) && !/\s-[a-zA-Z]*g/.test(p)) return true;
     if (/^osascript\b/.test(p) && grabsScreen(p)) return true;
+    // Windows: start / Start-Process / explorer / Invoke-Item put a window in front (unless it's started hidden), and
+    // SendKeys types into whatever has focus.
+    if (/^(start|start-process|saps|explorer(\.exe)?|invoke-item|ii)(\s|$)/i.test(p) && !/-windowstyle\s+hidden\b/i.test(p)) return true;
+    if (/\bsendkeys\b|\bSetForegroundWindow\b|\bAppActivate\b/i.test(p)) return true;
   }
   return false;
 }
@@ -234,10 +238,40 @@ const CATASTROPHIC: RegExp[] = [
   /\bkillall\s+(WindowServer|loginwindow)\b/,
   /\bdefaults\s+(write|delete)\s+com\.apple\.security/i,
   /\bcsrutil\b|\bspctl\s+--master-disable/i,
+  // Windows: wiping or repartitioning a disk, the boot configuration, every restore point, the machine's registry
+  /(^|[;&|\n]\s*)format(\.com)?\s+[a-z]:/i,
+  /\b(Format-Volume|Clear-Disk|Initialize-Disk|Remove-Partition)\b|(^|[;&|\n]\s*)diskpart\b/i,
+  /\bbcdedit\b[^|;&\n]*\s\/(delete|deletevalue|set)\b/i,
+  /\bvssadmin\b[^|;&\n]*\bdelete\s+shadows\b|\bwbadmin\b[^|;&\n]*\bdelete\b/i,
+  /\breg(\.exe)?\s+delete\s+(HKLM|HKEY_LOCAL_MACHINE)\b/i,
+  /\bcipher(\.exe)?\s+\/w\b/i,
+  /\b(taskkill|Stop-Process)\b[^|;&\n]*\b(csrss|wininit|winlogon|lsass|smss)\b/i,
 ];
+
+/**
+ * Windows: a recursive delete of a whole drive, the user's profile or Windows itself. Read on the command as written
+ * (quotes kept), since PowerShell paths are usually quoted: `Remove-Item -Recurse -Force "C:\"`.
+ */
+const WIN_DELETE = /(^|[;&|\n({]\s*|\s-(?:c|command)\s+["']?|\s\/[ck]\s+["']?)(Remove-Item|ri|rm|rmdir|rd|del|erase)\s[^;&|\n]*/gi;
+const WIN_RECURSIVE = /\s(-r[a-z]*|-fr|\/s)(\s|$)/i;
+const WIN_ROOT = /\s["']?([a-z]:[\\/]?|[a-z]:[\\/](Windows|Users|Program Files( \(x86\))?)[\\/]?|\$env:(USERPROFILE|SystemRoot|windir|SystemDrive|HOMEDRIVE)[\\/]?|%(USERPROFILE|SystemRoot|windir|SystemDrive)%[\\/]?|\$HOME[\\/]?|~[\\/]?)(\*(\.\*)?)?["']?(?=\s|$)/i;
+export function wipesWindows(command: string): boolean {
+  for (const m of command.matchAll(WIN_DELETE)) {
+    const seg = m[0] + " ";
+    if (WIN_RECURSIVE.test(seg) && WIN_ROOT.test(seg)) return true;
+  }
+  return false;
+}
 
 /** Things the local brain should confirm first (auto mode handles these for the Claude brain). */
 const RISKY_BASH: RegExp[] = [
+  // Windows equivalents
+  /(^|[;&|]\s*)(Remove-Item|ri|rd|rmdir|del|erase)\s/i,
+  /(^|[;&|]\s*)(Stop-Process|spps|taskkill)\s/i,
+  /\b(Restart-Computer|Stop-Computer)\b|(^|[;&|]\s*)shutdown(\.exe)?\s+\/[srp]\b/i,
+  /\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^;&]*\|\s*(iex|Invoke-Expression)\b/i,
+  /\bSet-ExecutionPolicy\b|\breg(\.exe)?\s+(add|delete)\b|\b(Remove-ItemProperty|Set-ItemProperty)\b[^;&|]*HKLM:/i,
+  /\b(winget|choco|scoop)\s+(uninstall|remove)\b/i,
   /(^|[;&|]\s*)sudo\s/,
   /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/, // download | shell
   /(^|[;&|]\s*)(rm|rmdir|unlink|shred|srm)\s/,
@@ -258,7 +292,7 @@ const RISKY_BASH: RegExp[] = [
  */
 export function isCatastrophic(command: string): boolean {
   const bare = runnable(command);
-  return CATASTROPHIC.some((re) => re.test(bare));
+  return CATASTROPHIC.some((re) => re.test(bare)) || wipesWindows(command) || wipesWindows(bare);
 }
 
 /** What an approval question says for a gated action ("Okay to …?"). */
@@ -274,18 +308,25 @@ export function gateSummary(g: Gate, toolName: string, input: Record<string, unk
 }
 
 /** Asked at every level when there's no safety classifier to judge them. */
-const RISKY_ALWAYS: RegExp[] = [/(^|[;&|]\s*)sudo\s/, /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/, /(^|[;&|]\s*)(shutdown|reboot|halt)\b/];
+const RISKY_ALWAYS: RegExp[] = [
+  /(^|[;&|]\s*)sudo\s/,
+  /\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|)sh\b/,
+  /(^|[;&|]\s*)(shutdown|reboot|halt)\b/,
+  /\b(Restart-Computer|Stop-Computer)\b/i,
+  /\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^;&]*\|\s*(iex|Invoke-Expression)\b/i,
+  /(^|[;&|]\s*)(runas|Start-Process\b[^;&|]*-Verb\s+RunAs)\b/i,
+];
 
 /**
  * The stand-in for the safety classifier (local brain, or auto mode unavailable). What needs his yes at his level
  * asks; at "careful" so does anything hard to undo; the rest runs.
  */
 export function smartDecide(toolName: string, input: Record<string, unknown>, level = config.autonomy): Decision {
-  if (toolName === "Bash" && isCatastrophic(String(input.command ?? ""))) return "deny";
+  if (isShellTool(toolName) && isCatastrophic(String(input.command ?? ""))) return "deny";
   if (alwaysAsk(level).includes(toolName) || gate(toolName, input, { level })) return "ask";
   if (toolName === "NotebookEdit") return "deny";
   const careful = level === "careful";
-  if (toolName === "Bash") {
+  if (isShellTool(toolName)) {
     const cmd = String(input.command ?? "");
     if (isCatastrophic(cmd)) return "deny";
     if ((careful ? RISKY_BASH : RISKY_ALWAYS).some((re) => re.test(cmd))) return "ask";
@@ -319,13 +360,13 @@ export function rememberedRules(): string[] {
 export function ruleFor(toolName: string, input: Record<string, unknown>): string | null {
   // Never a standing rule for what must be asked each time: money, deleting data, a question meant for him.
   if (ALWAYS_ASK.includes(toolName) || toolName === "AskUserQuestion" || gate(toolName, input)) return null;
-  if (toolName === "Bash") {
+  if (isShellTool(toolName)) {
     const words = String(input.command ?? "").trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) return null;
     const head = ["git", "npm", "pnpm", "yarn", "brew", "docker", "gh", "python", "python3", "node", "npx", "uv", "launchctl"].includes(words[0]) && words[1]
       ? `${words[0]} ${words[1]}`
       : words[0];
-    return `Bash(${head} *)`;
+    return `${toolName}(${head} *)`;
   }
   return toolName;
 }
@@ -387,6 +428,7 @@ export function summarize(toolName: string, input: Record<string, unknown>): str
   }
   switch (toolName) {
     case "Bash":
+    case "PowerShell":
       return input.description ? lowerFirst(dePath(clip(input.description, 120))).replace(/[.]$/, "") : "run a Terminal command";
     case "Write":
       return `save ${base(input.file_path) || "a file"}`;
@@ -435,6 +477,7 @@ export function summarize(toolName: string, input: Record<string, unknown>): str
 export function detail(toolName: string, input: Record<string, unknown>): string {
   switch (toolName) {
     case "Bash":
+    case "PowerShell":
       return clip(input.command, 2000);
     case "Write":
     case "Edit":
@@ -459,6 +502,7 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
   const t = toolName.replace(/^mcp__[^_]+__/, "");
   switch (t) {
     case "Bash":
+    case "PowerShell":
       return input.description ? `${dePath(clip(input.description, 60)).replace(/[.]$/, "")}…` : "Working in Terminal…";
     case "Read":
       return `Reading ${base(input.file_path) || "a file"}…`;

@@ -33,6 +33,15 @@ const firstWord = (segment: string) =>
  * (a file being written, a Python script), and quoted strings that aren't handed to a shell on this Mac. What's left
  * is what actually runs here, so a word like "sudo" inside a file's contents or inside a container doesn't count.
  */
+/**
+ * Claude Code's shell tools. Bash everywhere; PowerShell on Windows (the only shell when Git Bash isn't installed) and
+ * wherever pwsh is on PATH. Both take tool_input.command, and every check on shell commands covers both: matching Bash
+ * alone would leave PowerShell unchecked.
+ */
+export const SHELL_TOOLS = ["Bash", "PowerShell"] as const;
+export const SHELL_TOOL_MATCHER = "^(Bash|PowerShell)$";
+export const isShellTool = (name: string): boolean => name === "Bash" || name === "PowerShell";
+
 export function runnable(command: string): string {
   // Heredocs: keep the body only when a shell on this Mac reads it.
   let s = command.replace(/(^|\n)([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\3([^\n]*)\n([\s\S]*?)\n[ \t]*\4(?=\n|$)/g, (_m, lead: string, before: string, _q: string, _word: string, after: string, body: string) => {
@@ -57,7 +66,12 @@ export function runnable(command: string): string {
       }
       const inner = s.slice(i + 1, j);
       const before = out.slice(segStart);
-      const shell = /(?:^|\s)(?:ba|z|)sh\s+(?:-[a-z]+\s+)*-[a-z]*c\s*$/.test(before) || /(?:^|\s)eval\s*$/.test(before);
+      const shell =
+        /(?:^|\s)(?:ba|z|)sh\s+(?:-[a-z]+\s+)*-[a-z]*c\s*$/.test(before) ||
+        /(?:^|\s)eval\s*$/.test(before) ||
+        /(?:^|\s)(?:pwsh|powershell)(?:\.exe)?\s+(?:-[a-z]+\s+)*-(?:c|command)\s*$/i.test(before) ||
+        /(?:^|\s)(?:Invoke-Expression|iex)\s*$/i.test(before) ||
+        /(?:^|\s)cmd(?:\.exe)?\s+(?:\/[a-z]\s+)*\/[ck]\s*$/i.test(before);
       out += shell && !REMOTE.test(firstWord(before)) ? ` ${inner} ` : '""';
       i = j;
       continue;
@@ -115,6 +129,7 @@ const KEEPSAKE_DIRS = ["Documents", "Desktop", "Downloads", "Pictures", "Movies"
 
 /** A path he'd miss: under one of his real folders, and not one of Kai's scratch copies or a build folder. */
 function precious(target: string, cwd?: string): boolean {
+  if (process.platform === "win32") return preciousWindows(target, cwd, HOME, [paths.workspace, paths.worktrees, os.tmpdir()]);
   let p = target.replace(/^["']|["']$/g, "").replace(/\/?\*+$/, "");
   p = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME);
   if (/[$`]/.test(p)) return false; // a path only known at run time: the safety check judges those
@@ -128,6 +143,32 @@ function precious(target: string, cwd?: string): boolean {
   if (/\/(node_modules|\.next|dist|build|out|coverage|\.turbo|\.cache|__pycache__|\.venv|venv|target|DerivedData|\.build)(\/|$)/.test(p)) return false;
   return KEEPSAKE_DIRS.some((d) => p === path.join(HOME, d) || p.startsWith(`${path.join(HOME, d)}/`)) || p.startsWith(`${HOME}/.jarvis`) || p === `${HOME}/.ssh` || p.startsWith(`${HOME}/.ssh/`);
 }
+
+/**
+ * The same judgment for a Windows path (C:\Users\him\Documents, $env:USERPROFILE\Desktop, ~\Downloads). Case doesn't
+ * matter on Windows, and either slash works. scratch: Kai's workspace, its task copies, then the temp folder.
+ */
+export function preciousWindows(target: string, cwd: string | undefined, home: string, scratch: string[]): boolean {
+  const w = path.win32;
+  let p = target.replace(/^["']|["']$/g, "").replace(/[\\/]?\*+(\.\*)?$/, "");
+  p = p.replace(/^(~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
+  if (/[$`%]/.test(p)) return false; // only known at run time: the safety check judges those
+  if (/^[a-z]:[\\/]?$/i.test(p)) return true; // a whole drive
+  if (!/^[a-z]:[\\/]/i.test(p)) return false; // relative (inside where the task works) or a network share
+  const norm = (x: string) => w.normalize(x).replace(/[\\/]+$/, "").toLowerCase();
+  const under = (x: string, r: string) => x === r || x.startsWith(`${r}\\`);
+  p = norm(p);
+  const h = norm(home);
+  if (p === h || /^[a-z]:\\(users|windows|program files( \(x86\))?|programdata)$/.test(p)) return true;
+  for (const s of scratch) if (s && under(p, norm(s))) return false;
+  if (cwd && under(p, norm(cwd)) && scratch.slice(0, 2).some((s) => s && under(norm(cwd), norm(s)))) return false;
+  if (/\\(node_modules|\.next|dist|build|out|coverage|\.turbo|\.cache|__pycache__|\.venv|venv|target|obj|bin\\(debug|release))(\\|$)/.test(p)) return false;
+  const keep = ["documents", "desktop", "downloads", "pictures", "videos", "music", "developer", "onedrive", ".jarvis", ".ssh"];
+  return keep.some((d) => under(p, `${h}\\${d}`));
+}
+
+/** Split a command line into words, keeping quoted paths whole (PowerShell paths with spaces are always quoted). */
+const shellWords = (seg: string): string[] => (seg.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ""));
 
 /** Does this shell command delete data he'd want to be asked about? */
 export function deletesData(command: string, cwd?: string): string | null {
@@ -145,10 +186,26 @@ export function deletesData(command: string, cwd?: string): string | null {
       const hit = words.slice(1).find((w) => !w.startsWith("-") && precious(w, cwd));
       if (hit) return `delete ${hit.replace(HOME, "~")} and everything in it`;
     }
+    if (/^(remove-item|ri|rd|rmdir|del|erase)$/i.test(words[0] ?? "") && words.some((w) => /^-r[a-z]*$/i.test(w) || /^\/s$/i.test(w))) {
+      // Windows (PowerShell or cmd). The target is read from the command as written: it's nearly always quoted.
+      const hit = winTarget(cmd, cwd);
+      if (hit) return `delete ${hit} and everything in it`;
+    }
     if (words[0] === "find" && /\s(-delete\b|-exec\s+rm\b)/.test(seg)) {
       const root = words.slice(1).find((w) => !w.startsWith("-"));
       if (root && precious(root, cwd)) return `delete files under ${root.replace(HOME, "~")}`;
     }
+  }
+  return null;
+}
+
+/** The precious folder a Windows recursive delete in this command would take, if any. */
+function winTarget(cmd: string, cwd?: string): string | null {
+  for (const seg of cmd.split(/&&|\|\||;|\||\n/)) {
+    const words = shellWords(seg.trim());
+    if (!/^(remove-item|ri|rm|rd|rmdir|del|erase)$/i.test(words[0] ?? "")) continue;
+    const hit = words.slice(1).find((w) => !w.startsWith("-") && !/^\/[a-z]$/i.test(w) && precious(w, cwd));
+    if (hit) return hit;
   }
   return null;
 }
@@ -178,7 +235,7 @@ export type GateContext = {
  */
 export function gate(tool: string, input: Record<string, unknown>, ctx: GateContext = {}): Gate | null {
   const level = ctx.level ?? config.autonomy;
-  if (tool === "Bash") {
+  if (isShellTool(tool)) {
     const cmd = String(input.command ?? "");
     const money = movesMoney(cmd);
     if (money) return { kind: "money", why: money };
