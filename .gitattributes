@@ -1,0 +1,11 @@
+# Same files on every OS: LF in the repo. Windows-only scripts check out with CRLF (cmd.exe needs it for .cmd);
+# shell scripts must stay LF even on a Windows checkout, or bash can't run them.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.png binary
+*.ttf binary
+*.onnx binary

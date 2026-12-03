@@ -40,10 +40,10 @@ if ! command -v node >/dev/null 2>&1; then
   [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
 fi
 NODE="$(command -v node || true)"
-[ -n "$NODE" ] || { echo "Node.js 20+ is required. Install it with: brew install node"; exit 1; }
+[ -n "$NODE" ] || { echo "Node.js 22+ is required. Install it with: brew install node"; exit 1; }
 NODE="$(cd "$(dirname "$NODE")" && pwd -P)/node"
 MAJOR="$("$NODE" -p 'process.versions.node.split(".")[0]')"
-[ "$MAJOR" -ge 20 ] || { echo "Node $("$NODE" -v) is too old (need 20+). With nvm: nvm install 22 && nvm alias default 22"; exit 1; }
+[ "$MAJOR" -ge 22 ] || { echo "Node $("$NODE" -v) is too old (need 22+). With nvm: nvm install 22 && nvm alias default 22"; exit 1; }
 NODEDIR="$(dirname "$NODE")"
 NPM="$NODEDIR/npm"
 [ -x "$NPM" ] || NPM="$(command -v npm)"
