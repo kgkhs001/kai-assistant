@@ -124,11 +124,14 @@ namespace KaiTalk
             lock (gate)
             {
                 if (engine != null) return "";
+                string stage = "finding a recognizer";
                 try
                 {
                     System.Speech.Recognition.RecognizerInfo info = Pick();
                     if (info == null) return "no speech recognizer is installed";
+                    stage = "starting " + info.Culture.Name + " recognizer";
                     System.Speech.Recognition.SpeechRecognitionEngine e = new System.Speech.Recognition.SpeechRecognitionEngine(info);
+                    stage = "loading dictation";
                     e.LoadGrammar(new System.Speech.Recognition.DictationGrammar());
                     e.InitialSilenceTimeout = TimeSpan.Zero;   // we decide when to stop
                     e.BabbleTimeout = TimeSpan.Zero;
@@ -160,6 +163,7 @@ namespace KaiTalk
                         listening = false;
                         done = true;
                     };
+                    stage = "opening the microphone";
                     e.SetInputToDefaultAudioDevice();
                     engine = e;
                     Culture = info.Culture.Name;
@@ -168,9 +172,34 @@ namespace KaiTalk
                 catch (Exception ex)
                 {
                     engine = null;
-                    return ex.Message;
+                    return stage + ": " + ex.Message;
                 }
             }
+        }
+
+        /// Dictation of a WAV file (for the self-test, which has no microphone). The text, or "error: ...".
+        public static string RecognizeFile(string wav)
+        {
+            string stage = "finding a recognizer";
+            try
+            {
+                System.Speech.Recognition.RecognizerInfo info = Pick();
+                if (info == null) return "error: no speech recognizer is installed";
+                stage = "starting the recognizer";
+                using (System.Speech.Recognition.SpeechRecognitionEngine e = new System.Speech.Recognition.SpeechRecognitionEngine(info))
+                {
+                    stage = "loading dictation";
+                    e.LoadGrammar(new System.Speech.Recognition.DictationGrammar());
+                    stage = "reading the file";
+                    e.SetInputToWaveFile(wav);
+                    stage = "recognizing";
+                    StringBuilder all = new StringBuilder();
+                    System.Speech.Recognition.RecognitionResult r;
+                    while ((r = e.Recognize()) != null) { if (all.Length > 0) all.Append(' '); all.Append(r.Text); }
+                    return all.ToString();
+                }
+            }
+            catch (Exception ex) { return "error: " + stage + ": " + ex.Message; }
         }
 
         /// Starts listening. "" = listening; anything else is why not (no mic, no recognizer).

@@ -395,10 +395,11 @@ function Answer-Approval([string]$answer, [string]$spoken) {
   if ($answer -eq 'no') { Set-State 'thinking' 'Not doing that…' } else { Set-State 'thinking' 'Working…' }
 }
 
-function On-ChatEvent([string]$name, [string]$json) {
+# (Not $name: PowerShell names aren't case-sensitive, and $Name is the assistant's name.)
+function On-ChatEvent([string]$evName, [string]$json) {
   $o = $null
   try { $o = $json | ConvertFrom-Json } catch { return }
-  switch ($name) {
+  switch ($evName) {
     'text' {
       $d = [string]$o.delta
       $S.Streamed += $d
@@ -551,7 +552,11 @@ if ($SelfTest) {
   $s2 = New-Object System.Speech.Synthesis.SpeechSynthesizer
   try { $s2.SetOutputToWaveFile($wav); $s2.Speak('Testing the Windows voice.'); $s2.SetOutputToNull() } catch { Write-Host "INFO  speech synthesis: $($_.Exception.Message)" }
   $s2.Dispose()
-  if ($voices.Count -gt 0) { Check 'speech synthesis' ((Test-Path $wav) -and (Get-Item $wav).Length -gt 4000) '' }
+  if ($voices.Count -gt 0) {
+    Check 'speech synthesis' ((Test-Path $wav) -and (Get-Item $wav).Length -gt 4000) ''
+    # Speech to text without a microphone: the recognizer listens to the voice we just recorded.
+    Write-Host "INFO  offline recognizer on a recording: [$([KaiTalk.Listener]::RecognizeFile($wav))]"
+  }
   if ($env:KAI_TALK_SELFTEST_URL) {
     $S.Stt = 'off'
     Send-Prompt 'hello'
@@ -569,6 +574,7 @@ if ($SelfTest) {
     Check 'session kept' ($S.SessionId -eq 'selftest-session') "[$($S.SessionId)]"
     Check 'final reply shown' ($ui.Reply.Text -match 'All done') "[$($ui.Reply.Text)]"
     Check 'state after the turn' ($S.State -eq 'speaking') "[$($S.State)]"
+    Check 'the status shows the name, not an event' ($ui.Status.Text -eq $Name) "[$($ui.Status.Text)]"
     # The engine going away is reported, not a crash.
     $Base = 'http://127.0.0.1:9'
     Send-Prompt 'anyone there?'
