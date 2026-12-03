@@ -195,7 +195,14 @@ namespace KaiTalk
                     stage = "recognizing";
                     StringBuilder all = new StringBuilder();
                     System.Speech.Recognition.RecognitionResult r;
-                    while ((r = e.Recognize()) != null) { if (all.Length > 0) all.Append(' '); all.Append(r.Text); }
+                    while (true)
+                    {
+                        // At the end of the file Recognize() returns null or throws "no audio input"; either way, done.
+                        try { r = e.Recognize(); } catch (InvalidOperationException) { if (all.Length > 0) break; throw; }
+                        if (r == null) break;
+                        if (all.Length > 0) all.Append(' ');
+                        all.Append(r.Text);
+                    }
                     return all.ToString();
                 }
             }
