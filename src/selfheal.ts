@@ -18,6 +18,7 @@ import { alert } from "./alerts.js";
 import { isBusy } from "./brain.js";
 import { cleanupCopies } from "./cleanup.js";
 import { config, log, paths } from "./config.js";
+import { runCmd } from "./platform.js";
 import { findProject } from "./projects.js";
 import { onChecks, type Check } from "./monitors.js";
 import { presence } from "./presence.js";
@@ -159,7 +160,7 @@ export async function testAndJudge(r: Repair, t: Task): Promise<void> {
     const head = await git(t.repo, ["rev-parse", "HEAD"]);
     if (head !== t.base) await git(t.cwd, ["rebase", head]);
     if (t.repo && t.cwd) await ownDeps(t.repo, t.cwd);
-    await run("npm", ["test"], { cwd: t.cwd, timeout: 8 * 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, JARVIS_HOME: scratch, JARVIS_ALERTS: "off" } });
+    await runCmd("npm", ["test"], { cwd: t.cwd, timeout: 8 * 60_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, JARVIS_HOME: scratch, JARVIS_ALERTS: "off" } });
     fs.rmSync(scratch, { recursive: true, force: true });
   } catch (e) {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -204,9 +205,14 @@ export async function applyRepair(id: string): Promise<string> {
     throw new Error("It doesn't merge cleanly.");
   }
   update(r.id, { status: "applying" });
-  const script = path.join(r.repo, "mac", "self-update.sh");
   const logFile = fs.openSync(path.join(paths.logs, "self-update.log"), "a");
-  spawn("/bin/bash", [script, prev, r.id, RESULT_FILE(), String(config.port)], { cwd: r.repo, detached: true, stdio: ["ignore", logFile, logFile] }).unref();
+  if (process.platform === "win32") {
+    const script = path.join(r.repo, "windows", "self-update.ps1");
+    spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, prev, r.id, RESULT_FILE(), String(config.port)], { cwd: r.repo, detached: true, windowsHide: true, stdio: ["ignore", logFile, logFile] }).unref();
+  } else {
+    const script = path.join(r.repo, "mac", "self-update.sh");
+    spawn("/bin/bash", [script, prev, r.id, RESULT_FILE(), String(config.port)], { cwd: r.repo, detached: true, stdio: ["ignore", logFile, logFile] }).unref();
+  }
   log("self-repair applying", r.title, `from ${prev.slice(0, 8)}`);
   return "Applying. I'll restart, and roll back on my own if it doesn't come up healthy.";
 }
@@ -266,11 +272,11 @@ async function knownFix(c: Check): Promise<string | null> {
     const r = await cleanupCopies();
     return `cleaned up: ${r.removed.length} copies removed, ${r.stripped.length} stripped, ${(r.freedKb / 1024 / 1024).toFixed(1)} GB freed`;
   }
-  if (c.id === "system.hands" && c.level === "bad") {
+  if (c.id === "system.hands" && c.level === "bad" && process.platform === "darwin") {
     await run("launchctl", ["kickstart", `gui/${process.getuid?.()}/com.krishna.jarvis-voice`], { timeout: 15_000 });
     return "restarted the voice app";
   }
-  if (c.id === "system.routines" && /morning brief/.test(c.summary)) {
+  if (c.id === "system.routines" && /morning brief/.test(c.summary) && process.platform === "darwin") {
     await run("launchctl", ["kickstart", `gui/${process.getuid?.()}/com.krishna.jarvis-brief`], { timeout: 15_000 });
     return "ran the morning brief";
   }

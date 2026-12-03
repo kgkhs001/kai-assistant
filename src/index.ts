@@ -2,7 +2,7 @@
 // jarvis — command line entry point.
 //   jarvis                 chat in the terminal
 //   jarvis "question"      one answer, then exit
-//   jarvis serve           run the web app (and Telegram if configured); launchd runs this at login
+//   jarvis serve           run the web app (and Telegram if configured); launchd (macOS) or a scheduled task (Windows) runs this at login
 //   jarvis brief           morning brief now; jarvis routine evening|weekly for the wrap-up and the weekly review
 //   jarvis projects [scan] your code projects (from ~/.jarvis/projects.json and a scan of ~/Developer)
 //   jarvis status          check Ollama, models, keys, services
@@ -65,6 +65,9 @@ import { startServer } from "./server.js";
 import { clearSession, currentSession, touchSession } from "./sessions.js";
 import { startTelegram } from "./telegram.js";
 import { prewarmTts, synthesize, ttsEnabled, ttsInstalled, VOICE_LIST } from "./tts.js";
+import { fileURLToPath } from "node:url";
+import * as platform from "./platform.js";
+import { clipboardWrite, isMac, isWindows, openThing, playAudio, speak, spawnCmd } from "./platform.js";
 
 const [, , cmd = "", ...rest] = process.argv;
 const arg = rest.join(" ").trim();
@@ -89,12 +92,8 @@ async function mailCmd(args: string[]): Promise<void> {
   3. "Client Secret" tab → copy the Client ID and Client Secret.
 `);
   try {
-    await new Promise<void>((res) => {
-      const p = spawn("/usr/bin/pbcopy");
-      p.on("close", () => res());
-      p.stdin.end(mail.ZOHO_SCOPES);
-    });
-    spawn("/usr/bin/open", [`https://api-console.zoho.${a.dc}/`], { stdio: "ignore", detached: true }).unref();
+    await clipboardWrite(mail.ZOHO_SCOPES);
+    await openThing(`https://api-console.zoho.${a.dc}/`);
   } catch {
     /* the URL and scope are printed above */
   }
@@ -109,7 +108,7 @@ async function mailCmd(args: string[]): Promise<void> {
   try {
     const id = await mail.connectZoho(a, clientId, clientSecret, code);
     const latest = await mail.listMail(a, { limit: 3 });
-    console.log(`Connected ${a.address} (Zoho account ${id}). Saved in the Keychain as "${mail.KEYCHAIN_SERVICE}". Latest:`);
+    console.log(`Connected ${a.address} (Zoho account ${id}). Saved in the ${isMac ? "Keychain" : "secret store"} as "${mail.KEYCHAIN_SERVICE}". Latest:`);
     console.log(mail.listText(a, latest, "Inbox"));
   } catch (e) {
     console.log(`Not connected: ${e instanceof Error ? e.message : String(e)}`);
@@ -126,7 +125,8 @@ async function asCmd(args: string[]): Promise<void> {
     return;
   }
   const env = await companyEnv(c);
-  const child = spawn(command, cmdArgs, { stdio: "inherit", env: { ...process.env, ...env } });
+  // spawnCmd: on Windows most CLIs (vercel, supabase, npm) are .cmd files, which plain spawn can't start.
+  const child = spawnCmd(command, cmdArgs, { stdio: "inherit", env: { ...process.env, ...env } });
   await new Promise<void>((resolve) => {
     child.on("error", (e) => {
       console.error(e.message);
@@ -285,7 +285,7 @@ async function main(): Promise<void> {
     case "memory":
       return memoryCmd(rest[0] ?? "list", rest.slice(1).join(" "));
     case "open":
-      execFile("open", [`http://localhost:${config.port}`]);
+      await openThing(`http://localhost:${config.port}`);
       return;
     case "rename":
       return renameCmd(arg);
@@ -382,10 +382,23 @@ function setEnv(key: string, value: string): void {
   fs.writeFileSync(paths.envFile, env, { mode: 0o600 });
 }
 
-function restartEngine(): Promise<void> {
+/** The repo this engine runs from (dist/index.js → ..). */
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The installer for this OS, for messages that send him to it. */
+const INSTALLER = isWindows ? "windows\\install.ps1" : "mac/install.sh";
+
+/** Restart the engine the way this OS runs it: launchd on macOS, the scheduled task on Windows. Resolves false if it couldn't. */
+function restartEngine(): Promise<boolean> {
   return new Promise((resolve) => {
-    if (process.platform !== "darwin") return resolve();
-    execFile("launchctl", ["kickstart", "-k", `gui/${process.getuid?.() ?? 501}/com.krishna.jarvis`], () => resolve());
+    if (isMac) {
+      execFile("launchctl", ["kickstart", "-k", `gui/${process.getuid?.() ?? 501}/com.krishna.jarvis`], (err) => resolve(!err));
+    } else if (isWindows) {
+      const script = path.join(ROOT, "windows", "service.ps1");
+      execFile("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "restart"], { windowsHide: true, timeout: 60_000 }, (err) => resolve(!err));
+    } else {
+      resolve(false); // Linux: run it under your own supervisor (systemd --user); see SETUP.md
+    }
   });
 }
 
@@ -411,13 +424,17 @@ async function renameCmd(raw: string): Promise<void> {
   setEnv("JARVIS_NAME", pretty);
   const lower = pretty.toLowerCase();
   const launcher = path.join(paths.bin, "jarvis");
-  if (lower !== "jarvis" && fs.existsSync(launcher)) {
+  if (lower !== "jarvis" && isWindows && fs.existsSync(`${launcher}.cmd`)) {
+    // No symlinks without admin rights on Windows: the launcher is a small .cmd, so a copy does the same job.
+    const target = path.join(paths.bin, `${lower}.cmd`);
+    if (!fs.existsSync(target) || /generated by windows\\install\.ps1/.test(fs.readFileSync(target, "utf8"))) fs.copyFileSync(`${launcher}.cmd`, target);
+  } else if (lower !== "jarvis" && fs.existsSync(launcher)) {
     linkCommand(path.join(paths.bin, lower), launcher);
     if (fs.existsSync("/usr/local/bin/jarvis")) linkCommand(`/usr/local/bin/${lower}`, launcher);
   }
   await restartEngine();
   console.log(`Done: I'm ${pretty} now. Say "${pretty}, …" (the voice app picks it up in a few seconds).`);
-  console.log(`Wake words: ${wakeWords(pretty).join(", ")}. The app and Quick Actions take the new name the next time you run mac/install.sh.`);
+  console.log(`Wake words: ${wakeWords(pretty).join(", ")}. ${isMac ? " The app and Quick Actions take the new name the next time you run mac/install.sh." : ""}`);
 }
 
 async function devicesCmd(): Promise<void> {
@@ -442,7 +459,7 @@ async function devicesCmd(): Promise<void> {
 
 async function voiceCmd(which: string): Promise<void> {
   if (!which) {
-    console.log(`Voice: ${ttsEnabled() ? config.tts.voice : "macOS system voice"}${!ttsInstalled() ? "  (neural voice not installed: re-run mac/install.sh)" : ""}\n`);
+    console.log(`Voice: ${ttsEnabled() ? config.tts.voice : "the system voice"}${!ttsInstalled() ? `  (neural voice not installed${isMac ? ": re-run mac/install.sh" : ""})` : ""}\n`);
     for (const v of VOICE_LIST) console.log(`  ${v.id === config.tts.voice ? "›" : " "} ${v.id.padEnd(11)} ${v.label}`);
     console.log(`\nSwitch:  jarvis voice am_michael      Hear it:  jarvis say "hello"      Built-in macOS voice:  jarvis voice system`);
     return;
@@ -465,7 +482,7 @@ async function voiceCmd(which: string): Promise<void> {
 
 async function sayCmd(text: string, voice?: string): Promise<void> {
   if (!ttsInstalled()) {
-    execFile("say", [text]);
+    await speak(text).catch((e) => console.log(`Couldn't speak: ${e instanceof Error ? e.message : String(e)}`));
     return;
   }
   let wav: Buffer;
@@ -484,7 +501,7 @@ async function sayCmd(text: string, voice?: string): Promise<void> {
   }
   const file = path.join(os.tmpdir(), `jarvis-say-${Date.now()}.wav`);
   fs.writeFileSync(file, wav);
-  await new Promise<void>((resolve) => execFile("afplay", [file], () => resolve()));
+  await playAudio(file).catch(() => {});
   fs.rm(file, { force: true }, () => {});
   process.exit(0);
 }
@@ -523,11 +540,7 @@ async function brainCmd(args: string[]): Promise<void> {
       console.log(`Model ${config.localBrainModel} isn't in Ollama yet. Create it with:\n  ollama create ${config.localBrainModel} -f mac/Modelfile.local`);
     }
   }
-  if (process.platform === "darwin") {
-    execFile("launchctl", ["kickstart", "-k", `gui/${process.getuid?.() ?? 501}/com.krishna.jarvis`], (err) =>
-      console.log(err ? "Restart to apply: jarvis restart" : "Restarted."),
-    );
-  }
+  console.log((await restartEngine()) ? "Restarted." : "Restart to apply: jarvis restart");
 }
 
 /** Model names an Anthropic/OpenAI-compatible server offers (null if it can't be reached). */
@@ -642,7 +655,7 @@ async function loginCmd(sub: string): Promise<void> {
     return console.log(`${config.name} now uses the API key (billed per use). Back to your subscription: jarvis login`);
   }
   const bin = engineBinary();
-  if (!bin) return console.log("Couldn't find the Claude engine. Run mac/install.sh first.");
+  if (!bin) return console.log(`Couldn't find the Claude engine. Run ${INSTALLER} first (or npm install).`);
   let st = await authStatus(bin);
   if (sub === "status") {
     console.log(onSubscription(st) ? `Signed in to Claude${describe(st)}.` : "Not signed in with a Claude subscription. Run: jarvis login");
@@ -734,16 +747,17 @@ async function status(): Promise<void> {
   for (const m of [config.ollama.embedModel, config.ollama.ocrModel, config.ollama.localModel]) {
     line(has(m), `model ${m}`, has(m) ? "" : `ollama pull ${m}`);
   }
-  line(ttsEnabled(), "Voice", ttsInstalled() ? (config.tts.engine === "kokoro" ? `${config.tts.voice} (Kokoro, on this Mac)` : "macOS system voice (jarvis voice bm_george for the natural one)") : "macOS system voice — re-run mac/install.sh for the natural voice");
+  line(ttsEnabled(), "Voice", ttsInstalled() ? (config.tts.engine === "kokoro" ? `${config.tts.voice} (Kokoro, on this ${platform.machineWord()})` : "the system voice (jarvis voice bm_george for the natural one)") : isMac ? "macOS system voice — re-run mac/install.sh for the natural voice" : "the system voice");
   line(canvas.enabled, "Canvas", canvas.enabled ? config.canvas.baseUrl : "optional: CANVAS_TOKEN");
   line(Boolean(config.telegram.token), "Telegram", config.telegram.token ? (config.telegram.chatId ? "chat id set" : "waiting for TELEGRAM_CHAT_ID") : "optional");
-  line(fs.existsSync(`${paths.bin}/jarvis-calendar`), "Calendar helper", fs.existsSync(`${paths.bin}/jarvis-calendar`) ? "EventKit" : "AppleScript fallback");
+  if (isMac) line(fs.existsSync(`${paths.bin}/jarvis-calendar`), "Calendar helper", fs.existsSync(`${paths.bin}/jarvis-calendar`) ? "EventKit" : "AppleScript fallback");
+  else line(null, "macOS-only features", "voice app, screen control, AppleScript, Calendar/Reminders/Notes, iMessage: not on this system");
   try {
     const res = await fetch(`http://127.0.0.1:${config.port}/api/status`, { signal: AbortSignal.timeout(4000) });
     const st = (await res.json()) as { hands?: { running: boolean; accessibility?: boolean; screenRecording?: boolean }; permissionModeInEffect?: string | null };
     line(res.ok, "Engine", `http://localhost:${config.port}`);
     const h = st.hands ?? { running: false };
-    line(h.running, `${config.name}.app (eyes and hands)`, h.running ? "" : `not running: open ~/Applications/${config.name}.app`);
+    if (isMac) line(h.running, `${config.name}.app (eyes and hands)`, h.running ? "" : `not running: open ~/Applications/${config.name}.app`);
     if (h.running) {
       line(Boolean(h.accessibility), "Accessibility", h.accessibility ? "mouse, keyboard, app controls" : `System Settings → Privacy & Security → Accessibility → turn on ${config.name}`);
       line(Boolean(h.screenRecording), "Screen Recording", h.screenRecording ? "can see the screen" : `System Settings → Privacy & Security → Screen & System Audio Recording → turn on ${config.name}`);

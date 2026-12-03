@@ -6,6 +6,7 @@
 // anything longer than a quick step goes to a background task, and it doesn't take over the mouse.
 
 import { execFile } from "node:child_process";
+import { isWindows, windowsPresence } from "./platform.js";
 import os from "node:os";
 
 export type Presence = {
@@ -39,7 +40,9 @@ export async function presence(): Promise<Presence> {
   if (cache && Date.now() - cache.at < 3000) return cache.value;
   const unknown: Presence = { known: false, idleSec: -1, app: "", active: false, working: false, inCall: false };
   // Tests set this: what the Mac's real idle time says must not decide whether a test task waits or parks.
-  if (!isMac || process.env.JARVIS_PRESENCE === "off") return unknown;
+  if (process.env.JARVIS_PRESENCE === "off") return unknown;
+  if (isWindows) return windowsPresenceNow(unknown);
+  if (!isMac) return unknown;
   const [io, front, zoom] = await Promise.all([
     sh("ioreg", ["-c", "IOHIDSystem", "-d", "4", "-r"]),
     sh("lsappinfo", ["front"]),
@@ -66,6 +69,32 @@ export async function presence(): Promise<Presence> {
   cache = { at: Date.now(), value };
   return value;
 }
+
+/** Windows: GetLastInputInfo and the foreground window (one PowerShell run; held 15 s because starting it isn't free). */
+async function windowsPresenceNow(unknown: Presence): Promise<Presence> {
+  if (cache && Date.now() - cache.at < 15_000) return cache.value;
+  let value = unknown;
+  try {
+    const w = await windowsPresence();
+    const app = w.app.replace(/\.exe$/i, "");
+    const active = w.idleSec >= 0 && w.idleSec < 120;
+    value = {
+      known: w.idleSec >= 0 || Boolean(app),
+      idleSec: w.idleSec,
+      app,
+      active,
+      working: active && (WORK_APPS.test(app) || WIN_WORK_APPS.test(app) || !app),
+      inCall: CALL_APPS.test(app) || /^(zoom( meetings| workplace)?|ms-teams|teams)$/i.test(app),
+    };
+  } catch {
+    /* PowerShell didn't answer: unknown, which counts as "not at the keyboard" nowhere */
+  }
+  cache = { at: Date.now(), value };
+  return value;
+}
+
+/** What the same apps call themselves on Windows (process names and file descriptions). */
+const WIN_WORK_APPS = /^(code|cursor|devenv|windowsterminal|windows terminal|powershell|pwsh|cmd|windows command processor|winword|excel|powerpnt|msedge|chrome|firefox|brave|explorer|windows explorer|notepad|notepad\+\+|idea64|pycharm64|webstorm64|datagrip64|rider64|slack|discord|figma|postman|docker desktop|github desktop|obsidian|notion)$/i;
 
 function ago(sec: number): string {
   if (sec < 60) return `${sec}s ago`;

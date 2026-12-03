@@ -6,12 +6,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config, paths } from "./config.js";
+import { claudeProjectDirName } from "./platform.js";
 import { errorSignatures } from "./monitors.js";
 import { allTasks } from "./tasks.js";
 
 /** Where the engine keeps its transcripts for conversations run from the workspace folder. */
 export function transcriptDir(workspace = paths.workspace): string {
-  return path.join(os.homedir(), ".claude", "projects", workspace.replace(/[/.]/g, "-"));
+  // Every character that isn't a letter or digit becomes "-" (C:\Users\k\.jarvis\workspace → C--Users-k--jarvis-workspace).
+  return path.join(os.homedir(), ".claude", "projects", claudeProjectDirName(workspace));
 }
 
 export type Exchange = { at: string; said: string; replied: string };

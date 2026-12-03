@@ -155,7 +155,8 @@ export async function tv(input: { action: "status" | "key" | "launch" | "search"
 
 function dnsSd(type: string, waitMs = 2500): Promise<string[]> {
   return new Promise((resolve) => {
-    const child = execFile("dns-sd", ["-B", type, "local."], { timeout: waitMs + 1000 }, () => {});
+    const child = execFile("dns-sd", ["-B", type, "local."], { timeout: waitMs + 1000, windowsHide: true }, () => {});
+    child.on("error", () => resolve([])); // not installed (Linux, Windows without Bonjour): the SSDP part of the scan still runs
     let out = "";
     child.stdout?.on("data", (d) => (out += String(d)));
     setTimeout(() => {

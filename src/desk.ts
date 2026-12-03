@@ -16,13 +16,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { config, log, paths } from "./config.js";
+import { browserCandidates } from "./platform.js";
 
-const BROWSERS = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-];
+/** Chrome, Chromium, Brave or Edge, wherever this OS keeps them (platform.ts). */
+const BROWSERS = browserCandidates();
 
 export function browserPath(): string | null {
   const set = process.env.JARVIS_DESK_BROWSER;

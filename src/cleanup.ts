@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { log, paths } from "./config.js";
+import { dirSizeKb, runCmd } from "./platform.js";
 import { allTasks } from "./tasks.js";
 
 const run = promisify(execFile);
@@ -22,8 +23,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
 
 async function sizeKb(p: string): Promise<number> {
   try {
-    const { stdout } = await run("du", ["-sk", p], { timeout: 120_000 });
-    return Number(stdout.split(/\s+/)[0]) || 0;
+    return await dirSizeKb(p, 120_000);
   } catch {
     return 0;
   }

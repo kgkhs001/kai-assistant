@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "version": "1.4.0",
-  "description": "Krishna's personal assistant: a Claude brain, private local memory, and hands on the Mac.",
+  "description": "A personal chief-of-staff assistant: a Claude brain, private local memory, and hands on your computer (macOS, Windows, Linux).",
   "type": "module",
   "private": true,
   "bin": {
@@ -12,18 +12,22 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\"",
     "serve": "node dist/index.js serve",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "install:mac": "bash mac/install.sh",
+    "install:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File windows/install.ps1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.283",
     "@modelcontextprotocol/sdk": "^1.30.1",
+    "cross-spawn": "^7.1.2",
     "playwright-core": "^1.65.1",
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.3",
     "typescript": "^7.0.2"
   }

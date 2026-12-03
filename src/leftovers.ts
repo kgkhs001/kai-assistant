@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { log, paths } from "./config.js";
 
 const run = promisify(execFile);
+const LSOF = fs.existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : "lsof";
 const HOUR = 3600_000;
 
 export type Proc = { pid: number; tty: string; startedMs: number; command: string; cwd: string };
@@ -97,10 +98,12 @@ function eachFile(out: string, onFile: (pid: number, fields: Record<string, stri
 
 /** Everything running as him, with where it runs. Empty if the system tools don't answer. */
 async function processes(now: number): Promise<Proc[]> {
+  // Windows has neither ps nor lsof, and no cheap way to see another process's working folder: nothing is stopped there.
+  if (process.platform === "win32") return [];
   const [ps, cwds] = await Promise.all([
-    run("/bin/ps", ["-axo", "pid=,tty=,etime=,command="], { maxBuffer: 16 << 20 }).then((r) => r.stdout, () => ""),
+    run("ps", ["-axo", "pid=,tty=,etime=,command="], { maxBuffer: 16 << 20 }).then((r) => r.stdout, () => ""),
     // lsof exits 1 when some process can't be read; what it did print is still good.
-    run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn"], { maxBuffer: 16 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? ""),
+    run(LSOF, ["-a", "-d", "cwd", "-Fpn"], { maxBuffer: 16 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? ""),
   ]);
   const cwd = new Map<number, string>();
   eachFile(cwds, (pid, f) => {
@@ -118,7 +121,8 @@ async function processes(now: number): Promise<Proc[]> {
 }
 
 async function sockets(): Promise<Sock[]> {
-  const raw = await run("/usr/sbin/lsof", ["-nP", "-iTCP", "-FpnT"], { maxBuffer: 16 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? "");
+  if (process.platform === "win32") return [];
+  const raw = await run(LSOF, ["-nP", "-iTCP", "-FpnT"], { maxBuffer: 16 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? "");
   const out: Sock[] = [];
   eachFile(raw, (pid, f) => {
     const name = f.n?.[0] ?? "";

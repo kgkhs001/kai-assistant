@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { config, log, paths } from "./config.js";
+import { chromeUserDataDir } from "./platform.js";
 import { browserPath, desktopBrands, desktopUserAgent, isRisky, NeedsYes } from "./desk.js";
 
 export type Step = {
@@ -356,7 +357,7 @@ export class Pw {
       if (!/^(wss?|https?):\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(given)) throw new Error("Attach only reaches a Chrome on this Mac (127.0.0.1).");
       return given;
     }
-    const dir = process.env.JARVIS_PW_CHROME_DIR || path.join(os.homedir(), "Library", "Application Support", "Google", "Chrome");
+    const dir = process.env.JARVIS_PW_CHROME_DIR || chromeUserDataDir();
     try {
       const [port, wsPath] = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").trim().split("\n");
       if (/^\d+$/.test(port) && wsPath) return `ws://127.0.0.1:${port}${wsPath}`;

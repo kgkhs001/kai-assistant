@@ -1,6 +1,8 @@
 // Hands on the Mac: Calendar, Reminders, Notes, notifications, speech, clipboard, screenshots.
 // Calendar/Reminders use a small compiled EventKit helper when present (handles recurring events),
-// and fall back to AppleScript otherwise.
+// and fall back to AppleScript otherwise. Calendar, Reminders and Notes are macOS-only (their tools are left out
+// elsewhere: platform.ts MAC_ONLY_TOOLS); notifications, speech, the clipboard, screenshots, opening things and the
+// frontmost window go through platform.ts on Windows and Linux.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -9,9 +11,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { paths } from "./config.js";
 import { applescript } from "./control.js";
+import * as os_ from "./platform.js";
 
 const run = promisify(execFile);
-export const isMac = process.platform === "darwin";
+export const isMac = os_.isMac;
 
 const HELPER = path.join(paths.bin, "jarvis-calendar");
 
@@ -163,7 +166,7 @@ end tell`);
 }
 
 export async function notify(title: string, body: string, subtitle?: string): Promise<void> {
-  if (!isMac) return;
+  if (!isMac) return os_.notify(title, body, subtitle);
   await osascript(
     `display notification ${asq(body)} with title ${asq(title)}${subtitle ? ` subtitle ${asq(subtitle)}` : ""}`,
     10_000,
@@ -171,18 +174,18 @@ export async function notify(title: string, body: string, subtitle?: string): Pr
 }
 
 export async function say(text: string): Promise<void> {
-  if (!isMac) return;
+  if (!isMac) return os_.speak(text);
   await run("say", [text.slice(0, 2000)], { timeout: 120_000 });
 }
 
 export async function clipboardRead(): Promise<string> {
-  if (!isMac) return "";
+  if (!isMac) return os_.clipboardRead();
   const { stdout } = await run("pbpaste", [], { maxBuffer: 4 * 1024 * 1024 });
   return stdout;
 }
 
 export async function clipboardWrite(text: string): Promise<void> {
-  if (!isMac) return;
+  if (!isMac) return os_.clipboardWrite(text);
   await new Promise<void>((resolve, reject) => {
     const p = execFile("pbcopy", [], (err) => (err ? reject(err) : resolve()));
     p.stdin?.end(text);
@@ -190,6 +193,10 @@ export async function clipboardWrite(text: string): Promise<void> {
 }
 
 export async function frontmostApp(): Promise<{ app: string; window: string }> {
+  if (os_.isWindows) {
+    const p = await os_.windowsPresence();
+    return { app: p.app, window: p.window };
+  }
   if (!isMac) return { app: "", window: "" };
   const out = await osascript(`tell application "System Events"
   set p to first application process whose frontmost is true
@@ -205,18 +212,14 @@ return appName & tab & winName`, 10_000);
 }
 
 export async function screenshot(): Promise<string> {
-  if (!isMac) throw new Error("Screenshots are only available on macOS.");
   fs.mkdirSync(paths.workspace, { recursive: true });
   const file = path.join(paths.workspace, `screenshot-${Date.now()}.png`);
-  await run("screencapture", ["-x", "-t", "png", file], { timeout: 15_000 });
+  await os_.screenshotTo(file);
   return file;
 }
 
 export async function openTarget(target: string, app?: string): Promise<string> {
-  if (!isMac) throw new Error("open is only available on macOS.");
-  const args = app ? ["-a", app] : [];
-  if (target) args.push(target);
-  await run("open", args, { timeout: 15_000 });
+  await os_.openThing(target || undefined, app);
   return `Opened ${app ? app + " " : ""}${target}`;
 }
 

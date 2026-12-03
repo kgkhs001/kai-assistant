@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { config, paths } from "./config.js";
+import { isMac, secretStore } from "./platform.js";
 
 const run = promisify(execFile);
 
@@ -51,7 +52,8 @@ const keychain: SecretStore = {
   },
 };
 
-let secrets: SecretStore = keychain;
+// macOS: the Keychain. Windows: sealed with DPAPI in ~/.jarvis/secrets. Linux: the keyring (secret-tool) or a 0600 file.
+let secrets: SecretStore = isMac ? keychain : secretStore(KEYCHAIN_SERVICE, path.join(paths.home, "secrets"));
 let fetchFn: typeof fetch = (...a) => fetch(...a);
 
 export function _setMailSeams(s: { secrets?: SecretStore; fetch?: typeof fetch }): void {

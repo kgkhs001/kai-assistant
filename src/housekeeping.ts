@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { allParked } from "./away.js";
 import { cleanupCopies, judgeCopy } from "./cleanup.js";
 import { log, paths } from "./config.js";
+import { dirSizeKb, trashDir } from "./platform.js";
 import { staleTools } from "./forge.js";
 import { transcriptDir } from "./learn.js";
 import { memory, type MemoryStore } from "./memory.js";
@@ -75,8 +76,7 @@ export function inside(root: string, p: string): boolean {
 
 async function sizeKb(p: string): Promise<number> {
   try {
-    const { stdout } = await run("du", ["-sk", p], { timeout: 120_000 });
-    return Number(stdout.split(/\s+/)[0]) || 0;
+    return await dirSizeKb(p, 120_000);
   } catch {
     return 0;
   }
@@ -254,7 +254,7 @@ async function tidyTranscripts(o: TidyOptions & { dryRun: boolean; now: number }
 
 async function tidyWorkspace(o: TidyOptions & { dryRun: boolean; now: number }): Promise<TidyPart> {
   const root = o.workspace ?? paths.workspace;
-  const trash = o.trashDir ?? path.join(os.homedir(), ".Trash");
+  const trash = o.trashDir ?? trashDir(os.homedir(), paths.home);
   const away = { archiveDir: o.archiveDir ?? paths.archive, trashDir: trash, now: o.now };
   let archived = 0;
   const archivedNames: string[] = [];
@@ -444,7 +444,7 @@ function tidyLogs(o: TidyOptions & { dryRun: boolean }): TidyPart {
 function tidyRecords(o: TidyOptions & { dryRun: boolean; now: number }): TidyPart {
   const home = o.home ?? paths.home;
   const briefs = o.briefsDir ?? paths.briefs;
-  const trash = o.trashDir ?? path.join(os.homedir(), ".Trash");
+  const trash = o.trashDir ?? trashDir(os.homedir(), paths.home);
   const did: string[] = [];
   let kb = 0;
   let old = 0;

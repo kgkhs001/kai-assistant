@@ -9,6 +9,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { gate } from "./policy.js";
+import { isMac, machineWord } from "./platform.js";
 import { config } from "./config.js";
 import { fitness, SESSIONS } from "./fitness.js";
 import { JOB_STATUSES, jobs } from "./jobs.js";
@@ -37,14 +38,45 @@ const KINDS: Record<string, string[]> = {
   presentation: [".pptx", ".ppt", ".key"],
   image: [".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp"],
 };
-const NOISE = /\/(Library|node_modules|\.git|\.Trash|\.next|dist|build|archive|\.cache)\//;
+const NOISE = /[\\/](Library|AppData|node_modules|\.git|\.Trash|\.next|dist|build|archive|\.cache)[\\/]/;
+
+/**
+ * Without Spotlight (Windows, Linux): walk his folders for names that contain every word of the query. Bounded in time
+ * and size, newest first after sorting, so it answers in a few seconds even on a big disk.
+ */
+export function walkFind(root: string, query: string, o: { maxMs?: number; maxHits?: number; maxDepth?: number } = {}): string[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const until = Date.now() + (o.maxMs ?? 8000);
+  const hits: string[] = [];
+  const stack: [string, number][] = [[root, 0]];
+  while (stack.length && Date.now() < until && hits.length < (o.maxHits ?? 200)) {
+    const [dir, depth] = stack.pop() as [string, number];
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (NOISE.test(full + path.sep)) continue;
+      const name = e.name.toLowerCase();
+      if (words.every((w) => name.includes(w))) hits.push(full);
+      if (e.isDirectory() && depth < (o.maxDepth ?? 8)) stack.push([full, depth + 1]);
+    }
+  }
+  return hits;
+}
 
 /** Spotlight: names first, then contents. */
 export async function findFiles(query: string, kind = "any", folder?: string, limit = 12): Promise<string> {
   const home = os.homedir();
-  const where = folder ? folder.replace(/^~(?=$|\/)/, home) : home;
+  const where = folder ? folder.replace(/^~(?=$|[\\/])/, home) : home;
   const exts = KINDS[kind];
   const search = async (args: string[]) => {
+    if (!isMac) return args[0] === "-name" ? walkFind(where, query) : []; // no Spotlight: names only
     try {
       const { stdout } = await run("mdfind", ["-onlyin", where, ...args], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
       return stdout.split("\n").filter(Boolean);
@@ -65,7 +97,7 @@ export async function findFiles(query: string, kind = "any", folder?: string, li
     .map((p) => ({ p, m: fs.statSync(p, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
     .sort((a, b) => b.m - a.m)
     .slice(0, limit);
-  if (!rows.length) return `Nothing on this Mac matches "${query}".`;
+  if (!rows.length) return `Nothing on this ${machineWord()} matches "${query}".`;
   return rows.map(({ p, m }) => `${tildify(p)}  (${m ? new Date(m).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "?"})`).join("\n");
 }
 

@@ -8,11 +8,12 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { config, log, paths } from "./config.js";
+import { venvPython } from "./platform.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.join(here, "..", "mac", "tts_worker.py");
 export const ttsDir = path.join(paths.home, "tts");
-const PYTHON = path.join(ttsDir, "venv", "bin", "python");
+const PYTHON = venvPython(path.join(ttsDir, "venv"));
 const MODEL = path.join(ttsDir, "kokoro-v1.0.onnx");
 const VOICES = path.join(ttsDir, "voices-v1.0.bin");
 

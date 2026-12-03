@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { config } from "./config.js";
+import { ollamaCandidates } from "./platform.js";
 
 const base = () => config.ollama.host;
 
@@ -68,9 +69,9 @@ export async function ensureOllama(waitMs = 8000): Promise<boolean> {
     if (process.platform === "darwin" && fs.existsSync("/Applications/Ollama.app")) {
       spawn("/usr/bin/open", ["-gj", "-a", "Ollama"], { stdio: "ignore", detached: true }).unref();
     } else {
-      const bin = ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "/usr/bin/ollama"].find((b) => fs.existsSync(b));
+      const bin = ollamaCandidates().find((b) => fs.existsSync(b));
       if (!bin) return false;
-      spawn(bin, ["serve"], { stdio: "ignore", detached: true }).unref();
+      spawn(bin, ["serve"], { stdio: "ignore", detached: true, windowsHide: true }).unref();
     }
   } catch {
     return false;

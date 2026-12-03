@@ -19,6 +19,7 @@ import { companies } from "./companies.js";
 import { config, log, paths } from "./config.js";
 import { controlStatus } from "./control.js";
 import { calendarEvents } from "./mac.js";
+import { dirSizeKb, diskSpaceGb, isMac } from "./platform.js";
 import { moneyReport, moneyText } from "./money.js";
 import { gitInfo, listProjects } from "./projects.js";
 import { allTasks } from "./tasks.js";
@@ -199,6 +200,7 @@ export const MONITORS: Monitor[] = [
     id: "hands",
     everyMin: 5,
     run: async () => {
+      if (!isMac) return []; // the voice app is macOS-only
       const h = (await controlStatus()) as { running?: boolean; accessibility?: boolean; screenRecording?: boolean };
       if (!h.running) return [{ id: "system.hands", group: "system", title: "Voice app", level: "bad", summary: "Not running" }];
       const off = [!h.accessibility && "Accessibility", !h.screenRecording && "Screen Recording"].filter(Boolean);
@@ -209,6 +211,7 @@ export const MONITORS: Monitor[] = [
     id: "calendar",
     everyMin: 60,
     run: async () => {
+      if (!isMac) return []; // Calendar is read through macOS
       try {
         const ev = await calendarEvents(1);
         return [{ id: "system.calendar", group: "system", title: "Calendar", level: "ok", summary: `${ev.length} event${ev.length === 1 ? "" : "s"} today` }];
@@ -221,9 +224,8 @@ export const MONITORS: Monitor[] = [
     id: "disk",
     everyMin: 180,
     run: async () => {
-      const { stdout } = await run("df", ["-k", paths.home], { timeout: 10_000 });
-      const free = Number(stdout.trim().split("\n").pop()?.split(/\s+/)[3] ?? 0) / 1024 / 1024;
-      const du = await run("du", ["-sk", paths.worktrees], { timeout: 180_000 }).then((r) => Number(r.stdout.split(/\s+/)[0]) / 1024 / 1024, () => 0);
+      const free = diskSpaceGb(paths.home).freeGb;
+      const du = fs.existsSync(paths.worktrees) ? await dirSizeKb(paths.worktrees, 180_000).then((kb) => kb / 1024 / 1024, () => 0) : 0;
       const level: Level = free < 15 ? "bad" : free < 40 || du > 15 ? "warn" : "ok";
       return [{ id: "system.disk", group: "system", title: "Disk", level, summary: `${free.toFixed(0)} GB free, task copies ${du.toFixed(0)} GB` }];
     },

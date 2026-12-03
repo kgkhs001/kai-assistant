@@ -9,12 +9,14 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { envFileKeys, log, paths } from "./config.js";
 import { applescript } from "./control.js";
+import { fileURLToPath } from "node:url";
+import { isWindows, killTree, openThing, psq, runCmd, spawnCmd, toolPath, which, windowsConsole } from "./platform.js";
 
 const run = promisify(execFile);
 const HOME = os.homedir();
 
-export const expandHome = (p: string): string => p.replace(/^~(?=$|\/)/, HOME);
-export const tildify = (p: string): string => (p === HOME || p.startsWith(HOME + "/") ? "~" + p.slice(HOME.length) : p);
+export const expandHome = (p: string): string => p.replace(/^~(?=$|[\\/])/, HOME);
+export const tildify = (p: string): string => (p === HOME || p.startsWith(HOME + "/") || p.startsWith(HOME + path.sep) ? "~" + p.slice(HOME.length) : p);
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 export type Project = {
@@ -271,14 +273,24 @@ function appInstalled(app: string): boolean {
 export function editorApp(): string | null {
   const want = process.env.JARVIS_EDITOR?.trim();
   if (want) return want;
+  // Windows: the editors' own command-line launchers (code, cursor…) are how they open a folder.
+  if (isWindows) return ["code", "cursor", "windsurf", "zed"].find((c) => which(c)) ?? null;
   return ["Visual Studio Code", "Cursor", "Zed", "Windsurf"].find(appInstalled) ?? null;
 }
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const asq = (s: string) => '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 
-/** Run a command in a new Terminal window (his shell, his PATH and SSH keys), as Kairo. */
-export async function inTerminal(command: string): Promise<void> {
+/**
+ * Run a command in a new Terminal window (his shell, his PATH and SSH keys), as Kairo. `command` is POSIX shell for
+ * macOS; on Windows pass `windows`, the same thing as PowerShell (it opens in a new PowerShell window).
+ */
+export async function inTerminal(command: string, windows?: { script: string; vars?: Record<string, string> }): Promise<void> {
+  if (isWindows) {
+    if (!windows) throw new Error("No Windows version of this command.");
+    await windowsConsole(windows.script, windows.vars);
+    return;
+  }
   await applescript(`tell application "Terminal"
   activate
   do script ${asq(command)}
@@ -290,17 +302,18 @@ export async function openProject(query: string, what: "editor" | "terminal" | "
   const done: string[] = [];
   if (what === "editor" || what === "all") {
     const app = editorApp();
-    await run("open", app ? ["-a", app, p.path] : [p.path], { timeout: 15_000 });
-    done.push(app ? `in ${app}` : "in Finder");
+    if (isWindows && app) spawnCmd(app, [p.path], { stdio: "ignore", detached: true }).unref();
+    else await openThing(p.path, app ?? undefined);
+    done.push(app ? `in ${app}` : isWindows ? "in Explorer" : "in Finder");
   }
   if (what === "terminal" || what === "all") {
-    await inTerminal(`cd ${shq(p.path)}`);
+    await inTerminal(`cd ${shq(p.path)}`, { script: `Set-Location -LiteralPath ${psq(p.path)}` });
     done.push("a Terminal there");
   }
   if (what === "browser" || what === "all") {
     const url = devServer(p.key)?.url ?? p.prod ?? p.url;
     if (url) {
-      await run("open", [url], { timeout: 15_000 });
+      await openThing(url);
       done.push(url.includes("localhost") ? "the local site" : "the live site");
     }
   }
@@ -354,7 +367,8 @@ export function projectEnv(): NodeJS.ProcessEnv {
     if (envFileKeys.has(k) || /^(ANTHROPIC_|CLAUDE|JARVIS_|CCR_|TELEGRAM_|CANVAS_|OLLAMA_)/.test(k)) continue;
     env[k] = v;
   }
-  env.PATH = [...new Set([...(process.env.PATH ?? "").split(":"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])].filter(Boolean).join(":");
+  env.PATH = toolPath(process.env.PATH ?? env.Path ?? "");
+  if (isWindows) delete env.Path; // Windows env names ignore case: keep one PATH, or the child sees two
   env.FORCE_COLOR = "0";
   env.NO_COLOR = "1";
   return env;
@@ -376,7 +390,7 @@ export async function runScript(query: string, script: string, openBrowser = tru
   const pm = packageManager(p.path);
   if (BACKGROUND.test(script)) return startServer(p, script, pm, openBrowser);
   try {
-    const { stdout, stderr } = await run(pm, ["run", script], { cwd: p.path, env: projectEnv(), timeout: 15 * 60_000, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout, stderr } = await runCmd(pm, ["run", script], { cwd: p.path, env: projectEnv(), timeout: 15 * 60_000, maxBuffer: 32 * 1024 * 1024 });
     return `${p.name}: ${script} passed.\n${tail(stdout + "\n" + stderr, 15)}`;
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
@@ -388,13 +402,13 @@ export async function runScript(query: string, script: string, openBrowser = tru
 async function startServer(p: Project & { path: string }, script: string, pm: string, openBrowser: boolean): Promise<string> {
   const existing = devServer(p.key);
   if (existing) {
-    if (openBrowser && existing.url) await run("open", [existing.url]).catch(() => {});
+    if (openBrowser && existing.url) await openThing(existing.url).catch(() => {});
     return `${p.name}'s ${existing.script} server is already running${existing.url ? " at " + existing.url : ""}.`;
   }
   fs.mkdirSync(paths.logs, { recursive: true });
   const logFile = path.join(paths.logs, `dev-${p.key}.log`);
   const out = fs.openSync(logFile, "w");
-  const child = spawn(pm, ["run", script], { cwd: p.path, env: projectEnv(), detached: true, stdio: ["ignore", out, out] });
+  const child = spawnCmd(pm, ["run", script], { cwd: p.path, env: projectEnv(), detached: true, stdio: ["ignore", out, out] });
   child.unref();
   fs.closeSync(out);
   if (!child.pid) throw new Error(`Couldn't start ${pm} run ${script}.`);
@@ -418,7 +432,7 @@ async function startServer(p: Project & { path: string }, script: string, pm: st
   url ??= p.url;
   servers[p.key].url = url;
   writeServers(servers);
-  if (url && openBrowser) await run("open", [url]).catch(() => {});
+  if (url && openBrowser) await openThing(url).catch(() => {});
   return `${p.name} is running${url ? " at " + url : ""} (${pm} run ${script}).`;
 }
 
@@ -431,15 +445,7 @@ export function stopServer(query: string): string {
     writeServers(servers);
     return `${p.name} has no dev server running.`;
   }
-  try {
-    process.kill(-s.pid, "SIGTERM"); // the whole process group (npm + next + workers)
-  } catch {
-    try {
-      process.kill(s.pid, "SIGTERM");
-    } catch {
-      /* already gone */
-    }
-  }
+  killTree(s.pid); // the whole process group (npm + next + workers); taskkill /T on Windows
   delete servers[p.key];
   writeServers(servers);
   return `Stopped ${p.name}'s ${s.script} server.`;
@@ -467,7 +473,16 @@ export async function deployProject(query: string, waitMs = 10 * 60_000): Promis
   fs.writeFileSync(logFile, "");
   const marker = "KAIRO-DEPLOY-EXIT";
   // zsh keeps the pipeline's statuses in $pipestatus, bash in $PIPESTATUS; either way it's the deploy's own exit code.
-  await inTerminal(`cd ${shq(p.path)} && (${p.deploy}) 2>&1 | tee ${shq(logFile)}; echo "${marker} \${pipestatus[1]:-\${PIPESTATUS[0]}}" >> ${shq(logFile)}`);
+  await inTerminal(`cd ${shq(p.path)} && (${p.deploy}) 2>&1 | tee ${shq(logFile)}; echo "${marker} \${pipestatus[1]:-\${PIPESTATUS[0]}}" >> ${shq(logFile)}`, {
+    // cmd runs the deploy (it's written for a shell); each line is shown and appended to the log as UTF-8.
+    script: [
+      `Set-Location -LiteralPath ${psq(p.path)}`,
+      `$log = ${psq(logFile)}`,
+      `& cmd.exe /d /c "$env:KAI_DEPLOY 2>&1" | ForEach-Object { $_; [System.IO.File]::AppendAllText($log, "$_\`n") }`,
+      `[System.IO.File]::AppendAllText($log, "${marker} $LASTEXITCODE\`n")`,
+    ].join("\n"),
+    vars: { KAI_DEPLOY: p.deploy },
+  });
   log("deploy", p.key, p.deploy);
   const t0 = Date.now();
   while (Date.now() - t0 < waitMs) {
@@ -488,13 +503,17 @@ export async function deployProject(query: string, waitMs = 10 * 60_000): Promis
 /** Find his Claude Code: his own install first (his login shell's PATH), else the one that ships with Kairo. */
 async function claudeCommand(): Promise<string> {
   try {
+    if (isWindows) {
+      if (which("claude")) return "claude";
+      throw new Error("not on PATH");
+    }
     const { stdout } = await run("/bin/zsh", ["-lc", "command -v claude"], { timeout: 10_000 });
     if (stdout.trim()) return "claude";
   } catch {
     /* not on his PATH */
   }
-  const bundled = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "node_modules", "@anthropic-ai", `claude-agent-sdk-${process.platform}-${process.arch}`, "claude");
-  return fs.existsSync(bundled) ? shq(bundled) : "claude";
+  const bundled = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "@anthropic-ai", `claude-agent-sdk-${process.platform}-${process.arch}`, isWindows ? "claude.exe" : "claude");
+  return fs.existsSync(bundled) ? (isWindows ? `& ${psq(bundled)}` : shq(bundled)) : "claude";
 }
 
 /** Hand a coding job to Claude Code in the project, in a Terminal window he can watch and steer. */
@@ -505,6 +524,8 @@ export async function codeTask(query: string, task: string, plan = false): Promi
   const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${p.key}.md`);
   fs.writeFileSync(file, task.trim() + "\n");
   const claude = await claudeCommand();
-  await inTerminal(`cd ${shq(p.path)} && ${claude}${plan ? " --permission-mode plan" : ""} "$(cat ${shq(file)})"`);
+  await inTerminal(`cd ${shq(p.path)} && ${claude}${plan ? " --permission-mode plan" : ""} "$(cat ${shq(file)})"`, {
+    script: `Set-Location -LiteralPath ${psq(p.path)}\n${claude}${plan ? " --permission-mode plan" : ""} (Get-Content -Raw -LiteralPath ${psq(file)})`,
+  });
   return `Claude Code is on it in ${p.name}${plan ? " (planning first)" : ""}, in a Terminal window.`;
 }

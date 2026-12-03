@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { config, paths } from "./config.js";
+import { clipboardRead, clipboardWrite, isMac, openThing as osOpen } from "./platform.js";
 
 const run = promisify(execFile);
 const TOKEN_FILE = path.join(paths.home, "jarvis.control-token");
@@ -15,6 +16,7 @@ const TOKEN_FILE = path.join(paths.home, "jarvis.control-token");
 export class ControlUnavailable extends Error {}
 
 export async function control<T = Record<string, unknown>>(action: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<T> {
+  if (!isMac) throw new ControlUnavailable(`Driving the screen, mouse and keyboard needs ${config.name}.app, which is macOS-only. On this computer, use the terminal, your own browser (desk_*, pw_run) or an API instead.`);
   let token = "";
   try {
     token = fs.readFileSync(TOKEN_FILE, "utf8").trim();
@@ -44,6 +46,7 @@ export async function applescript(script: string, language: "applescript" | "jav
     return String(r.output ?? "");
   } catch (e) {
     if (!(e instanceof ControlUnavailable)) throw e;
+    if (!isMac) throw new Error("AppleScript is macOS-only. Use the shell (PowerShell on Windows) instead.");
     const args = language === "javascript" ? ["-l", "JavaScript", "-e", script] : ["-e", script];
     const { stdout } = await run("osascript", args, { timeout: timeoutSec * 1000, maxBuffer: 4 * 1024 * 1024 });
     return stdout.trim();
@@ -78,21 +81,14 @@ export async function typeText(text: string): Promise<void> {
   // Long text: paste it (much faster than typing), then put the clipboard back.
   let saved: string | null = null;
   try {
-    saved = (await run("pbpaste", [], { maxBuffer: 16 * 1024 * 1024 })).stdout;
+    saved = await clipboardRead();
   } catch {
     /* clipboard held something that isn't text */
   }
-  await pbcopy(text);
+  await clipboardWrite(text);
   await control("key", { keys: "cmd+v" });
   await new Promise((r) => setTimeout(r, 400));
-  if (saved !== null) await pbcopy(saved).catch(() => {});
-}
-
-function pbcopy(text: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const p = execFile("pbcopy", [], (err) => (err ? reject(err) : resolve()));
-    p.stdin?.end(text);
-  });
+  if (saved !== null) await clipboardWrite(saved).catch(() => {});
 }
 export async function pressKeys(keys: string): Promise<void> {
   await control("key", { keys });
@@ -121,9 +117,7 @@ export async function openThing(target?: string, app?: string): Promise<string> 
     await control("open", { target, app });
   } catch (e) {
     if (!(e instanceof ControlUnavailable)) throw e;
-    const args = app ? ["-a", app] : [];
-    if (target) args.push(target);
-    await run("open", args, { timeout: 15_000 });
+    await osOpen(target, app);
   }
   return `Opened ${[app, target].filter(Boolean).join(" ")}`;
 }

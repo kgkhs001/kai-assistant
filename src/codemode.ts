@@ -164,7 +164,7 @@ function hasSeatbelt(): boolean {
   } catch {
     seatbelt = false;
   }
-  if (!seatbelt) log("code mode: no macOS sandbox here; scripts run with node --permission only");
+  if (!seatbelt) log("code mode: no macOS sandbox here; scripts run with node --permission only (no files, no child processes, no keys; the vm context has no fetch)");
   return seatbelt;
 }
 
@@ -200,7 +200,9 @@ export function runScript(code: string, o: ScriptOptions): Promise<ScriptResult>
   const nodeArgs = [permission, "--max-old-space-size=160", "--disable-warning=ExperimentalWarning", "-e", RUNNER];
   const [cmd, args] = hasSeatbelt() ? ["/usr/bin/sandbox-exec", ["-p", SEATBELT, process.execPath, ...nodeArgs]] : [process.execPath, nodeArgs];
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env: {} });
+    // No keys reach the script. Windows needs SystemRoot for a process to start at all (its system DLLs); it's a path, not a secret.
+    const env: NodeJS.ProcessEnv = process.platform === "win32" ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" } : {};
+    const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env, windowsHide: true });
     let calls = 0;
     let settled = false;
     let buf = "";

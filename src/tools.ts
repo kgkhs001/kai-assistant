@@ -25,6 +25,7 @@ import { noteMade, noteSearched } from "./recall.js";
 import { localLlm, ocrDocument } from "./ocr.js";
 import { opsTools } from "./opsTools.js";
 import { gate } from "./policy.js";
+import { isMac, toolAvailable } from "./platform.js";
 import { threadTools, type ToolContext } from "./threadTools.js";
 
 const run = promisify(execFile);
@@ -166,7 +167,7 @@ export function jarvisTools(ctx: ToolContext = {}) {
     ),
     tool(
       "notify",
-      "Show a macOS notification.",
+      "Show a desktop notification.",
       { title: z.string().min(1), body: z.string(), subtitle: z.string().optional() },
       async ({ title, body, subtitle }) => guard(async () => {
         await mac.notify(title, body, subtitle);
@@ -175,7 +176,7 @@ export function jarvisTools(ctx: ToolContext = {}) {
     ),
     tool(
       "say",
-      "Speak text aloud with the Mac's voice. Keep it short.",
+      "Speak text aloud with the computer's own voice. Keep it short.",
       { text: z.string().min(1).max(600) },
       async ({ text: t }) => guard(async () => {
         await mac.say(t);
@@ -208,6 +209,13 @@ export function jarvisTools(ctx: ToolContext = {}) {
       {},
       async () => {
         try {
+          if (!isMac) {
+            // No Kai.app here: a plain picture of the screen, for looking only (clicking is macOS-only).
+            const file = await mac.screenshot();
+            const data = fs.readFileSync(file).toString("base64");
+            fs.rmSync(file, { force: true });
+            return { content: [{ type: "image", data, mimeType: "image/png" }, { type: "text", text: "The main screen." }] } as Result;
+          }
           const shot = await hands.screenshot();
           return {
             content: [
@@ -479,11 +487,12 @@ function hot<T extends { name: string; _meta?: Record<string, unknown> }>(tools:
 /** `without`: tool names (mcp__jarvis__…) left out entirely, so the model never sees them (background tasks). */
 export function createJarvisServer(without: string[] = [], ctx: ToolContext = {}) {
   const skip = new Set(without.map((n) => n.replace(/^mcp__jarvis__/, "")));
-  const direct = jarvisTools(ctx).filter((t) => !skip.has(t.name));
+  // Tools this OS can't run (AppleScript, the macOS app's hands) are left out, not offered and then failed.
+  const direct = jarvisTools(ctx).filter((t) => !skip.has(t.name) && toolAvailable(t.name));
   return createSdkMcpServer({
     name: "jarvis",
     version: "1.0.0",
-    instructions: "Krishna's personal tools: memory, local models, the Mac, Canvas, his own world (projects, work list, job hunt, training, learning), the threads of everything he's asked for, and pictures for the board. For two or more lookups at once, write one run_code script instead of calling them one by one.",
+    instructions: `${config.user}'s personal tools: memory, local models, ${isMac ? "the Mac" : "this computer"}, Canvas, his own world (projects, work list, job hunt, training, learning), the threads of everything he's asked for, and pictures for the board. For two or more lookups at once, write one run_code script instead of calling them one by one.`,
     // run_code reaches the lookups and bookkeeping among them as functions (codemode.ts).
     tools: [...direct, ...codeTools(direct, { without })],
   });
