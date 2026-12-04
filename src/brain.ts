@@ -279,6 +279,7 @@ const WAITS = [
   /\bwaiting (?:for|on) (?:the )?(?:build|ci|checks?|deploy(?:ment)?|run|pipeline|notification|result)/i,
   /\bi(?:'ll| will)\b[^.!?]{0,80}?\b(?:once|when|after|as soon as) (?:it'?s|it is|they'?re|they are|that'?s|it|they|the \w+(?: \w+)? (?:is|are|has|have|goes|go)) ?(?:green|done|finished|live|merged|deployed|complete[d]?|ready|passing|through|back|lands?|finishes|passes)\b/i,
   /\bstill (?:going|running|building|deploying|in progress)\b[^.!?]{0,80}\bi(?:'ll| will)\b/i,
+  /\b(?:back shortly|back soon|be right back|back in a (?:bit|moment|minute|few)|circling back|more (?:soon|shortly)|update (?:soon|shortly))\b/i,
 ];
 /** A task report that hands work back to him that a task could do (or ask for with one button). */
 const HANDS_BACK = [

@@ -942,6 +942,7 @@ test("a study turn puts the question and the picture on the board before a word 
     "Google Drive wasn't signed in on my end so the file stayed local — you'll need to sign that in once.",
     "The posts are drafted; it needs about 30 minutes of you pasting ready-made copy in your own browser.",
     "I need your Twilio login to finish this.",
+    "Checking the Stripe sign-in propagation before creating the live meter and prices — back shortly.",
   ])
     assert.ok(handBack(r), r);
   // Real finishes, and what genuinely is his.
