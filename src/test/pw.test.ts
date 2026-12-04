@@ -287,6 +287,19 @@ test("attaching to a running Chrome gives Kai a tab of its own, and closing leav
     const r = await pw.run([{ do: "goto", url: `${base}/results?email=x@y.z` }, { do: "expect", text: "Results for x@y.z" }], { session: "chrome" });
     assert.ok(r.ok, runText(r));
     assert.equal(((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length, before + 1);
+    // His closing Kai's tab, or Kai's tab going idle, mustn't drop the connection: another one is another "allow" question.
+    const first = await pw.session("chrome");
+    const conn = first.browser;
+    await first.page.close();
+    const again = await pw.run([{ do: "goto", url: `${base}/results?email=a@b.c` }, { do: "expect", text: "Results for a@b.c" }], { session: "chrome" });
+    assert.ok(again.ok, runText(again));
+    assert.equal((await pw.session("chrome")).browser, conn, "a closed tab reconnected instead of opening a new tab");
+    await (pw as unknown as { closeTab(s: unknown): Promise<void> }).closeTab(await pw.session("chrome"));
+    assert.ok(pw.list().some((x) => x.name === "chrome" && x.attached), "going idle dropped the connection");
+    const later = await pw.run([{ do: "goto", url: `${base}/results?email=c@d.e` }, { do: "expect", text: "Results for c@d.e" }], { session: "chrome" });
+    assert.ok(later.ok, runText(later));
+    assert.equal((await pw.session("chrome")).browser, conn);
+    assert.equal(((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length, before + 1, "only one tab of Kai's at a time");
     await pw.close("chrome");
     const res = await fetch(`http://127.0.0.1:${port}/json/version`);
     assert.ok(res.ok, "closing the session closed his Chrome");

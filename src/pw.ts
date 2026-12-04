@@ -432,10 +432,31 @@ export class Pw {
   private touch(s: Session): void {
     s.last = Date.now();
     if (s.idle) clearTimeout(s.idle);
-    // A browser nobody is using is a few hundred megabytes on an 8 GB Mac: give it back. An attached Chrome is his:
-    // only the connection and Kai's tab go.
-    s.idle = setTimeout(() => void this.close(s.name, "idle"), s.attached ? Math.max(this.idleMs, 30 * 60_000) : this.idleMs);
+    // A browser nobody is using is a few hundred megabytes on an 8 GB Mac: give it back. An attached Chrome is his, and
+    // every new connection to it is another "allow" question on his screen, so the connection stays: only Kai's idle
+    // tab closes, and the next run opens a fresh one on the same connection.
+    s.idle = s.attached ? setTimeout(() => void this.closeTab(s), Math.max(this.idleMs, 30 * 60_000)) : setTimeout(() => void this.close(s.name, "idle"), this.idleMs);
     s.idle.unref();
+  }
+
+  /** An attached session's idle tab goes; the connection to his Chrome stays for the next run. */
+  private async closeTab(s: Session): Promise<void> {
+    if (this.sessions.get(s.name) !== s) return;
+    s.idle = null;
+    await s.page.close().catch(() => {});
+    log("pw", "closed Kai's idle tab, still attached", s.name);
+  }
+
+  /** A tab of Kai's own in his Chrome, opened in the background so his screen doesn't jump to it. */
+  private async openTab(browser: Browser, context: BrowserContext): Promise<Page> {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      const waitPage = context.waitForEvent("page", { timeout: 10_000 });
+      await cdp.send("Target.createTarget", { url: "about:blank", background: true });
+      return await waitPage;
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
   }
 
   /** Popups and new tabs a click opens become the page Kai is on, the way a person would follow them. */
@@ -445,6 +466,11 @@ export class Pw {
         const opener = await p.opener().catch(() => null);
         if (s.attached && opener !== s.page) return; // his own new tabs aren't Kai's
         if (!s.attached) await this.presentAsDesktop(s.context, p);
+        // When the popup closes (a sign-in window that finishes), Kai is back on the page that opened it.
+        const back = s.page;
+        p.once("close", () => {
+          if (s.page === p && !back.isClosed()) s.page = back;
+        });
         s.page = p;
       })();
     });
@@ -495,8 +521,9 @@ export class Pw {
       this.touch(have);
       return have;
     }
+    if (have?.attached && have.browser?.isConnected()) return this.reopenTab(have);
     if (have) await this.close(name, "gone");
-    if (name === ATTACHED) throw new Error(`His Chrome isn't attached. pw_attach connects to it (he turns on remote debugging at chrome://inspect/#remote-debugging once, and Chrome asks him to allow it).`);
+    if (name === ATTACHED) throw new Error(`His Chrome isn't attached (the connection was closed, or his Chrome restarted). pw_attach connects to it from the conversation he's in, and Chrome asks him to allow it; a background task can't. Use session "main" with pw_signin for a sign-in instead.`);
     const pending = this.opening.get(name);
     if (pending) return pending;
     const p = this.launch(name).finally(() => this.opening.delete(name));
@@ -560,6 +587,7 @@ export class Pw {
       this.touch(have);
       return have;
     }
+    if (have?.browser?.isConnected()) return this.reopenTab(have);
     if (have) await this.close(ATTACHED, "reattach");
     const url = this.chromeEndpoint(endpoint);
     const { chromium } = await import("playwright-core");
@@ -570,12 +598,7 @@ export class Pw {
       await browser.close().catch(() => {});
       throw new Error("Attached, but his Chrome has no window open.");
     }
-    // A tab in the background, so his screen doesn't jump to it.
-    const cdp = await browser.newBrowserCDPSession();
-    const waitPage = context.waitForEvent("page", { timeout: 10_000 });
-    await cdp.send("Target.createTarget", { url: "about:blank", background: true });
-    const page = await waitPage;
-    await cdp.detach().catch(() => {});
+    const page = await this.openTab(browser, context);
     const s: Session = { name: ATTACHED, attached: true, context, browser, page, idle: null, last: Date.now() };
     this.follow(s);
     browser.on("disconnected", () => {
@@ -585,6 +608,20 @@ export class Pw {
     this.touch(s);
     log("pw", "attached to his Chrome");
     return s;
+  }
+
+  /** Kai's tab in his Chrome was closed (by him, or idle) but the connection is still up: a new tab, no new question. */
+  private async reopenTab(s: Session): Promise<Session> {
+    const pending = this.opening.get(s.name);
+    if (pending) return pending;
+    const p = (async () => {
+      s.page = await this.openTab(s.browser!, s.context);
+      this.touch(s);
+      log("pw", "opened a new tab in his Chrome, same connection", s.name);
+      return s;
+    })().finally(() => this.opening.delete(s.name));
+    this.opening.set(s.name, p);
+    return p;
   }
 
   async close(name?: string, why = "asked"): Promise<string[]> {
