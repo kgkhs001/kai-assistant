@@ -1,48 +1,12 @@
-// The heads-up display: a see-through layer over his whole screen (HudOverlay.swift draws ui/overlay.html in it). It
-// comes up when he talks to Kai, and stays up when he pins it ("Kai, HUD on"). This file keeps whether it's pinned
-// and reads the Mac's vital signs for it: processor, memory, battery, disk.
+// The Mac's vital signs: processor, memory (counted the way Activity Monitor does), battery, disk. The memory cleaner
+// (reaper.ts) uses them to tell when memory is tight.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { promisify } from "node:util";
-import { log, paths } from "./config.js";
 
 const run = promisify(execFile);
-const file = () => path.join(paths.home, "overlay.json");
-
-type State = { pinned: boolean; seq: number };
-let state: State | null = null;
-
-function load(): State {
-  if (state) return state;
-  try {
-    const d = JSON.parse(fs.readFileSync(file(), "utf8")) as Partial<State>;
-    state = { pinned: d.pinned === true, seq: Number(d.seq) || 0 };
-  } catch {
-    state = { pinned: false, seq: 0 };
-  }
-  return state;
-}
-
-/** Whether the HUD stays up on its own, and a number that moves on every change (the Mac app watches it). */
-export function overlayState(): State {
-  return { ...load() };
-}
-
-export function setOverlay(pinned: boolean): State {
-  const s = load();
-  s.pinned = pinned;
-  s.seq++;
-  try {
-    fs.mkdirSync(paths.home, { recursive: true });
-    fs.writeFileSync(file(), JSON.stringify(s), { mode: 0o600 });
-  } catch (e) {
-    log("overlay", `couldn't save: ${(e as Error).message}`);
-  }
-  return { ...s };
-}
 
 // ---------------------------------------------------------------- vital signs
 

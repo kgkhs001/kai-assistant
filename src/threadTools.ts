@@ -232,17 +232,6 @@ export function threadTools(ctx: ToolContext = {}) {
         }),
     ),
     tool(
-      "hud_overlay",
-      `${config.user}'s heads-up display: the see-through HUD over his whole screen (live threads, what you're doing right now, the Mac's vitals, the clock). It comes up by itself whenever he talks to you. on: true pins it up until he says otherwise ("HUD on", "keep the HUD up", "give me the heads-up display"); on: false takes it down ("HUD off", "hide the HUD"). Not the research big screen (that's hud_present / hud_open).`,
-      { on: z.boolean() },
-      async ({ on }) =>
-        guard(async () => {
-          const { setOverlay } = await import("./overlay.js");
-          setOverlay(on);
-          return on ? "The HUD is up and stays up. Say one short line at most." : "HUD down. Say one short line at most.";
-        }),
-    ),
-    tool(
       "free_memory",
       `Free memory from work that's over: headless Chrome windows no session is using, Claude agent processes whose task died, test watchers and dev servers left in finished tasks' copies, orphaned MCP servers. Only Kai's own leftovers: never his apps, his Chrome, his projects or anything a running task uses. It also runs by itself every ten minutes. "Free up memory", "my Mac is slow", "kill the dead stuff". dry_run: say what it would stop.`,
       { dry_run: z.boolean().optional() },

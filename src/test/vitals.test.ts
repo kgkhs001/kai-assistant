@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-process.env.JARVIS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-overlay-test-"));
-const { batteryFromPmset, cpuPercent, memFromVmStat, overlayState, setOverlay, sysStats } = await import("../overlay.js");
+process.env.JARVIS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-vitals-test-"));
+const { batteryFromPmset, cpuPercent, memFromVmStat, sysStats } = await import("../vitals.js");
 
-test("the HUD's vitals: battery from pmset, memory the way Activity Monitor counts it, processor share", () => {
+test("the vitals: battery from pmset, memory the way Activity Monitor counts it, processor share", () => {
   assert.deepEqual(batteryFromPmset("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t87%; discharging; 5:12 remaining present: true"), { pct: 87, charging: false });
   assert.equal(batteryFromPmset("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining")?.charging, true);
   assert.equal(batteryFromPmset("Now drawing from 'AC Power'"), null);
@@ -18,11 +18,7 @@ test("the HUD's vitals: battery from pmset, memory the way Activity Monitor coun
   assert.equal(cpuPercent({ idle: 100, total: 200 }, { idle: 125, total: 300 }), 75);
 });
 
-test("pinning the HUD is kept and counted, and the vitals read without throwing", async () => {
-  assert.equal(overlayState().pinned, false);
-  const a = setOverlay(true);
-  assert.equal(a.pinned, true);
-  assert.equal(setOverlay(false).seq, a.seq + 1);
+test("the vitals read without throwing", async () => {
   const s = await sysStats();
   assert.ok(s.memTotalGb > 0 && s.cpu >= 0 && s.cpu <= 100);
 });

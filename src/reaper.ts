@@ -233,7 +233,7 @@ export function startReaper(everyMs = 10 * MIN): void {
   if (process.env.JARVIS_REAPER === "off" || process.platform !== "darwin") return;
   const tick = async () => {
     try {
-      const { sysStats } = await import("./overlay.js");
+      const { sysStats } = await import("./vitals.js");
       const tight = (await sysStats().catch(() => ({ mem: 0 }))).mem > 85;
       await reap({ tight });
     } catch (e) {
