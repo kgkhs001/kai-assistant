@@ -485,11 +485,14 @@ private struct BoardPanelView: View {
         if native || model.offline {
             DashboardView(model: model)
         } else {
+            // Frosted glass under the page (the page itself is see-through in the panel), rounded like a macOS sheet.
             BoardWeb(base: model.base, visible: model.visible)
                 .frame(width: DashboardPanel.width)
                 .frame(maxHeight: .infinity)
-                .background(Color(red: 0.02, green: 0.02, blue: 0.02))
-                .overlay(Rectangle().strokeBorder(Color(red: 1.0, green: 0.64, blue: 0.1), lineWidth: 2))
+                .background(Material())
+                .background(Color.black.opacity(0.28))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
         }
     }
 }

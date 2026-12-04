@@ -565,7 +565,11 @@ function taskPrompt(t: Task, resumed = false): string {
 - If the result has a shape (steps that happened, before and after, a few numbers, how things connect), call show once at the end so he can see it at a glance.
 - Research, comparisons, market or "state of X" looks, anything with several findings: end with hud_present instead of show. 6 to 13 blocks, the headline numbers first, every figure from a source you read, and the sources listed. It goes up on his whole screen the moment he pauses.
 - End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
-- Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him, and say exactly what that is.]
+- Finish it, don't hand it back. This task ends the moment you stop, so:
+  - Waiting on a build, CI, a deploy, checks or an upload: wait for it here (gh run watch, gh pr checks --watch, vercel inspect --wait, a sleep loop), up to about 20 minutes, and report the real outcome. Longer: agenda_add a follow-up that does the check. Never end with "I'll wait", "I'll check once it lands" or "I'll report back".
+  - A sign-in page (Playwright says so, or you see a login form): pw_signin with that page, then do everything else. Never write "you'll need to sign in", "I wasn't signed in on my end" or "in your own browser". All your Playwright sessions share one set of sign-ins: use "main", not a new name per site.
+  - Never leave him manual work you can do: pasting copy into a site, clicking through a dashboard, running a command. Do it with pw_run, the shell or your desktop.
+- Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him (money moving, deleting data, a 2FA code, a decision that's his), and say exactly what that is.]
 
 ${t.instructions}${story}`;
 }
@@ -646,6 +650,7 @@ async function askLater(t: Task, req: ApprovalRequest, signal: AbortSignal): Pro
 export async function answerParked(which: string, yes: boolean): Promise<string> {
   const p = findParked(which);
   if (!p || p.status !== "open") throw new Error("Nothing parked matches that.");
+  if (p.kind === "signin") return answerSignIn(p, yes);
   if (!yes) {
     settleParked(p.id, false);
     record(p.taskId, "declined", p.summary, { ref: p.id });
@@ -669,6 +674,70 @@ export async function answerParked(which: string, yes: boolean): Promise<string>
   return `Okayed. Task ${next.id} ${next.after ? `does it as soon as task ${next.after} finishes the rest` : "is doing it now"}.`;
 }
 onParkedAnswer(answerParked);
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url.slice(0, 60);
+  }
+};
+
+/**
+ * A task hit a sign-in page (pw_signin). It doesn't stop and hand the job back: one "Sign in" button goes on his board
+ * and phone, the task finishes everything else, and once he's signed in a follow-up picks the work up by itself.
+ */
+export function requestSignIn(taskId: number, url: string, why?: string): string {
+  const t = taskById(taskId);
+  const host = hostOf(url);
+  const already = openParked().find((x) => x.kind === "signin" && hostOf(x.detail) === host);
+  const p = park({ taskId, thread: t?.thread, title: t?.title ?? `task ${taskId}`, summary: `Sign in to ${host} once, in Kai's browser${why ? ` (${why.replace(/[.]$/, "")})` : ""}`, detail: url, tool: "mcp__jarvis__pw_signin", kind: "signin" });
+  record(taskId, "parked", p.summary, { detail: url, ref: p.id });
+  if (!already && t) {
+    const text = `${label(t)} needs one sign-in: ${host}. Tap Sign in, sign in, close the window, and it carries on.`;
+    notify(config.name, text, `Task ${t.id}`).catch(() => {});
+    sendApproval({ id: `parked:${p.id}`, summary: `Sign in to ${host} (opens on your Mac)`, detail: url }, undefined, `${label(t)}\n`).catch((e) => log("signin telegram", String(e)));
+  }
+  return `Done: he has one "Sign in" button for ${host}${already ? " (another task asked for the same site, so it's the same button)" : ""}. Don't wait for it, don't ask again, and don't tell him to sign in. Finish every part of the task that doesn't need ${host}, then end. Once he's signed in, a follow-up in this thread picks the rest up by itself.`;
+}
+
+/** "Sign in" pressed: open Kai's browser on the site. When he closes it, every task waiting on that site carries on. */
+async function answerSignIn(p: Parked, yes: boolean): Promise<string> {
+  const host = hostOf(p.detail);
+  const waiting = openParked().filter((x) => x.kind === "signin" && hostOf(x.detail) === host);
+  if (!yes) {
+    for (const x of waiting) {
+      settleParked(x.id, false);
+      record(x.taskId, "declined", x.summary, { ref: x.id });
+    }
+    return `Skipped the ${host} sign-in.`;
+  }
+  const { pw } = await import("./pw.js");
+  await pw.show("signin", p.detail, () => void resumeAfterSignIn(host));
+  return `Kai's browser is open on ${host}. Sign in, then close the window: ${waiting.length > 1 ? `the ${waiting.length} tasks waiting on it carry` : "the task carries"} on by itself.`;
+}
+
+async function resumeAfterSignIn(host: string): Promise<void> {
+  for (const p of openParked().filter((x) => x.kind === "signin" && hostOf(x.detail) === host)) {
+    settleParked(p.id, true);
+    record(p.taskId, "approved", `Signed in to ${host}`, { ref: p.id });
+    const orig = taskById(p.taskId);
+    try {
+      const next = await startTask({
+        title: `${p.title} (after your sign-in)`.slice(0, 80),
+        instructions: `${config.user} has signed in to ${host} in Kai's browser, so every Playwright session has that sign-in now (use session "main" or any name not starting "solo-"). Pick task ${p.taskId} up from where it needed the sign-in (${p.detail}), finish everything that was left, and check it worked.`,
+        continueOf: orig,
+        project: orig ? undefined : threadOfTask(p.taskId)?.project,
+        thread: p.thread !== undefined ? String(p.thread) : undefined,
+        after: orig && ACTIVE.includes(orig.status) ? orig.id : undefined,
+      });
+      noteResumed(p.id, next.id);
+      log("signed in, picked up", host, `#${p.taskId} → #${next.id}`);
+    } catch (e) {
+      log("couldn't pick up after the sign-in", host, String(e));
+    }
+  }
+}
 
 function firstSentence(text: string, max = 220): string {
   const plain = text

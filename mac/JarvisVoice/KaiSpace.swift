@@ -112,7 +112,7 @@ final class KaiSpace: NSObject, NSWindowDelegate {
 
         // A quiet line along the bottom: whose desktop this is, and how to get back.
         let cap = NSTextField(labelWithString: "")
-        cap.font = NSFont(name: "DotGothic16-Regular", size: 15) ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        cap.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         cap.textColor = NSColor(red: 1.0, green: 0.64, blue: 0.1, alpha: 0.9)
         cap.backgroundColor = NSColor(white: 0.02, alpha: 0.8)
         cap.drawsBackground = true

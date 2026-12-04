@@ -459,7 +459,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background }), ...desktopTools({ background: ctx.background })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background })]);
 }
 
 /**

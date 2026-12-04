@@ -29,7 +29,7 @@ const report = (r: RunResult, label: string, extra = ""): Result => {
   return { content };
 };
 
-const session = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).optional().describe(`Which browser: "main" (default, Kai's own signed-in headless Chrome), any other name for a separate profile (one per site or tenant, e.g. "kanha-staging"), or "${ATTACHED}" for ${config.user}'s real Chrome after pw_attach`);
+const session = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).optional().describe(`Which browser: "main" (default, Kai's own signed-in headless Chrome). Another name only to run things side by side (every session shares the same sign-ins, so a new name is never signed out). A name starting "solo-" keeps its own sign-ins, for a second account on one site. "${ATTACHED}" is ${config.user}'s real Chrome after pw_attach`);
 
 export const stepSchema = z.object({
   do: z.enum(["goto", "click", "fill", "type", "press", "select", "check", "uncheck", "hover", "wait", "expect", "shot", "back", "reload", "snapshot"]),
@@ -48,7 +48,7 @@ export const stepSchema = z.object({
   confirm: z.boolean().optional().describe(`Only after being told this step pays for or deletes something: true puts the question to ${config.user}`),
 });
 
-export function pwTools(opts: { background?: boolean } = {}) {
+export function pwTools(opts: { background?: boolean; taskId?: number } = {}) {
   const tools = [
     tool(
       "pw_run",
@@ -140,6 +140,25 @@ export function pwTools(opts: { background?: boolean } = {}) {
         }),
     ),
   ];
+  // Works from background tasks too: it never puts anything on his screen by itself.
+  const signin = tool(
+    "pw_signin",
+    `A site needs ${config.user} to sign in (a login page, a password box, an expired session): call this instead of telling him to do it. He gets one "Sign in" button (the board, a notification, his phone); it opens Kai's browser on that site, he signs in, closes the window, and every one of Kai's sessions has the sign-in from then on. From a background task, the task picks up again by itself once he has: so do everything else first and don't wait for it. In conversation the window just opens. Never type a password yourself.`,
+    {
+      url: z.string().min(4).max(2000).describe("The page to sign in on (the login page, or the page that asked for it)"),
+      why: z.string().max(200).optional().describe("What it's for, in a few words (\"the Twilio console for the voice concierge\")"),
+    },
+    async ({ url, why }) =>
+      guard(async () => {
+        const where = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
+        if (opts.background && opts.taskId !== undefined) {
+          const { requestSignIn } = await import("./tasks.js");
+          return requestSignIn(opts.taskId, where, why);
+        }
+        await pw.show("signin", where);
+        return `Opened Kai's browser on ${new URL(where).hostname} on his screen. Tell him in a few words: sign in, then close the window. Every session has it after that.`;
+      }),
+  );
   const onScreen = [
     tool(
       "pw_show",
@@ -163,5 +182,5 @@ export function pwTools(opts: { background?: boolean } = {}) {
     ),
   ];
   // A background task can't put a window or a question on his screen.
-  return opts.background ? tools : [...tools, ...onScreen];
+  return opts.background ? [...tools, signin] : [...tools, signin, ...onScreen];
 }

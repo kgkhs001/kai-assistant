@@ -4,14 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#050505">
+<meta name="theme-color" content="#0b0b0e">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Kai</title>
 <style>
-  /* DotGothic16 (c) 2020 The DotGothic16 Project Authors, SIL Open Font License 1.1: see ui/DotGothic16-LICENSE.txt.
-     Subset to the characters this page uses, so it works with no network. */
-  @font-face { font-family: "Dot"; font-display: block; src: url(data:font/woff2;base64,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) format("woff2"); unicode-range: U+0020-007E; }
-  @font-face { font-family: "Dot"; font-display: block; src: url(data:font/woff2;base64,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) format("woff2"); unicode-range: U+2010-2027, U+00D7, U+2190-2193, U+3000-30FF, U+4E00-9FFF; }
   /* A 1990s Japanese control room: an annunciator panel. Each thread is a track with a lamp over it. Lit green means
      running, flashing red means it needs him, amber stations are finished work. Cream plates label the sections, the
      way engraved plates label real panels. */
@@ -341,17 +337,191 @@
   .yard > * { min-width: 0; }
   body.panel .earlier, body.panel footer .wide { display: none; }
   @media (prefers-reduced-motion: reduce) { .lamp[data-s="needs"]::before, .lamp[data-s="needs"]::after, .mark::after, .st::after { animation: none !important; } .drawer, .shade { transition: none !important; } }
+
+  /* =====================================================================================================
+     The look (Dec 2026): calm, Apple-style glass. Everything above lays the board out; this layer gives it its
+     face: San Francisco type, frosted panels, soft rounded cards, one accent blue, green for running, red only for
+     what needs him. Nothing flashes: the one thing that needs him breathes, gently.
+     ===================================================================================================== */
+  :root {
+    --screen: #0b0b0e; --panel: rgba(255, 255, 255, .055); --panel-hi: rgba(255, 255, 255, .09); --rule: rgba(255, 255, 255, .08);
+    --amber: #0a84ff; --amber-dim: rgba(10, 132, 255, .45); --amber-ink: #ffffff;
+    --red: #ff453a; --red-dim: rgba(255, 69, 58, .22); --red-ink: #ffffff;
+    --green: #30d158; --green-dim: rgba(48, 209, 88, .22); --green-ink: #04210f;
+    --plate: transparent; --plate-ink: #a1a1a6;
+    --text: #f5f5f7; --dim: #a1a1a6; --faint: #6e6e73;
+    --dot: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+    --read: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    --r: 18px; --r-sm: 12px;
+    --ring: inset 0 0 0 1px rgba(255, 255, 255, .08);
+    --glass: rgba(28, 28, 32, .62);
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  html { background: radial-gradient(1200px 700px at 85% -10%, rgba(10, 132, 255, .10), transparent 60%), radial-gradient(900px 600px at -10% 110%, rgba(94, 92, 230, .08), transparent 60%), var(--screen); background-attachment: fixed; }
+  body { font: 13.5px/1.5 var(--read); letter-spacing: -.003em; }
+  .dot { font-family: var(--dot); font-size: inherit; letter-spacing: -.01em; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 8px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 8px; } ::-webkit-scrollbar-track { background: transparent; }
+
+  header { background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%); border-bottom: 1px solid var(--rule); min-height: 52px; }
+  .brand { background: none; color: var(--text); padding: 0 16px; flex-direction: row; align-items: center; gap: 10px; }
+  .brand::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, #64d2ff, #0a84ff 55%, #5e5ce6); box-shadow: 0 0 12px rgba(10, 132, 255, .7); flex: none; }
+  .brand b { font: 600 17px/1 var(--dot); letter-spacing: -.02em; }
+  .brand span { font: 500 12px/1 var(--read); color: var(--faint); }
+  .clock { font: 500 13px/1 var(--read); font-variant-numeric: tabular-nums; color: var(--dim); border-right: 0; padding: 0 12px; }
+  .tally { gap: 6px; }
+  .tally .t { border: 0; border-radius: 999px; background: rgba(255, 255, 255, .06); padding: 4px 10px; font: 500 12px/1.3 var(--read); color: var(--dim); }
+  .tally .t b { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tally .t[data-on="run"] { background: rgba(48, 209, 88, .14); color: var(--green); }
+  .tally .t[data-on="need"] { background: rgba(255, 69, 58, .16); color: var(--red); }
+  .tally .t[data-on="wait"] { background: rgba(10, 132, 255, .14); color: #64aaff; }
+  .key { font: 500 12.5px/1.2 var(--read); background: rgba(255, 255, 255, .10); border: 0; border-radius: 999px; padding: 7px 14px; color: var(--text); transition: background .15s, transform .12s var(--ease); }
+  .key:hover { background: rgba(255, 255, 255, .16); border: 0; }
+  .key:active { transform: scale(.97); border: 0; }
+  .key[aria-pressed="true"] { background: var(--amber); color: #fff; }
+  .key.yes { background: var(--amber); color: #fff; }
+  .key.yes:hover { background: #3395ff; }
+  .key.no { background: rgba(255, 69, 58, .12); color: var(--red); }
+
+  main { gap: 18px; padding: 18px 20px 60px; }
+  .plate { background: none; color: var(--dim); box-shadow: none; padding: 0; font: 600 11.5px/1.2 var(--read); letter-spacing: .06em; text-transform: uppercase; }
+  .sechead { gap: 10px; margin-bottom: 10px; }
+  .sechead .count { font: 600 11.5px/1 var(--read); color: var(--faint); font-variant-numeric: tabular-nums; background: rgba(255, 255, 255, .06); padding: 3px 7px; border-radius: 999px; }
+  .hint { color: var(--faint); }
+
+  .back { border: 0; border-radius: var(--r); background: rgba(10, 132, 255, .10); box-shadow: inset 0 0 0 1px rgba(10, 132, 255, .25); padding: 14px 16px; }
+  .back .dot { color: #64aaff; font-weight: 600; }
+
+  .needs { border: 0; border-radius: var(--r); background: rgba(255, 69, 58, .07); box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .28), 0 10px 30px -12px rgba(255, 69, 58, .35); overflow: hidden; }
+  .needs .stripe { display: none; }
+  .needs .in { padding: 14px 16px 8px; }
+  .need { border-top: 1px solid rgba(255, 255, 255, .06); padding: 11px 0; }
+  .need .what { font-size: 14.5px; font-weight: 600; }
+  .need .tag { font: 600 10.5px/1 var(--read); letter-spacing: .04em; text-transform: uppercase; color: var(--red); background: rgba(255, 69, 58, .15); border-radius: 999px; padding: 3px 7px; margin-right: 8px; vertical-align: 2px; }
+  .need pre { background: rgba(0, 0, 0, .25); border-radius: 10px; padding: 8px 10px; }
+  .need .from button, .linkbtn { color: #64aaff; text-decoration: none; }
+
+  .blocked { border: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--ring); overflow: hidden; }
+  .blk { border-top: 1px solid var(--rule); }
+  .blk textarea, .ask textarea { background: rgba(0, 0, 0, .25); border: 1px solid var(--rule); border-radius: var(--r-sm); }
+
+  .tv { border: 0; outline: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--ring); overflow: hidden; }
+  .tv .pic { background-image: none; }
+  .tv .bar { border-bottom: 1px solid var(--rule); }
+  .tv h2 { font: 600 14.5px/1.3 var(--read); color: var(--text); }
+
+  .lanes { gap: 12px; }
+  .lane { border: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--ring); overflow: hidden; transition: transform .2s var(--ease), box-shadow .2s, background .2s; }
+  .lane:hover { border: 0; background: rgba(255, 255, 255, .075); transform: translateY(-2px); box-shadow: var(--ring), 0 16px 34px -18px rgba(0, 0, 0, .8); }
+  .lane[data-s="needs"] { box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .35); }
+  .lane[data-s="running"] { box-shadow: inset 0 0 0 1px rgba(48, 209, 88, .22); }
+  .lhead { border-bottom: 1px solid var(--rule); padding: 12px 14px 10px; align-items: center; }
+  .lamp { width: auto; min-width: 0; padding: 4px 9px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--dim); box-shadow: none; align-self: start; }
+  .lamp b { font: 600 11px/1.2 var(--read); letter-spacing: .02em; white-space: nowrap; }
+  .lamp i { display: none; }
+  .lamp[data-s="running"] { background: rgba(48, 209, 88, .16); color: var(--green); }
+  .lamp[data-s="needs"] { background: rgba(255, 69, 58, .18); color: var(--red); animation: breathe 2.4s ease-in-out infinite; }
+  .lamp[data-s="needs"]::before, .lamp[data-s="needs"]::after { display: none; }
+  .lamp[data-s="failed"] { background: rgba(255, 69, 58, .12); color: #ff8a80; }
+  .lamp[data-s="queued"] { background: rgba(255, 255, 255, .07); color: var(--dim); }
+  .lamp[data-s="done"] { background: rgba(10, 132, 255, .14); color: #64aaff; box-shadow: none; }
+  @keyframes breathe { 50% { opacity: .55; } }
+  .lname .no { font: 650 20px/1 var(--dot); color: var(--text); letter-spacing: -.02em; gap: 5px; font-variant-numeric: tabular-nums; }
+  .lname .no small, .dhead .no small { font: 600 10.5px/1 var(--read); color: var(--faint); letter-spacing: .06em; text-transform: uppercase; }
+  .lname h3 { font-size: 14px; letter-spacing: -.005em; }
+  .live { background: rgba(48, 209, 88, .07); border-bottom: 1px solid var(--rule); color: var(--green); font: 500 12.5px/1.3 var(--read); padding: 8px 14px; }
+  .live[data-wait] { background: rgba(255, 69, 58, .08); border-bottom-color: var(--rule); color: var(--red); }
+  .stations::before { background: rgba(255, 255, 255, .1); }
+  .st::before { width: 10px; height: 10px; left: -23px; top: 5px; border-width: 1.5px; }
+  .st[data-s="done"]::before { background: #64aaff; border-color: #64aaff; }
+  .st[data-s="failed"]::before { border-radius: 50%; background: var(--red-dim); }
+  .st::after { left: -26px !important; top: 2px !important; width: 16px !important; height: 16px !important; }
+  .st .n { font: 500 11.5px/1.4 var(--read); color: var(--faint); font-variant-numeric: tabular-nums; }
+  .major { background: rgba(10, 132, 255, .16); color: #64aaff; font: 600 10.5px/1.4 var(--read); border-radius: 999px; padding: 1px 7px; letter-spacing: .02em; }
+  .lfoot { border-top: 1px solid var(--rule); }
+  .lfoot .warn { color: #ffd60a; }
+  .empty { border: 1px dashed rgba(255, 255, 255, .12); border-radius: var(--r); text-align: center; }
+
+  .box { border: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--ring); padding: 12px 14px 8px; }
+  .rowi { border-top: 1px solid var(--rule); }
+  .rowi[data-l="bad"] { border-left: 0; padding-left: 0; box-shadow: inset 3px 0 0 var(--red); padding-left: 10px; }
+  .rowi[data-l="warn"] { border-left: 0; padding-left: 0; box-shadow: inset 3px 0 0 #ffd60a; padding-left: 10px; }
+  .lvl { font: 600 10.5px/1 var(--read); letter-spacing: .04em; text-transform: uppercase; padding: 3px 7px; border-radius: 999px; background: rgba(255, 255, 255, .06); }
+  .lvl[data-l="bad"] { color: var(--red); background: rgba(255, 69, 58, .14); } .lvl[data-l="warn"] { color: #ffd60a; background: rgba(255, 214, 10, .12); } .lvl[data-l="ok"] { color: var(--green); background: rgba(48, 209, 88, .12); }
+
+  .earlier { border: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--ring); padding: 12px 14px; }
+  .erow { border-top: 1px solid var(--rule); border-radius: 0; }
+  .erow .eno { font: 600 13px/1.3 var(--read); color: var(--text); font-variant-numeric: tabular-nums; }
+  .erow .est { font: 500 12px/1.3 var(--read); color: var(--faint); }
+
+  .shade { background: rgba(0, 0, 0, .45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .drawer { background: rgba(22, 22, 26, .82); -webkit-backdrop-filter: blur(40px) saturate(180%); backdrop-filter: blur(40px) saturate(180%); border-left: 1px solid var(--rule); box-shadow: -30px 0 60px -30px rgba(0, 0, 0, .8); transition-timing-function: var(--ease) !important; transition-duration: .32s !important; }
+  .dhead { background: transparent; border-bottom: 1px solid var(--rule); padding: 16px 18px; align-items: center; }
+  .dhead .no { font: 650 26px/1 var(--dot); color: var(--text); letter-spacing: -.02em; display: flex; gap: 6px; align-items: baseline; }
+  .dhead h2 { font-weight: 650; letter-spacing: -.01em; }
+  .dbody { padding: 18px; gap: 20px; }
+  .rel button { border: 0; border-radius: 999px; background: rgba(255, 255, 255, .07); padding: 5px 11px; }
+  .rel b { font: 650 12px/1 var(--read); color: #64aaff; }
+  .tgroup { border: 0; border-radius: var(--r-sm); background: var(--panel); box-shadow: var(--ring); overflow: hidden; }
+  .tgroup > .th { border-bottom: 1px solid var(--rule); }
+  .tgroup > .th .n { font: 600 12px/1.3 var(--read); color: var(--faint); }
+  .ev { border-top: 1px solid rgba(255, 255, 255, .05); }
+  .ev .k { font: 600 11px/1.5 var(--read); letter-spacing: .02em; color: var(--faint); }
+  .ev[data-k="done"] .k, .ev[data-k="approved"] .k { color: var(--green); }
+  .ev[data-k="parked"] .k { color: #64aaff; }
+  .ev summary { color: #64aaff; }
+  .ev pre { background: rgba(0, 0, 0, .25); border: 0; border-radius: 10px; }
+  .answer { border-left: 2px solid var(--green); }
+
+  .node { border: 1px solid rgba(255, 255, 255, .14); border-radius: var(--r-sm); background: rgba(255, 255, 255, .05); }
+  .node[data-s="done"] { border-color: rgba(10, 132, 255, .55); }
+  .node[data-s="now"] { border-color: rgba(48, 209, 88, .6); background: rgba(48, 209, 88, .08); }
+  .node[data-s="ask"] { border-color: rgba(255, 69, 58, .6); background: rgba(255, 69, 58, .08); }
+  .node[data-s="blocked"] { border-color: rgba(255, 214, 10, .5); background: rgba(255, 214, 10, .06); }
+  .psteps::before { background: rgba(255, 255, 255, .1); }
+  .psteps li[data-s="done"]::before { background: #64aaff; border-color: #64aaff; }
+  .psteps .w { font: 600 12px/1.3 var(--read); }
+  .col { border: 0; border-radius: var(--r-sm); background: var(--panel); box-shadow: var(--ring); overflow: hidden; }
+  .col h4 { font: 600 11.5px/1.3 var(--read); letter-spacing: .05em; text-transform: uppercase; padding: 8px 12px; background: rgba(255, 255, 255, .05); }
+  .col[data-t="after"] h4, .col[data-t="good"] h4 { background: rgba(48, 209, 88, .14); color: var(--green); }
+  .col[data-t="bad"] h4 { background: rgba(255, 69, 58, .14); color: var(--red); }
+  .col[data-t="before"] h4 { background: rgba(255, 255, 255, .07); color: var(--dim); }
+  .num { border: 0; border-radius: var(--r-sm); background: var(--panel); box-shadow: var(--ring); padding: 14px 16px 12px; }
+  .num b { font: 650 34px/1.05 var(--dot); letter-spacing: -.03em; color: var(--text); font-variant-numeric: tabular-nums; }
+  table.pt th { font: 600 11px/1.3 var(--read); letter-spacing: .05em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--rule); }
+  table.pt td { border-bottom: 1px solid rgba(255, 255, 255, .05); }
+
+  /* the side panel in the voice app: see-through, so the panel's frosted glass shows */
+  html:has(body.panel) { background: transparent; }
+  body.panel { background: transparent; }
+  body.panel header { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; min-height: 48px; }
+  body.panel .brand b { font-size: 16px; }
+  .srow { border-top: 1px solid var(--rule); grid-template-columns: 8px 36px minmax(0, 1fr) auto; padding: 9px 0; }
+  .srow .mark { width: 8px; height: 8px; border-radius: 50%; }
+  .srow[data-s="done"] .mark { background: #64aaff; }
+  .srow[data-s="queued"] .mark { background: rgba(255, 255, 255, .3); }
+  .srow[data-s="failed"] .mark { background: var(--red); outline: 0; }
+  .srow[data-s="needs"] .mark { animation: breathe 2.4s ease-in-out infinite; }
+  .srow[data-s="needs"] .mark::after { display: none; }
+  .srow[data-s="running"] .mark { box-shadow: 0 0 0 3px rgba(48, 209, 88, .18); }
+  .srow .no { font: 600 12.5px/1.3 var(--read); color: var(--faint); font-variant-numeric: tabular-nums; }
+  .srow .nm { font-size: 13.5px; }
+  .srow .ln { font: 500 12px/1.35 var(--read); }
+  .srow .tm { font: 500 11.5px/1.3 var(--read); font-variant-numeric: tabular-nums; }
+  .need .tag[data-t="signin"] { color: #64aaff; background: rgba(10, 132, 255, .16); }
+  body.panel .tally .t i { display: inline; }
+  @media (prefers-reduced-motion: reduce) { .lamp, .srow .mark, .lane { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><b id="name">Kai</b><span>運行管理盤</span></div>
+  <div class="brand"><b id="name">Kai</b><span>Control</span></div>
   <div class="clock" id="clock" aria-hidden="true">--:--</div>
   <div class="tally" id="tally" aria-live="polite"></div>
   <div class="headbtns">
-    <button class="key" id="away" aria-pressed="false" title="Say you're leaving: steps that need your yes get parked instead of waiting, and nothing is announced until you're back">留守 I'm leaving</button>
-    <a class="key" id="full" href="/board" target="_blank" rel="noopener" hidden>全体 Full board</a>
-    <a class="key wide" href="/more">他 More</a>
+    <button class="key" id="away" aria-pressed="false" title="Say you're leaving: steps that need your yes get parked instead of waiting, and nothing is announced until you're back">I'm leaving</button>
+    <a class="key" id="full" href="/board" target="_blank" rel="noopener" hidden>Full board</a>
+    <a class="key wide" href="/more">More</a>
   </div>
 </header>
 <main>
@@ -362,7 +532,7 @@
   <div id="screen"></div>
   <div class="yard">
     <section aria-label="Threads">
-      <div class="sechead"><span class="plate">番線 <small>Threads</small></span><span class="count" id="lanecount"></span><span class="hint" id="lanehint"></span></div>
+      <div class="sechead"><span class="plate">Threads</span><span class="count" id="lanecount"></span><span class="hint" id="lanehint"></span></div>
       <div class="lanes" id="lanes"></div>
     </section>
     <aside class="rail" id="rail"></aside>
@@ -397,9 +567,9 @@
   // Minutes since a moment, counted the way the engine counts them, so a counter can keep time here between updates.
   const since = (ms) => Math.max(0, Math.round((Date.now() - ms) / 60_000));
   const WORD = {
-    running: ["運転", "Running"], needs: ["要確認", "Needs you"], queued: ["待機", "Waiting"], done: ["完了", "Done"], failed: ["異常", "Didn't finish"], stopped: ["停止", "Stopped"], cancelled: ["停止", "Stopped"], waiting: ["要確認", "Asking you"],
+    running: ["Running", "Running"], needs: ["Needs you", "Needs you"], queued: ["Queued", "Waiting"], done: ["Done", "Done"], failed: ["Failed", "Didn't finish"], stopped: ["Stopped", "Stopped"], cancelled: ["Stopped", "Stopped"], waiting: ["Needs you", "Asking you"],
   };
-  const KIND = { asked: "依頼", started: "開始", step: "作業", blocked: "安全装置", parked: "保留", approved: "許可", declined: "却下", done: "完了", failed: "異常", stopped: "停止", question: "質問", answer: "回答", show: "図", note: "・" };
+  const KIND = { asked: "Asked", started: "Start", step: "Step", blocked: "Blocked", parked: "Parked", approved: "Yes", declined: "No", done: "Done", failed: "Failed", stopped: "Stopped", question: "Asked", answer: "Answer", show: "Picture", note: "Note" };
   const KIND_EN = { asked: "You asked", started: "Started", step: "Step", blocked: "Blocked by the safety check", parked: "Parked for your yes", approved: "You said yes", declined: "You said no", done: "Result", failed: "Didn't finish", stopped: "Stopped", question: "You asked later", answer: "Answer", show: "Picture", note: "Note" };
 
   let B = null;          // the board
@@ -678,10 +848,10 @@
     const c = b.counts;
     const asks = b.needs.filter((n) => n.kind === "parked" || n.kind === "approval").length;
     return [
-      `<span class="t" ${c.running ? 'data-on="run"' : ""} title="Running">運転 <b>${c.running}</b> <i>running</i></span>`,
-      `<span class="t" ${asks ? 'data-on="need"' : ""} title="Waiting on your yes">要確認 <b>${asks}</b> <i>need${asks === 1 ? "s" : ""} you</i></span>`,
-      `<span class="t" ${c.queued ? 'data-on="wait"' : ""}>待機 <b>${c.queued}</b> <i>waiting</i></span>`,
-      `<span class="t">完了 <b>${c.doneToday}</b> <i>done today</i></span>`,
+      `<span class="t" ${c.running ? 'data-on="run"' : ""} title="Running"><b>${c.running}</b> <i>running</i></span>`,
+      `<span class="t" ${asks ? 'data-on="need"' : ""} title="Waiting on your yes"><b>${asks}</b> <i>need${asks === 1 ? "s" : ""} you</i></span>`,
+      `<span class="t" ${c.queued ? 'data-on="wait"' : ""}><b>${c.queued}</b> <i>waiting</i></span>`,
+      `<span class="t"><b>${c.doneToday}</b> <i>done today</i></span>`,
     ].join("");
   }
 
@@ -689,12 +859,14 @@
   function needRow(n, at = "n") {
     const where = n.thread != null ? `<button data-open="${n.thread}">Open thread ${n.thread}</button>` : "";
     const off = busy.has(n.approvalId) ? " disabled" : "";
-    const btns = n.approvalId
-      ? `<div class="btns"><button class="key yes" data-yes="${esc(n.approvalId)}"${off}>許可 Yes, do it</button><button class="key no" data-no="${esc(n.approvalId)}"${off}>却下 No</button></div>`
-      : "";
-    const tag = n.kind === "parked" ? "保留" : n.kind === "approval" ? "要確認" : n.kind === "failed" ? "異常" : "確認";
+    const btns = !n.approvalId
+      ? ""
+      : n.signin
+        ? `<div class="btns"><button class="key yes" data-yes="${esc(n.approvalId)}"${off}>Sign in</button><button class="key no" data-no="${esc(n.approvalId)}"${off}>Skip</button></div>`
+        : `<div class="btns"><button class="key yes" data-yes="${esc(n.approvalId)}"${off}>Approve</button><button class="key no" data-no="${esc(n.approvalId)}"${off}>Decline</button></div>`;
+    const tag = n.signin ? "Sign-in" : n.kind === "parked" ? "Parked" : n.kind === "approval" ? "Needs you" : n.kind === "failed" ? "Failed" : "Check";
     const id = esc(`${at}-${n.approvalId || n.id}`);
-    return `<div class="need" data-key="${id}" data-flip="${id}"${at === "n" ? " data-fade" : ""}><div><div class="what"><span class="tag">${tag}</span>${esc(n.text)}</div><div class="from">${esc(n.sub || "")} ${where}</div></div>${btns}${n.detail ? `<pre>${esc(n.detail)}</pre>` : ""}</div>`;
+    return `<div class="need" data-key="${id}" data-flip="${id}"${at === "n" ? " data-fade" : ""}><div><div class="what"><span class="tag"${n.signin ? " data-t=\"signin\"" : ""}>${tag}</span>${esc(n.text)}</div><div class="from">${esc(n.sub || "")} ${where}</div></div>${btns}${n.detail ? `<pre>${esc(n.detail)}</pre>` : ""}</div>`;
   }
 
   // A counter of minutes that keeps time by itself (tick, below): it carries the moment it counts from.
@@ -710,7 +882,7 @@
     const live = (t.live || []).map((l) => `<p class="live" data-key="l${l.taskId}" ${l.asking ? "data-wait" : ""}><span>#${l.taskId} ${esc(l.activity)}</span>${timer(started(l.taskId), l.minutes)}</p>`).join("");
     const st = shown.map((k) => {
       const out = k.status === "running" || k.status === "waiting" ? "" : k.outcome || (k.status === "queued" ? "Hasn't started yet." : "");
-      return `<li class="st" data-key="k${k.id}" data-flip="t${t.id}k${k.id}" data-s="${esc(k.status)}"><div class="h"><span class="n">#${k.id}</span><span class="ttl">${esc(cap(k.title))}</span></div>${out ? `<div class="out">${esc(out)}</div>` : ""}${k.major ? `<span class="major" title="${esc(k.major)}">重大変更 Major change</span>` : ""}</li>`;
+      return `<li class="st" data-key="k${k.id}" data-flip="t${t.id}k${k.id}" data-s="${esc(k.status)}"><div class="h"><span class="n">#${k.id}</span><span class="ttl">${esc(cap(k.title))}</span></div>${out ? `<div class="out">${esc(out)}</div>` : ""}${k.major ? `<span class="major" title="${esc(k.major)}">Major change</span>` : ""}</li>`;
     }).join("");
     const foot = [];
     if (t.needs.length) foot.push(`<span class="warn"><b>${t.needs.length}</b> waiting on you</span>`);
@@ -720,14 +892,14 @@
     foot.push(`<span>${day(t.updatedAt)}</span>`);
     return `<a class="lane" href="/board#t=${t.id}" target="_blank" rel="noopener" data-s="${esc(t.state)}" data-open="${t.id}" data-key="t${t.id}" data-flip="t${t.id}" data-fade aria-label="Thread ${t.id}, ${esc(t.name)}, ${esc(word)}">
       <div class="lhead">${lamp(t.state)}
-        <div class="lname"><div class="no">${t.id}<small>番線</small></div><h3>${esc(t.name)}</h3>${t.project ? `<div class="proj">${esc(t.project)}</div>` : ""}</div></div>
+        <div class="lname"><div class="no"><small>Thread</small>${t.id}</div><h3>${esc(t.name)}</h3>${t.project ? `<div class="proj">${esc(t.project)}</div>` : ""}</div></div>
       ${live}
       <ol class="stations">${skipped > 0 ? `<li class="more-st">${skipped} earlier step${skipped === 1 ? "" : "s"}</li>` : ""}${st}</ol>
       <div class="lfoot">${foot.join("")}</div>
     </a>`;
   }
 
-  const lvl = (l) => `<span class="lvl" data-l="${esc(l || "ok")}">${l === "bad" ? "異常" : l === "warn" ? "要確認" : l === "info" ? "作業中" : "完了"}</span>`;
+  const lvl = (l) => `<span class="lvl" data-l="${esc(l || "ok")}">${l === "bad" ? "Issue" : l === "warn" ? "Check" : l === "info" ? "Working" : "OK"}</span>`;
 
   function rail(b) {
     const tk = b.tickets.rows.map((r) => {
@@ -736,9 +908,9 @@
     }).join("") || `<p class="hint">No open tickets, pull requests or failures.</p>`;
     const mo = b.money.rows.map((r) => `<div class="rowi" data-key="r${esc(r.id)}" data-l="${esc(r.level || "")}">${esc(r.text)}${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>`).join("") || `<p class="hint">Nothing late and nothing to watch.</p>`;
     const mj = b.major.map((m) => `<div class="rowi" data-key="m${m.taskId}"><button class="t" data-open="${m.thread}">${esc(cap(m.title))}</button><div class="s">${esc(m.why)}. Thread ${m.thread}, ${day(m.at)}${m.project ? `, ${esc(m.project)}` : ""}</div></div>`).join("") || `<p class="hint">No major code changes this week. Small ones aren't listed.</p>`;
-    return `<div class="box" data-flip="box-tk"><div class="sechead"><span class="plate">チケット <small>${esc(b.tickets.name)} tickets</small></span>${lvl(b.tickets.level)}</div>${tk}</div>
-      <div class="box" data-flip="box-mo"><div class="sechead"><span class="plate">資金 <small>Money</small></span>${lvl(b.money.level)}</div>${mo}</div>
-      <div class="box" data-flip="box-mj"><div class="sechead"><span class="plate">重大変更 <small>Major code changes</small></span></div>${mj}</div>`;
+    return `<div class="box" data-flip="box-tk"><div class="sechead"><span class="plate">${esc(b.tickets.name)} tickets</span>${lvl(b.tickets.level)}</div>${tk}</div>
+      <div class="box" data-flip="box-mo"><div class="sechead"><span class="plate">Money</span>${lvl(b.money.level)}</div>${mo}</div>
+      <div class="box" data-flip="box-mj"><div class="sechead"><span class="plate">Major code changes</span></div>${mj}</div>`;
   }
 
   // The side panel: what's running, what needs him, what just finished, and what he asked to keep. Nothing else.
@@ -762,13 +934,13 @@
     const mj = b.major.slice(0, 3).map((m) => `<div class="rowi" data-key="m${m.taskId}"><a ${open(m.thread)}>${esc(cap(m.title))}</a><div class="s">${esc(m.why)}. ${day(m.at)}</div></div>`).join("") || `<p class="hint">None this week.</p>`;
     const more = b.tickets.rows.length > 4 ? `<span>${b.tickets.rows.length - 4} more tickets on the full board.</span>` : "";
     return `${s ? `<section class="tv" ${part("s-tv")}><div class="bar"><h2>${esc(s.title)}</h2><button class="linkbtn" data-hide="${esc(s.id)}">Put away</button></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, document.body.clientWidth - 70)}</div></section>` : ""}
-      ${b.back ? `<div class="back" ${part("s-back")}><span class="dot">お帰りなさい</span><p>${esc(b.back.text)}</p></div>` : ""}
-      ${b.needs.length ? `<section class="needs" ${part("s-needs")}><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">要確認 <small>Needs you</small></span><span class="count">${b.needs.length}</span></div>${b.needs.map((n) => needRow(n)).join("")}</div></section>` : ""}
-      <section class="sgroup" ${part("s-run")}><div class="sechead"><span class="plate">運転 <small>Running now</small></span><span class="count">${active.length}</span></div>${run}</section>
-      ${fin ? `<section class="sgroup" ${part("s-fin")}><div class="sechead"><span class="plate">完了 <small>Just finished</small></span></div>${fin}</section>` : ""}
-      <section class="sgroup" ${part("s-tk")}><div class="sechead"><span class="plate">チケット <small>${esc(b.tickets.name)} tickets</small></span>${lvl(b.tickets.level)}</div>${tk}</section>
-      <section class="sgroup" ${part("s-mo")}><div class="sechead"><span class="plate">資金 <small>Money</small></span>${lvl(b.money.level)}</div>${mo}</section>
-      <section class="sgroup" ${part("s-mj")}><div class="sechead"><span class="plate">重大変更 <small>Major code changes</small></span></div>${mj}</section>
+      ${b.back ? `<div class="back" ${part("s-back")}><span class="dot">Welcome back</span><p>${esc(b.back.text)}</p></div>` : ""}
+      ${b.needs.length ? `<section class="needs" ${part("s-needs")}><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">Needs you</span><span class="count">${b.needs.length}</span></div>${b.needs.map((n) => needRow(n)).join("")}</div></section>` : ""}
+      <section class="sgroup" ${part("s-run")}><div class="sechead"><span class="plate">Running now</span><span class="count">${active.length}</span></div>${run}</section>
+      ${fin ? `<section class="sgroup" ${part("s-fin")}><div class="sechead"><span class="plate">Just finished</span></div>${fin}</section>` : ""}
+      <section class="sgroup" ${part("s-tk")}><div class="sechead"><span class="plate">${esc(b.tickets.name)} tickets</span>${lvl(b.tickets.level)}</div>${tk}</section>
+      <section class="sgroup" ${part("s-mo")}><div class="sechead"><span class="plate">Money</span>${lvl(b.money.level)}</div>${mo}</section>
+      <section class="sgroup" ${part("s-mj")}><div class="sechead"><span class="plate">Major code changes</span></div>${mj}</section>
       <div class="sfoot" ${part("s-foot")}>${more}${b.blocked.length ? `<span>${b.blocked.length} step${b.blocked.length === 1 ? "" : "s"} blocked by the safety check: on the full board.</span>` : ""}</div>`;
   }
 
@@ -779,25 +951,25 @@
     const out = [["name", esc(b.name)], ["tally", tally(b)]];
     if (PANEL) return [...out, ["side", side(b)]];
 
-    out.push(["back", b.back ? `<div class="back"><span class="dot">お帰りなさい</span><p>${esc(b.back.text)}</p></div>` : ""]);
+    out.push(["back", b.back ? `<div class="back"><span class="dot">Welcome back</span><p>${esc(b.back.text)}</p></div>` : ""]);
 
     const asks = b.needs;
-    out.push(["needs", asks.length ? `<section class="needs" aria-label="Needs you"><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">要確認 <small>Needs you</small></span><span class="count">${asks.length}</span></div>${asks.map((n) => needRow(n)).join("")}</div></section>` : ""]);
+    out.push(["needs", asks.length ? `<section class="needs" aria-label="Needs you"><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">Needs you</span><span class="count">${asks.length}</span></div>${asks.map((n) => needRow(n)).join("")}</div></section>` : ""]);
 
     // The strip he may have opened, with a rule he may be rewording: both survive an update (see same(), above).
-    out.push(["blocked", b.blocked.length ? `<details class="blocked"><summary><span class="plate">安全装置 <small>Blocked by the safety check</small></span><span class="count">${b.blocked.length}</span><span class="hint">Steps Claude's safety check refused. If it was your own system, allow that kind of step from now on.</span></summary>${b.blocked.map((x) => `<div class="blk" data-key="b${esc(x.id)}"><div class="what">${esc(cap(x.summary))}</div><div class="why">${x.thread != null ? `Thread ${x.thread}. ` : ""}${esc(x.title ? cap(x.title) + ". " : "")}${esc(x.reason)}</div><textarea aria-label="The rule to add" data-rule="${esc(x.id)}">${esc(x.suggest)}</textarea><div class="row"><button class="key" data-allow="${esc(x.id)}"${busy.has(`allow:${x.id}`) ? " disabled" : ""}>許可 Allow from now on</button>${x.thread != null ? `<button class="linkbtn" data-open="${x.thread}">Open thread ${x.thread}</button>` : ""}</div></div>`).join("")}</details>` : ""]);
+    out.push(["blocked", b.blocked.length ? `<details class="blocked"><summary><span class="plate">Blocked by the safety check</span><span class="count">${b.blocked.length}</span><span class="hint">Steps Claude's safety check refused. If it was your own system, allow that kind of step from now on.</span></summary>${b.blocked.map((x) => `<div class="blk" data-key="b${esc(x.id)}"><div class="what">${esc(cap(x.summary))}</div><div class="why">${x.thread != null ? `Thread ${x.thread}. ` : ""}${esc(x.title ? cap(x.title) + ". " : "")}${esc(x.reason)}</div><textarea aria-label="The rule to add" data-rule="${esc(x.id)}">${esc(x.suggest)}</textarea><div class="row"><button class="key" data-allow="${esc(x.id)}"${busy.has(`allow:${x.id}`) ? " disabled" : ""}>Allow from now on</button>${x.thread != null ? `<button class="linkbtn" data-open="${x.thread}">Open thread ${x.thread}</button>` : ""}</div></div>`).join("")}</details>` : ""]);
 
     const s = b.screen && b.screen.id !== hidden ? b.screen : null;
     // A picture he was just shown leads the page; after ten minutes it moves under the tracks.
     const fresh = s && Date.now() - Date.parse(s.at) < 10 * 60_000;
-    const tv = s ? `<section class="tv" aria-label="On screen"><div class="bar"><span class="plate">表示 <small>On screen</small></span><h2>${esc(s.title)}</h2><span class="meta">${hm(s.at)}</span>${s.thread != null ? `<button class="linkbtn" data-open="${s.thread}">Thread ${s.thread}</button>` : ""}<button class="linkbtn" data-hide="${esc(s.id)}">Put away</button></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, Math.min(1100, document.body.clientWidth - 90))}</div></section>` : "";
+    const tv = s ? `<section class="tv" aria-label="On screen"><div class="bar"><span class="plate">On screen</span><h2>${esc(s.title)}</h2><span class="meta">${hm(s.at)}</span>${s.thread != null ? `<button class="linkbtn" data-open="${s.thread}">Thread ${s.thread}</button>` : ""}<button class="linkbtn" data-hide="${esc(s.id)}">Put away</button></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, Math.min(1100, document.body.clientWidth - 90))}</div></section>` : "";
     out.push(["screen", fresh ? tv : ""], ["screen2", fresh ? "" : tv]);
 
     out.push(["lanecount", `${b.threads.length}`]);
     out.push(["lanehint", b.threads.length > 3 ? "Scroll sideways for more. Click a thread for its full history." : ""]);
     out.push(["lanes", b.threads.length ? b.threads.map(lane).join("") : `<div class="empty">No threads yet today. Ask ${esc(b.name)} for something and it shows up here as a numbered thread.</div>`]);
     out.push(["rail", rail(b)]);
-    out.push(["earlier", b.earlier.length ? `<section class="earlier" aria-label="Earlier threads"><div class="sechead"><span class="plate">これまで <small>Earlier threads</small></span><span class="count">${b.earlier.length}</span></div>${b.earlier.map((e) => `<button class="erow" data-key="e${e.id}" data-open="${e.id}"><span class="eno">${e.id}</span><span class="est" data-s="${esc(e.state)}">${(WORD[e.state] || WORD.done)[0]}</span><span><span class="en">${esc(e.name)}</span><span class="eo">${esc(e.outcome || "")}</span></span><span class="ew">${day(e.updatedAt)}</span></button>`).join("")}</section>` : ""]);
+    out.push(["earlier", b.earlier.length ? `<section class="earlier" aria-label="Earlier threads"><div class="sechead"><span class="plate">Earlier threads</span><span class="count">${b.earlier.length}</span></div>${b.earlier.map((e) => `<button class="erow" data-key="e${e.id}" data-open="${e.id}"><span class="eno">${e.id}</span><span class="est" data-s="${esc(e.state)}">${(WORD[e.state] || WORD.done)[0]}</span><span><span class="en">${esc(e.name)}</span><span class="eo">${esc(e.outcome || "")}</span></span><span class="ew">${day(e.updatedAt)}</span></button>`).join("")}</section>` : ""]);
     out.push(["foot", offline ? OFFLINE : `<span>${esc(b.name)} ${esc(b.levelWords)}.</span>${b.elsewhere ? `<span><a href="/more">${b.elsewhere} thing${b.elsewhere === 1 ? "" : "s"} on the second page</a> (self-updates to look at, setup).</span>` : ""}<span class="wide">${b.rules.length} rule${b.rules.length === 1 ? "" : "s"} of your own for the safety check.</span>`]);
     return out;
   }
@@ -809,7 +981,7 @@
       if (PANEL) return;
       const title = `${b.name}${b.counts.running ? `: ${b.counts.running} running` : ""}${b.needs.length ? `, ${b.needs.length} for you` : ""}`;
       if (document.title !== title) document.title = title;
-      const away = $("away"), words = b.away.on ? `留守 Away since ${hm(b.away.since)}. I'm back` : "留守 I'm leaving";
+      const away = $("away"), words = b.away.on ? `Away since ${hm(b.away.since)} · I'm back` : "I'm leaving";
       if (away.getAttribute("aria-pressed") !== String(b.away.on)) away.setAttribute("aria-pressed", String(b.away.on));
       if (away.textContent !== words) away.textContent = words;
     });
@@ -845,35 +1017,35 @@
       const long = e.detail && e.detail.trim() && e.detail.trim() !== e.text.trim();
       const label = e.kind === "asked" ? "Your words, in full" : e.kind === "done" ? "The full report" : "Details";
       const base = `${e.task ?? ""}|${e.at}|${e.kind}`, key = `${base}|${(seen[base] = (seen[base] || 0) + 1)}`;
-      return `<div class="ev" data-key="${esc(key)}" data-k="${esc(e.kind)}"><span class="at">${hm(e.at)}</span><span class="k" title="${esc(KIND_EN[e.kind] || "")}">${KIND[e.kind] || "・"}</span><div class="x"><b>${esc(KIND_EN[e.kind] || e.kind)}:</b> ${esc(e.text)}${long ? `<details><summary>${label}</summary><pre>${esc(e.detail)}</pre></details>` : ""}</div></div>`;
+      return `<div class="ev" data-key="${esc(key)}" data-k="${esc(e.kind)}"><span class="at">${hm(e.at)}</span><span class="k" title="${esc(KIND_EN[e.kind] || "")}">${KIND[e.kind] || "•"}</span><div class="x"><b>${esc(KIND_EN[e.kind] || e.kind)}:</b> ${esc(e.text)}${long ? `<details><summary>${label}</summary><pre>${esc(e.detail)}</pre></details>` : ""}</div></div>`;
     };
     const group = (k) => {
       const mine = byTask.get(k.id) || [];
       const steps = mine.filter((e) => e.kind === "step");
       const rest = mine.filter((e) => e.kind !== "step" && e.kind !== "started");
-      const stepRow = steps.length ? `<div class="ev" data-key="steps" data-k="step"><span class="at">${hm(steps[0].at)}</span><span class="k">作業</span><div class="x steps"><details><summary>${steps.length} step${steps.length === 1 ? "" : "s"}</summary><pre>${esc(steps.map((s) => `${hm(s.at)}  ${s.text}`).join("\n"))}</pre></details></div></div>` : "";
+      const stepRow = steps.length ? `<div class="ev" data-key="steps" data-k="step"><span class="at">${hm(steps[0].at)}</span><span class="k">Steps</span><div class="x steps"><details><summary>${steps.length} step${steps.length === 1 ? "" : "s"}</summary><pre>${esc(steps.map((s) => `${hm(s.at)}  ${s.text}`).join("\n"))}</pre></details></div></div>` : "";
       const asked = rest.filter((e) => e.kind === "asked"), after = rest.filter((e) => e.kind !== "asked");
       const [kj] = WORD[k.status] || WORD.done;
-      return `<div class="tgroup" data-key="g${k.id}" data-flip="dg${k.id}"><div class="th"><span class="n">#${k.id}</span><span class="tt">${esc(cap(k.title))}${k.major ? ` <span class="major" title="${esc(k.major)}">重大変更 Major change</span>` : ""}</span><span class="w">${kj} ${k.startedAt ? `${day(k.startedAt)}${k.endedAt ? ` to ${hm(k.endedAt)}` : ""}` : ""}</span></div>${asked.map(ev).join("")}${stepRow}${after.map(ev).join("")}${k.branch ? `<div class="ev" data-key="branch"><span class="at"></span><span class="k">・</span><div class="x hint">Branch ${esc(k.branch)}</div></div>` : ""}</div>`;
+      return `<div class="tgroup" data-key="g${k.id}" data-flip="dg${k.id}"><div class="th"><span class="n">#${k.id}</span><span class="tt">${esc(cap(k.title))}${k.major ? ` <span class="major" title="${esc(k.major)}">Major change</span>` : ""}</span><span class="w">${kj} ${k.startedAt ? `${day(k.startedAt)}${k.endedAt ? ` to ${hm(k.endedAt)}` : ""}` : ""}</span></div>${asked.map(ev).join("")}${stepRow}${after.map(ev).join("")}${k.branch ? `<div class="ev" data-key="branch"><span class="at"></span><span class="k">•</span><div class="x hint">Branch ${esc(k.branch)}</div></div>` : ""}</div>`;
     };
     const open = d.parked.filter((p) => p.status === "open");
-    const rel = t.links.length ? `<div class="dsec" data-key="rel" data-flip="d-rel"><div class="sechead"><span class="plate">関連 <small>Related threads</small></span></div><div class="rel">${t.links.map((l) => `<button data-open="${l.thread}"><b>${l.thread}</b>${esc(l.name)}<br><span class="hint">${esc(l.why)}</span></button>`).join("")}</div></div>` : "";
-    const pics = d.shows.length ? `<div class="dsec" data-key="pics" data-flip="d-pics"><div class="sechead"><span class="plate">図 <small>Pictures</small></span><span class="count">${d.shows.length}</span></div>${d.shows.map((s) => `<div class="tv" style="margin-bottom:10px"><div class="bar"><h2>${esc(s.title)}</h2><span class="meta">${day(s.at)}</span></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, 560)}</div></div>`).join("")}</div>` : "";
+    const rel = t.links.length ? `<div class="dsec" data-key="rel" data-flip="d-rel"><div class="sechead"><span class="plate">Related threads</span></div><div class="rel">${t.links.map((l) => `<button data-open="${l.thread}"><b>${l.thread}</b>${esc(l.name)}<br><span class="hint">${esc(l.why)}</span></button>`).join("")}</div></div>` : "";
+    const pics = d.shows.length ? `<div class="dsec" data-key="pics" data-flip="d-pics"><div class="sechead"><span class="plate">Pictures</span><span class="count">${d.shows.length}</span></div>${d.shows.map((s) => `<div class="tv" style="margin-bottom:10px"><div class="bar"><h2>${esc(s.title)}</h2><span class="meta">${day(s.at)}</span></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, 560)}</div></div>`).join("")}</div>` : "";
     const qa = loose.filter((e) => e.kind === "question" || e.kind === "answer" || e.kind === "note");
     // A thread the board only lists by name: its tasks aren't known until the full record arrives, so their places are held.
     const held = d.holding ? Array.from({ length: Math.min(d.holding, 6) }, () => `<div class="hold" style="height:72px"></div>`).join("") : "";
     const about = `${t.project ? `${esc(t.project)}. ` : ""}${t.prs.length ? `Pull requests ${t.prs.map((p) => "#" + p).join(", ")}. ` : ""}${t.createdAt ? `Started ${day(t.createdAt)}.` : ""}`;
-    return `<div class="dhead" data-key="h${t.id}">${lamp(t.state)}<div><div class="no">${t.id}<small class="dot" style="color:var(--amber-dim);margin-left:6px">番線</small></div><h2>${esc(t.name)}</h2><div class="hint">${about}</div></div><button class="key" data-close>閉 Close</button></div>
+    return `<div class="dhead" data-key="h${t.id}">${lamp(t.state)}<div><div class="no"><small>Thread</small>${t.id}</div><h2>${esc(t.name)}</h2><div class="hint">${about}</div></div><button class="key" data-close>Close</button></div>
       <div class="dbody" data-key="b${t.id}">
-        ${open.length ? `<section class="needs" data-key="parked" data-flip="d-parked"><div class="stripe"></div><div class="in">${open.map((p) => needRow({ kind: "parked", approvalId: "parked:" + p.id, text: cap(p.summary), sub: `Parked by task ${p.taskId} at ${hm(p.at)}`, detail: p.detail }, "d")).join("")}</div></section>` : ""}
-        <div class="dsec" data-key="flow" data-flip="d-flow"><div class="sechead"><span class="plate">経過 <small>What happened</small></span></div><div style="overflow-x:auto">${d.holding ? `<div class="hold" style="height:${Math.min(d.holding, 6) * 104 - 40}px"></div>` : picture({ kind: "flow", ...d.flow }, 600)}</div></div>
-        <div class="dsec" data-key="ask" data-flip="d-ask"><div class="sechead"><span class="plate">質問 <small>Ask about this thread</small></span></div>
+        ${open.length ? `<section class="needs" data-key="parked" data-flip="d-parked"><div class="stripe"></div><div class="in">${open.map((p) => needRow({ kind: "parked", signin: p.kind === "signin", approvalId: "parked:" + p.id, text: cap(p.summary), sub: `Parked by task ${p.taskId} at ${hm(p.at)}`, detail: p.detail }, "d")).join("")}</div></section>` : ""}
+        <div class="dsec" data-key="flow" data-flip="d-flow"><div class="sechead"><span class="plate">What happened</span></div><div style="overflow-x:auto">${d.holding ? `<div class="hold" style="height:${Math.min(d.holding, 6) * 104 - 40}px"></div>` : picture({ kind: "flow", ...d.flow }, 600)}</div></div>
+        <div class="dsec" data-key="ask" data-flip="d-ask"><div class="sechead"><span class="plate">Ask about this thread</span></div>
           <form class="ask" id="askform"><textarea id="askq" rows="1" placeholder="What did it change? How does this relate to thread 9?" aria-label="Your question"></textarea><button class="key" type="submit" ${asking ? "disabled" : ""}>${asking ? "Reading the thread…" : "Ask"}</button></form>
           <div id="askerr" class="err">${esc(askError)}</div>
           ${qa.length ? `<div style="margin-top:10px;display:grid;gap:8px">${qa.slice(-8).map((e) => (e.kind === "answer" ? `<div class="answer">${esc(e.detail || e.text)}</div>` : `<div><b>${hm(e.at)}</b> ${esc(e.text)}</div>`)).join("")}</div>` : ""}
         </div>
         ${rel}${pics}
-        <div class="dsec" data-key="hist" data-flip="d-hist"><div class="sechead"><span class="plate">履歴 <small>Full history</small></span><span class="count">${d.holding || t.tasks.length} task${(d.holding || t.tasks.length) === 1 ? "" : "s"}</span></div><div style="display:grid;gap:10px">${t.tasks.map(group).join("")}${held}</div></div>
+        <div class="dsec" data-key="hist" data-flip="d-hist"><div class="sechead"><span class="plate">Full history</span><span class="count">${d.holding || t.tasks.length} task${(d.holding || t.tasks.length) === 1 ? "" : "s"}</span></div><div style="display:grid;gap:10px">${t.tasks.map(group).join("")}${held}</div></div>
       </div>`;
   }
 
@@ -895,7 +1067,7 @@
    */
   function drawerHtml() {
     if (D && D.thread.id === openId) return drawer(D);
-    const close = `<button class="key" data-close>閉 Close</button>`;
+    const close = `<button class="key" data-close>Close</button>`;
     if (openFailed) return `<div class="dhead" data-key="h${openId}"><div></div><div class="err">Couldn't open thread ${openId}.</div>${close}</div>`;
     const t = B && B.threads.find((x) => x.id === openId);
     if (t) return drawer({ thread: t, events: t.recent.filter((e) => e.kind !== "step"), flow: sketch(t), shows: [], parked: [] });

@@ -934,6 +934,26 @@ test("a study turn puts the question and the picture on the board before a word 
   // Ending there is sent back once to draw it; the second time it's let go.
   assert.equal(teachStop(turn, false).decision, "block");
   assert.deepEqual(teachStop(turn, true), {});
+  const { finishStop, handBack } = await import("../brain.js");
+  // The endings he's sick of: waiting that never happens, and handing work back.
+  for (const r of [
+    "I'll wait for the build result notification before reporting.",
+    "The CI run on the Promote PR is still going; I'll check the preview and merge once it's green.",
+    "Google Drive wasn't signed in on my end so the file stayed local — you'll need to sign that in once.",
+    "The posts are drafted; it needs about 30 minutes of you pasting ready-made copy in your own browser.",
+    "I need your Twilio login to finish this.",
+  ])
+    assert.ok(handBack(r), r);
+  // Real finishes, and what genuinely is his.
+  for (const r of [
+    "SEO pages are live, IndexNow ping went out for 11 URLs, and the sitemap's resubmitted clean.",
+    "The fix is merged and live. Decision for you: refund the guest $149 or not.",
+    "Done. Nothing needs you.",
+  ])
+    assert.equal(handBack(r), null, r);
+  assert.equal(finishStop("I'll wait for CI to finish.", false).decision, "block");
+  assert.match(finishStop("I'll wait for CI to finish.", false).reason ?? "", /gh run watch/);
+  assert.deepEqual(finishStop("I'll wait for CI to finish.", true), {});
   assert.deepEqual(teachStop({ teach: false }, false), {});
   consume(ev({ type: "message_start" }), acc, turn);
   consume(ev({ type: "content_block_start", content_block: { type: "tool_use", name: "mcp__jarvis__show" } }), acc, turn);

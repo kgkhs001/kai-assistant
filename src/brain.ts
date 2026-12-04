@@ -272,6 +272,65 @@ export function teachStop(turn: Pick<Turn, "teach" | "shown"> | null, alreadyPus
   };
 }
 
+/** A task report that says it'll wait for something it could wait for now, rather than finishing. */
+const WAITS = [
+  /\b(?:i'?ll|i will|i'?m going to|going to)\s+(?:wait|check back|report back|keep an eye|monitor|follow up|circle back|let you know|update you|check (?:it|the \w+) (?:once|when|after))\b/i,
+  /\b(?:once|when|after)\s+(?:it|that|they|the (?:build|ci|checks?|deploy(?:ment)?|run|pipeline|tests?|job|pr|preview|upload|import|sync|export))\b[^.!?]{0,60}?\b(?:finish(?:es)?|lands?|pass(?:es)?|completes?|is done|goes? green|is live|merges?)\b[^.!?]{0,40}?\bi(?:'ll| will)\b/i,
+  /\bwaiting (?:for|on) (?:the )?(?:build|ci|checks?|deploy(?:ment)?|run|pipeline|notification|result)/i,
+  /\bi(?:'ll| will)\b[^.!?]{0,80}?\b(?:once|when|after|as soon as) (?:it'?s|it is|they'?re|they are|that'?s|it|they|the \w+(?: \w+)? (?:is|are|has|have|goes|go)) ?(?:green|done|finished|live|merged|deployed|complete[d]?|ready|passing|through|back|lands?|finishes|passes)\b/i,
+  /\bstill (?:going|running|building|deploying|in progress)\b[^.!?]{0,80}\bi(?:'ll| will)\b/i,
+];
+/** A task report that hands work back to him that a task could do (or ask for with one button). */
+const HANDS_BACK = [
+  /\byou(?:'ll| will)? (?:need|have) to\b/i,
+  /\b(?:i )?need(?:s)? (?:you|your help) to\b/i,
+  /\bi need (?:this|that|these|the|your|you|access)\b/i,
+  /\b(?:can|could) you (?:please )?(?:sign|log|paste|click|run|send|check|open|grant|give)\b/i,
+  /\b(?:wasn'?t|isn'?t|aren'?t|not|weren'?t) (?:signed|logged) in\b/i,
+  /\bsign(?:ed)? in (?:on my end|on your end|yourself|first)\b/i,
+  /\bplease (?:sign|log) in\b/i,
+  /\b(?:in|from|using) your own (?:browser|chrome|account)\b/i,
+  /\b(?:needs?|requires?) (?:a|your) (?:login|sign-?in)\b/i,
+  /\bonce you(?:'ve| have)? (?:signed|logged) in\b/i,
+];
+
+/**
+ * What's wrong with how a background task is about to end, if anything: it says it'll wait (and then doesn't), or it
+ * hands back to him work it could have done or asked for with one button. Null when the report is a real finish.
+ */
+export function handBack(report: string): "waits" | "hands back" | null {
+  const t = (report || "").replace(/\s+/g, " ");
+  if (!t.trim()) return null;
+  if (WAITS.some((r) => r.test(t))) return "waits";
+  if (HANDS_BACK.some((r) => r.test(t))) return "hands back";
+  return null;
+}
+
+/**
+ * The Stop hook's word on a background task that's about to end by waiting or by handing work back. Pushed back once
+ * (alreadyPushed): if it still ends the same way, it really does need him, and it ends.
+ */
+export function finishStop(report: string | undefined, alreadyPushed: boolean): { decision?: "block"; reason?: string } {
+  if (alreadyPushed) return {};
+  const why = handBack(report ?? "");
+  if (!why) return {};
+  const me = config.user;
+  return {
+    decision: "block",
+    reason: [
+      why === "waits"
+        ? `Not finished: your report says you'll wait or check back, but this task ends the moment you stop, so nothing would ever check.`
+        : `Not finished: your report hands work back to ${me}. He's asked for tasks to finish, not to stop with "I need this from you".`,
+      `Before you end, take care of it yourself:`,
+      `- Waiting on a build, CI, a deploy, checks or an upload: wait for it now, in this task (gh run watch, gh pr checks --watch, vercel inspect --wait, or a Bash loop with sleep, up to about 20 minutes), then report the real outcome. Longer than that: agenda_add a follow-up that does the check, and say it's scheduled.`,
+      `- A site wants a sign-in: call pw_signin with the page (he gets one button, and this work picks up again by itself once he's signed in). Never tell him to sign in or to do it "in his own browser".`,
+      `- Work you were going to leave for him by hand (pasting copy into a site, clicking through a dashboard, running a command, filling a form): do it yourself with pw_run, the shell, or your desktop.`,
+      `- Something missing (a key, a setting, a file): look for it first (his env files, ~/.jarvis/secrets, the project's .env, the CLI's own login, memory_search). Try at least two other routes.`,
+      `Only these can be left to him: moving money, deleting data, a 2FA code, a password you'd have to type, or a decision that's genuinely his. If that's all that's left, end with your report as it is, in the same two sentences.`,
+    ].join("\n"),
+  };
+}
+
 /** An offer tacked on the end ("want me to check it now?"), which the rules ban and he doesn't need to hear. */
 const OFFER = /^(?:want me to|do you want me to|should i|shall i|would you like|let me know|is there anything|i can (?:also|keep|check|look))\b/i;
 
@@ -371,7 +430,7 @@ You have a browser of your own (desk_open, desk_read, desk_click, desk_type, des
 
 ## Playwright: the fast browser
 For anything with more than a couple of clicks, or that has to be checked, use pw_run instead of the desk: real Playwright on Chrome, a whole run of steps in one call, each step waiting for the page by itself, and expect steps that assert text, address, title or count. It ends with the page's snapshot: act on refs (e12) from it. A failure says which step and why, with a picture.
-- Sessions keep their sign-ins. A login wall: pw_show puts that session in front of ${me} once. A page only his own Chrome can open (a Vercel preview behind SSO): pw_attach, then session "chrome"; Chrome asks him to allow it.
+- Every session shares one set of sign-ins, so use "main" (another name only to run two at once; "solo-…" only for a second account on the same site). A login wall: pw_signin with the page. In conversation it opens the window for ${me}; in a background task it puts one "Sign in" button on his board and the task picks up again by itself once he's signed in. Never tell him to sign in or to do it "in his own browser". A page only his own Chrome can open (a Vercel preview behind SSO): pw_attach, then session "chrome"; Chrome asks him to allow it.
 - A flow that passed and will be wanted again (a Kanha booking, a TruckDay receive): pw_flow_save it, then pw_flow_run it as the regression check, with base_url for staging, a preview or production.
 - Same rules as the desk: no passwords or card numbers, and a step that pays or deletes stops until it's run again with confirm.
 
@@ -886,6 +945,20 @@ function teachGuard(turn: () => Turn | null) {
   };
 }
 
+/** A background task doesn't end by saying it'll wait, or by handing him work it could do (pushed back once). */
+function finishGuard() {
+  return {
+    hooks: [
+      async (input: unknown) => {
+        const i = input as { stop_hook_active?: boolean; last_assistant_message?: string };
+        const out = finishStop(i.last_assistant_message, Boolean(i.stop_hook_active));
+        if (out.decision) log("finish guard", "task tried to end by waiting or handing back; sent back to finish", (i.last_assistant_message ?? "").slice(0, 160));
+        return out;
+      },
+    ],
+  };
+}
+
 function buildOptions(o: {
   resume?: string;
   effort?: RunOptions["effort"];
@@ -930,7 +1003,7 @@ function buildOptions(o: {
     // In conversation it asks out loud; a task decides and says what it assumed.
     disallowedTools: ["AskUserQuestion", ...(o.background ? BACKGROUND_OFF : [])],
     hooks: {
-      ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : {}),
+      ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : o.background ? { Stop: [finishGuard()] } : {}),
       PermissionDenied: [
         {
           hooks: [
@@ -1521,7 +1594,9 @@ async function mockRun(prompt: string, opts: RunOptions): Promise<RunResult> {
     if (opts.abort?.signal.aborted) return { text: "", sessionId, costUsd: 0, turns: i, error: "stopped" };
   }
   await emit(text);
-  if (/approve|bash|run|\brefund\b/i.test(prompt)) {
+  // What he asked, not the rules a background task is handed first (they mention commands to run).
+  const asked = prompt.replace(/^\[Background task [\s\S]*?\]\n\n/, "");
+  if (/approve|bash|run|\brefund\b/i.test(asked)) {
     opts.onEvent?.({ type: "tool", name: "Bash", summary: "Saying hello in Terminal…" });
     // "refund" in the ask stands in for a step that moves money.
     const money = /\brefund\b/i.test(prompt);

@@ -2801,27 +2801,22 @@ struct CaptionPill: View {
     }
 }
 
-// MARK: - The pill (top of the screen): an annunciator strip, the same control room as the board
+// MARK: - The pill (top of the screen): a black capsule, like the Dynamic Island
 
-/// The board's colours and lettering (ui/board.html), so the strip at the top and the panel at the side are one machine:
-/// a black screen, amber for Kai, green while it runs, red when it needs him.
+/// The pill's colours: one soft glowing dot says what Kai is doing (the same blue, green and red as the board), on a
+/// black capsule that grows out of the top of the screen.
 enum Board {
-    static let screen = Color(red: 0.020, green: 0.020, blue: 0.020)     // #050505
-    static let amber = Color(red: 1.000, green: 0.639, blue: 0.102)      // #ffa31a
-    static let amberDim = Color(red: 0.541, green: 0.353, blue: 0.071)   // #8a5a12
-    static let amberInk = Color(red: 0.141, green: 0.078, blue: 0.000)   // #241400
-    static let red = Color(red: 1.000, green: 0.231, blue: 0.184)        // #ff3b2f
-    static let redDim = Color(red: 0.369, green: 0.086, blue: 0.067)     // #5e1611
-    static let redInk = Color(red: 0.122, green: 0.012, blue: 0.000)     // #1f0300
-    static let green = Color(red: 0.180, green: 0.898, blue: 0.616)      // #2ee59d
-    static let greenInk = Color(red: 0.000, green: 0.141, blue: 0.102)   // #00241a
-    static let plate = Color(red: 0.910, green: 0.878, blue: 0.800)      // #e8e0cc
-    static let plateInk = Color(red: 0.082, green: 0.075, blue: 0.059)   // #15130f
-    static let text = Color(red: 0.949, green: 0.918, blue: 0.847)       // #f2ead8
-    static let unlit = Color(red: 0.098, green: 0.106, blue: 0.110)      // #191b1c
-    static let unlitInk = Color(red: 0.365, green: 0.353, blue: 0.322)   // #5d5a52
+    static let ink = Color.black
+    static let text = Color(red: 0.961, green: 0.961, blue: 0.969)       // #f5f5f7
+    static let dim = Color(red: 0.631, green: 0.631, blue: 0.651)        // #a1a1a6
+    static let blue = Color(red: 0.039, green: 0.518, blue: 1.000)       // #0a84ff
+    static let sky = Color(red: 0.392, green: 0.824, blue: 1.000)        // #64d2ff
+    static let green = Color(red: 0.188, green: 0.820, blue: 0.345)      // #30d158
+    static let red = Color(red: 1.000, green: 0.271, blue: 0.227)        // #ff453a
+    static let violet = Color(red: 0.749, green: 0.353, blue: 0.949)     // #bf5af2
+    static let off = Color(red: 0.388, green: 0.388, blue: 0.400)        // #636366
 
-    /// One lamp: its word, its lit colour and the ink on it, and the colour the bars and the rule under the strip take.
+    /// What the dot says: its word, its colour, and the colour the bars take.
     struct Lamp: Equatable {
         let word: String
         let fill: Color
@@ -2829,28 +2824,24 @@ enum Board {
         let signal: Color
     }
 
-    /// Amber while it listens, green while it runs (the board's 運転), cream while it answers, red when it needs his
-    /// yes or no (the board's 要確認, and it flashes the same way). Standing by and stopped are unlit.
+    /// Blue while it listens, violet while it thinks, white while it answers, red when it needs his yes or no.
     static func lamp(_ s: JState) -> Lamp {
         switch s {
-        case .listening: return Lamp(word: "聴取", fill: amber, ink: amberInk, signal: amber)
-        case .thinking: return Lamp(word: "運転", fill: green, ink: greenInk, signal: green)
-        case .speaking: return Lamp(word: "応答", fill: plate, ink: plateInk, signal: plate)
-        case .confirming: return Lamp(word: "要確認", fill: red, ink: redInk, signal: red)
-        case .idle: return Lamp(word: "待機", fill: unlit, ink: amber, signal: amberDim)
-        case .offline: return Lamp(word: "停止", fill: unlit, ink: unlitInk, signal: unlitInk)
+        case .listening: return Lamp(word: "Listening", fill: sky, ink: text, signal: sky)
+        case .thinking: return Lamp(word: "Working", fill: violet, ink: text, signal: violet)
+        case .speaking: return Lamp(word: "Speaking", fill: text, ink: text, signal: text)
+        case .confirming: return Lamp(word: "Needs you", fill: red, ink: red, signal: red)
+        case .idle: return Lamp(word: "Ready", fill: blue, ink: dim, signal: blue.opacity(0.6))
+        case .offline: return Lamp(word: "Offline", fill: off, ink: dim, signal: off)
         }
     }
 
-    /// The board's dot-matrix face (DotGothic16, carried in the app bundle). The system face stands in if it's missing.
-    static func dot(_ size: CGFloat) -> Font { Font.custom("DotGothic16-Regular", size: size) }
-    /// What the board reads in.
-    static func read(_ size: CGFloat) -> Font { Font.custom("HiraginoSans-W5", size: size) }
+    /// San Francisco, rounded for the little word, plain for what's said.
+    static func dot(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
+    static func read(_ size: CGFloat) -> Font { .system(size: size, weight: .medium) }
 
-    static func registerFont() {
-        guard let url = Bundle.main.url(forResource: "DotGothic16-Kai", withExtension: "ttf") else { return }
-        _ = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-    }
+    /// Kept so older builds' calls still compile; the pill no longer uses a bundled face.
+    static func registerFont() {}
 }
 
 /// The pill's size right now (measured by SwiftUI), so clicks land on it and pass through everywhere else.
@@ -2861,33 +2852,36 @@ struct PillSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
-/// The lamp at the left of the strip: a lit block with the state's word on it, like the lamps on the board.
-/// Waiting on his yes or no, it flashes red (still, if he's asked for less motion).
+/// The dot at the left of the pill: a soft glowing light in the state's colour. Waiting on his yes or no, it breathes
+/// (still, if he's asked for less motion), and says so in a word.
 struct LampPlate: View {
     let lamp: Board.Lamp
     let flashing: Bool
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        if flashing && !still {
-            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 0.55)) { timeline in
-                plate(dark: Int(timeline.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 1)
+        HStack(spacing: 7) {
+            if flashing && !still {
+                TimelineView(.animation) { tl in
+                    let t = tl.date.timeIntervalSinceReferenceDate
+                    light(0.55 + 0.45 * (0.5 + 0.5 * sin(t * 3.2)))
+                }
+            } else {
+                light(1)
             }
-        } else {
-            plate(dark: false)
+            if flashing {
+                Text(lamp.word).font(Board.dot(12)).foregroundColor(lamp.ink).fixedSize()
+            }
         }
+        .padding(.leading, 4)
     }
 
-    private func plate(dark: Bool) -> some View {
-        Text(lamp.word)
-            .font(Board.dot(14))
-            .foregroundColor(dark ? Board.red : lamp.ink)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 7)
-            .frame(minWidth: 44, minHeight: 26)
-            .background(Rectangle().fill(dark ? Board.redDim : lamp.fill))
-            .overlay(Rectangle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+    private func light(_ level: Double) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [lamp.fill, lamp.fill.opacity(0.75)], center: .center, startRadius: 0, endRadius: 6))
+            .frame(width: 10, height: 10)
+            .shadow(color: lamp.fill.opacity(0.8 * level), radius: 6)
+            .opacity(0.6 + 0.4 * level)
     }
 }
 
@@ -2933,7 +2927,7 @@ struct VoiceBars: View {
                 let level = follow.step(toward: Double(state == .speaking ? feed.out : feed.mic), at: t)
                 for i in 0..<5 {
                     let h = height(i, t, level)
-                    ctx.fill(Path(CGRect(x: CGFloat(i) * 5, y: (size.height - h) / 2, width: 3, height: h)), with: .color(color))
+                    ctx.fill(Path(roundedRect: CGRect(x: CGFloat(i) * 5, y: (size.height - h) / 2, width: 3, height: h), cornerRadius: 1.5), with: .color(color))
                 }
             }
             .frame(width: 23, height: 20)
@@ -2958,42 +2952,44 @@ struct VoiceBars: View {
     }
 }
 
-/// The pill: a black strip at the top center of the screen with square corners and an amber edge. A lamp says what
-/// Kai is doing, the bars move with whoever is talking, and the words are what he's saying or what Kai answers. It
-/// grows out of nothing when called, stretches to fit, and shrinks away when it's done.
+/// The pill: a black capsule at the top center of the screen, like the Dynamic Island. A glowing dot says what Kai is
+/// doing, the bars move with whoever is talking, and the words are what he's saying or what Kai answers. It grows out
+/// of the top when called, stretches to fit, and shrinks back when it's done.
 struct PillView: View {
     @ObservedObject var c: Controller
 
     var body: some View {
         let lamp = Board.lamp(c.state)
+        let tall = !c.caption.isEmpty
         HStack(alignment: .center, spacing: 10) {
             LampPlate(lamp: lamp, flashing: c.state == .confirming)
             VoiceBars(state: c.state, feed: c.levels, hearing: c.hearing, color: lamp.signal)
-            if !c.caption.isEmpty {
+            if tall {
                 Text(c.caption)
                     .font(Board.read(13))
                     .foregroundColor(Board.text)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
         }
-        .padding(.leading, 7)
-        .padding(.trailing, c.caption.isEmpty ? 10 : 14)
-        .padding(.top, 7)
-        .padding(.bottom, 9)
-        .frame(minHeight: 42)
-        // The shadow hangs off the black plate alone. On the whole strip it had to be blurred again every time the bars
-        // or the words moved; the plate is one flat rectangle, so the shadow is the same one and costs nothing to keep.
-        .background(Rectangle().fill(Board.screen).shadow(color: Color.black.opacity(0.5), radius: 7, x: 0, y: 3))
-        // The rule under the strip takes the lamp's colour, like the amber line under the board's header.
-        .overlay(alignment: .bottom) { Rectangle().fill(lamp.signal).frame(height: 2) }
-        .overlay(Rectangle().strokeBorder(Board.amberDim, lineWidth: 1))
-        .contentShape(Rectangle())
+        .padding(.leading, 12)
+        .padding(.trailing, tall ? 16 : 14)
+        .padding(.vertical, tall ? 10 : 8)
+        .frame(minHeight: 38)
+        // One flat black shape, so its shadow is drawn once and kept (the bars and words move above it, not in it).
+        .background(
+            RoundedRectangle(cornerRadius: tall ? 20 : 19, style: .continuous)
+                .fill(Board.ink)
+                .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 6)
+        )
+        .overlay(RoundedRectangle(cornerRadius: tall ? 20 : 19, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onTapGesture { c.toggle() }
         .background(GeometryReader { g in Color.clear.preference(key: PillSizeKey.self, value: g.size) })
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: c.caption)
-        .animation(.easeInOut(duration: 0.25), value: c.state)
+        .animation(.spring(response: 0.38, dampingFraction: 0.8), value: c.caption)
+        .animation(.easeInOut(duration: 0.3), value: c.state)
     }
 }
 
@@ -3072,6 +3068,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         control.start()
         controller.start()
         DashboardPanel.shared.start(base: serverBase)
+        AskPanel.shared.start(base: serverBase)
         KaiHands.shared.start()
         KaiSpace.shared.start(base: serverBase)
         TakeoverPanel.shared.start(base: serverBase) { [weak self] up in

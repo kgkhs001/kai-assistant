@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.js";
 import { awayState, lookSeq, openParked } from "./away.js";
-import { allowBlocked, askThread, board, recentShows, threadDetail } from "./board.js";
+import { allowBlocked, askThread, asksNow, board, recentShows, threadDetail } from "./board.js";
 import { renameThread, threadOfTask } from "./threads.js";
 import { trailFor } from "./trail.js";
 import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
@@ -343,6 +343,7 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && p === "/api/status") return json(res, 200, await status());
       if (req.method === "GET" && p === "/api/sessions") return json(res, 200, recentSessions());
       if (req.method === "GET" && p === "/api/approvals") return json(res, 200, pendingApprovals());
+      if (req.method === "GET" && p === "/api/asks") return json(res, 200, asksNow());
       if (req.method === "GET" && p === "/api/tasks") return json(res, 200, tasksForApi());
       if (req.method === "GET" && p === "/api/notices") return json(res, 200, pendingNotices());
 

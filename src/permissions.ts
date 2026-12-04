@@ -146,6 +146,8 @@ export const ALWAYS_ALLOW: string[] = [
     "pw_shot",
     "pw_sessions",
     "pw_close",
+    // Asking him for a sign-in: puts a button on his board (or opens the window in conversation). Nothing else.
+    "pw_signin",
     // Looking at its own desktop, and taking him over to watch. Working there is reviewed like any other action.
     "desktop_look",
     "desktop_controls",
@@ -499,6 +501,8 @@ export function activity(toolName: string, input: Record<string, unknown>): stri
       return "Reading the page in its browser…";
     case "pw_attach":
       return "Connecting to your Chrome…";
+    case "pw_signin":
+      return "Asking you for one sign-in…";
     case "desktop_open":
       return "Opening it on its own desktop…";
     case "desktop_look":

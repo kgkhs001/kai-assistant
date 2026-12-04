@@ -15,7 +15,7 @@ import { allThreads, digest, getThread, recordOnThread, redact, relatedText, thr
 const minutes = (iso?: string) => (iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : 0);
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
-export type Need = { id: string; kind: "parked" | "approval" | "decision" | "failed"; text: string; sub?: string; detail?: string; thread?: number; taskId?: number; approvalId?: string; at?: string };
+export type Need = { id: string; kind: "parked" | "approval" | "decision" | "failed"; text: string; sub?: string; detail?: string; thread?: number; taskId?: number; approvalId?: string; at?: string; signin?: boolean };
 
 export type BoardTask = { id: number; title: string; status: string; minutes?: number; activity?: string; outcome?: string; major?: string; startedAt?: string; endedAt?: string; branch?: string; parent?: number };
 
@@ -123,7 +123,7 @@ function needsNow(tasks: Task[], dash: ReturnType<typeof dashboard>): Need[] {
     out.push({ id: a.id, kind: "approval", approvalId: a.id, text: cap(a.summary), sub: t ? `Thread ${t.thread ?? "?"} · ${t.title}` : "From the conversation", detail: a.detail === a.summary ? undefined : redact(a.detail.slice(0, 600)), thread: t?.thread, taskId: t?.id });
   }
   for (const p of openParked()) {
-    out.push({ id: p.id, kind: "parked", approvalId: `parked:${p.id}`, text: cap(p.summary), sub: `Thread ${p.thread ?? "?"} · ${p.title} · parked ${minutes(p.at) < 90 ? `${minutes(p.at)}m` : `${Math.round(minutes(p.at) / 60)}h`} ago`, detail: redact(p.detail.slice(0, 600)), thread: p.thread, taskId: p.taskId, at: p.at });
+    out.push({ id: p.id, kind: "parked", approvalId: `parked:${p.id}`, text: cap(p.summary), sub: `Thread ${p.thread ?? "?"} · ${p.title} · parked ${minutes(p.at) < 90 ? `${minutes(p.at)}m` : `${Math.round(minutes(p.at) / 60)}h`} ago`, detail: redact(p.detail.slice(0, 600)), thread: p.thread, taskId: p.taskId, at: p.at, ...(p.kind === "signin" ? { signin: true } : {}) });
   }
   // That's all that belongs in front of him. A thread that didn't finish shows on its own lamp; setup reminders and
   // self-updates waiting for a look are on the second page (counted in the footer).
@@ -133,6 +133,44 @@ function needsNow(tasks: Task[], dash: ReturnType<typeof dashboard>): Need[] {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * What needs him right now, for the card that pops up on his screen (AskCard.swift): a sign-in (the button opens that
+ * page in Kai's browser) or a yes (money moving, deleting data, anything else a task is holding for him). Nothing else
+ * ever needs him, so nothing else is on it.
+ */
+export type Ask = { id: string; kind: "signin" | "money" | "delete" | "ask"; title: string; text: string; sub: string; host?: string; thread?: number; at?: string };
+export function asksNow(): Ask[] {
+  const out: Ask[] = [];
+  for (const a of pendingApprovals()) {
+    const kind = a.gate?.kind === "money" || a.gate?.kind === "delete" ? a.gate.kind : "ask";
+    out.push({ id: a.id, kind, title: kind === "money" ? "Approve a payment" : kind === "delete" ? "Approve deleting" : "Okay this step", text: cap(a.summary), sub: a.gate?.why ? cap(a.gate.why) : "Kai is waiting on this" });
+  }
+  for (const p of openParked()) {
+    let host: string | undefined;
+    if (p.kind === "signin") {
+      try {
+        host = new URL(p.detail).hostname.replace(/^www\./, "");
+      } catch {
+        /* not an address */
+      }
+    }
+    // Several tasks waiting on the same sign-in: one card.
+    if (host && out.some((o) => o.host === host)) continue;
+    const kind = p.kind === "signin" ? "signin" : p.kind === "money" || p.kind === "delete" ? p.kind : "ask";
+    out.push({
+      id: `parked:${p.id}`,
+      kind,
+      title: kind === "signin" ? `Sign in to ${host ?? "a site"}` : kind === "money" ? "Approve a payment" : kind === "delete" ? "Approve deleting" : "Okay this step",
+      text: kind === "signin" ? "Kai's browser opens on the page. Sign in, close the window, and the work carries on by itself." : cap(p.summary),
+      sub: `Thread ${p.thread ?? "?"} · ${p.title}`,
+      ...(host ? { host } : {}),
+      ...(p.thread !== undefined ? { thread: p.thread } : {}),
+      at: p.at,
+    });
+  }
+  return out;
+}
 const DAY = 24 * 3600_000;
 
 export function board(): Board {

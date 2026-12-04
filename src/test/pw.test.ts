@@ -12,7 +12,7 @@ process.env.JARVIS_HOME = home;
 process.env.JARVIS_BRAIN = "mock";
 process.env.JARVIS_EMBED = "hash";
 
-const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText, cookiesToRestore } = await import("../pw.js");
+const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText, cookiesToRestore, mergeCookies, mergeOrigins, signInWall, isSolo } = await import("../pw.js");
 const { gate } = await import("../policy.js");
 const { ALWAYS_ALLOW, BACKGROUND_OFF } = await import("../permissions.js");
 const { browserPath } = await import("../desk.js");
@@ -100,6 +100,10 @@ const server = http.createServer((req, res) => {
   if (p === "/login") {
     res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "sid=krishna; Path=/; HttpOnly" });
     return void res.end("<!doctype html><title>Signed in</title><p>Welcome</p>");
+  }
+  if (p === "/signin") {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    return void res.end('<!doctype html><title>Sign in</title><form><input name="email"><input type="password" name="pw"><button>Sign in</button></form>');
   }
   if (p === "/me") {
     const who = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
@@ -219,6 +223,46 @@ test("a session shown on his screen keeps the sign-in he makes there, and quits 
   } finally {
     proc.kill("SIGKILL");
   }
+});
+
+test("one set of sign-ins: newer cookies win, expired ones drop out (a sign-out), localStorage merges by site", () => {
+  const c = (name: string, value: string, expires = -1, domain = "console.twilio.com") => ({ name, value, domain, path: "/", expires, httpOnly: true, secure: true, sameSite: "Lax" as const });
+  const now = 1_800_000_000;
+  const merged = mergeCookies([c("sid", "old"), c("pref", "x", now + 100)], [c("sid", "new"), c("pref", "gone", now - 1), c("a", "1", -1, "retellai.com")], now);
+  assert.deepEqual(merged.map((k) => `${k.name}=${k.value}`).sort(), ["a=1", "sid=new"]);
+  const o = mergeOrigins([{ origin: "https://app.x.com", localStorage: [{ name: "token", value: "1" }, { name: "theme", value: "dark" }] }], [{ origin: "https://app.x.com", localStorage: [{ name: "token", value: "2" }] }]);
+  assert.deepEqual(o, [{ origin: "https://app.x.com", localStorage: [{ name: "token", value: "2" }, { name: "theme", value: "dark" }] }]);
+  assert.ok(isSolo("solo-kanha-twilio") && !isSolo("kanha-twilio"));
+});
+
+test("a sign-in page is recognised by its address or a password box, and not mistaken elsewhere", () => {
+  assert.equal(signInWall("https://www.twilio.com/login?next=/console", false), "www.twilio.com");
+  assert.equal(signInWall("https://accounts.google.com/v3/signin/identifier", false), "accounts.google.com");
+  assert.equal(signInWall("https://dashboard.retellai.com/sign-in", false), "dashboard.retellai.com");
+  assert.equal(signInWall("https://app.example.com/home", true), "app.example.com");
+  assert.equal(signInWall("https://blog.example.com/author/krishna", false), null);
+  assert.equal(signInWall("https://www.authentic.com/", false), null);
+  assert.equal(signInWall("about:blank", true), null);
+});
+
+test("a sign-in made in one session reaches a session with another name; a solo session keeps to itself", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  const signedIn = await pw.run([{ do: "goto", url: `${base}/login` }], { session: "share-a", snapshot: false });
+  assert.ok(signedIn.ok, runText(signedIn));
+  await pw.close("share-a");
+  // A task that names its session after the site (the old way): it starts signed in.
+  const other = await pw.run([{ do: "goto", url: `${base}/me` }, { do: "expect", text: "Signed in as krishna" }], { session: "kanha-share", snapshot: false });
+  assert.ok(other.ok, runText(other));
+  await pw.close("kanha-share");
+  const solo = await pw.run([{ do: "goto", url: `${base}/me` }, { do: "expect", text: "Please log in" }], { session: "solo-share", snapshot: false });
+  assert.ok(solo.ok, runText(solo));
+  await pw.close("solo-share");
+});
+
+test("a run that lands on a sign-in page says so and points at pw_signin, instead of failing quietly", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
+  const r = await pw.run([{ do: "goto", url: `${base}/signin` }], { session: "wall", snapshot: false });
+  assert.equal(r.signIn, "127.0.0.1");
+  assert.match(runText(r), /pw_signin/);
+  await pw.close("wall");
 });
 
 test("attaching to a running Chrome gives Kai a tab of its own, and closing leaves that Chrome running", { skip: !chrome && "no Chrome here", timeout: 60_000 }, async () => {
