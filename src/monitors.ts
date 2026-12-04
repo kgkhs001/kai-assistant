@@ -157,6 +157,32 @@ const localMinutes = (d = new Date()) => {
   return (h % 24) * 60 + m;
 };
 
+/** Routines that should have written their file by now and haven't. Asleep at 7:00, the brief starts on the next wake
+ *  (often a few-second dark wake) and finishes slice by slice, hours later on the clock. So one only counts as missed
+ *  once the Mac has been awake a while and its job isn't still running. */
+export function missedRoutines(o: { minutes: number; has: (name: string) => boolean; day: string; awakeMin: number; running: { brief: boolean; wrapUp: boolean } }): string[] {
+  const missing: string[] = [];
+  if (o.awakeMin < 20) return missing;
+  if (o.minutes > 9 * 60 && !o.running.brief && !o.has(`${o.day}.md`)) missing.push("morning brief");
+  if (o.minutes > 22 * 60 + 30 && !o.running.wrapUp && !o.has(`${o.day}-evening.md`)) missing.push("wrap-up");
+  return missing;
+}
+
+/** Minutes since the Mac last woke (dark wakes included). Not a Mac: as good as forever. */
+async function awakeMinutes(): Promise<number> {
+  if (process.platform !== "darwin") return Infinity;
+  const out = await run("sysctl", ["-n", "kern.waketime"], { timeout: 3000 }).then((r) => r.stdout, () => "");
+  const sec = Number(/sec = (\d+)/.exec(out)?.[1]);
+  return sec ? (Date.now() - sec * 1000) / 60_000 : Infinity;
+}
+
+/** Whether a launchd job of ours is running right now. */
+async function jobRunning(label: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  const out = await run("launchctl", ["print", `gui/${process.getuid?.()}/${label}`], { timeout: 5000 }).then((r) => r.stdout, () => "");
+  return /^\tstate = running$/m.test(out);
+}
+
 /** net: it reaches the internet, so it only runs when the network is up. */
 type Monitor = { id: string; everyMin: number; net?: boolean; run: () => Promise<CheckResult[]> };
 
@@ -254,11 +280,14 @@ export const MONITORS: Monitor[] = [
     id: "routines",
     everyMin: 30,
     run: async () => {
-      const missing: string[] = [];
-      const has = (name: string) => fs.existsSync(path.join(paths.briefs, name));
-      const now = localMinutes();
-      if (now > 9 * 60 && !has(`${isoDay()}.md`)) missing.push("morning brief");
-      if (now > 22 * 60 + 30 && !has(`${isoDay()}-evening.md`)) missing.push("wrap-up");
+      const [awake, briefRunning, wrapUpRunning] = await Promise.all([awakeMinutes(), jobRunning("com.krishna.jarvis-brief"), jobRunning("com.krishna.jarvis-evening")]);
+      const missing = missedRoutines({
+        minutes: localMinutes(),
+        has: (name) => fs.existsSync(path.join(paths.briefs, name)),
+        day: isoDay(),
+        awakeMin: awake,
+        running: { brief: briefRunning, wrapUp: wrapUpRunning },
+      });
       return [{ id: "system.routines", group: "system", title: "Routines", level: missing.length ? "warn" : "ok", summary: missing.length ? `Didn't run: ${missing.join(", ")}` : "On schedule", repairable: missing.length > 0 }];
     },
   },
