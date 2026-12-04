@@ -42,7 +42,7 @@ const { companies, envFileValue, findCompany, ensureCompanies, companyOfProject 
 ensureCompanies();
 const { openEnvelope, siteStatus } = await import("../sources.js");
 const { supportTicket, prTicket, byPriority } = await import("../tickets.js");
-const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats, MONITORS } = await import("../monitors.js");
+const { alertText, sinceRestart, ticketsCheck, errorSignatures, runMonitors, readChecks, worst, voiceStats, MONITORS, missedRoutines } = await import("../monitors.js");
 const { addExpected, advance, ledgerFindings, markPaid, payoutFindings, readLedger, usd } = await import("../money.js");
 const { parseSchedule, isDue, parseSkill, saveSkill, skills, findSkill, skillsPrompt } = await import("../skills.js");
 const { conditionMet } = await import("../scheduler.js");
@@ -956,4 +956,18 @@ test("a study turn puts the question and the picture on the board before a word 
   const plain: string[] = [];
   consume(ev({ type: "content_block_delta", delta: { type: "text_delta", text: "Deployed." } }), newAccumulator(), { approver: async () => false, voice: false, onText: (t: string) => plain.push(t) });
   assert.deepEqual(plain, ["Deployed."]);
+});
+
+test("routines: a brief the Mac slept through isn't reported as missed until it's had an awake chance", () => {
+  const none = () => false;
+  const base = { minutes: 9 * 60 + 2, has: none, day: "2026-12-03", running: { brief: false, wrapUp: false } };
+  // A dark wake at 9:01: the Mac has been up seconds, the 7:00 brief hasn't had a chance.
+  assert.deepEqual(missedRoutines({ ...base, awakeMin: 0.1 }), []);
+  // Awake a while, but the brief launchd started on wake is still going.
+  assert.deepEqual(missedRoutines({ ...base, awakeMin: 60, running: { brief: true, wrapUp: false } }), []);
+  // Awake a while, nothing running, nothing written: that's a real miss.
+  assert.deepEqual(missedRoutines({ ...base, awakeMin: 60 }), ["morning brief"]);
+  assert.deepEqual(missedRoutines({ ...base, awakeMin: 60, has: (n) => n === "2026-12-03.md" }), []);
+  assert.deepEqual(missedRoutines({ ...base, minutes: 23 * 60, awakeMin: 60, has: (n) => n === "2026-12-03.md" }), ["wrap-up"]);
+  assert.deepEqual(missedRoutines({ ...base, minutes: 8 * 60, awakeMin: 60 }), []);
 });
