@@ -3035,6 +3035,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var panel: FloatingPanel!
     var statusItem: NSStatusItem!
     var hotKeyRef: EventHotKeyRef?
+    var hudHotKeyRef: EventHotKeyRef?
     var visibleWatch: AnyCancellable?
     var nameWatch: AnyCancellable?
     var talkItem: NSMenuItem?
@@ -3069,6 +3070,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.start()
         DashboardPanel.shared.start(base: serverBase)
         AskPanel.shared.start(base: serverBase)
+        HudOverlay.shared.start(base: serverBase, controller: controller)
         KaiHands.shared.start()
         KaiSpace.shared.start(base: serverBase)
         TakeoverPanel.shared.start(base: serverBase) { [weak self] up in
@@ -3230,6 +3232,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pin = NSMenuItem(title: "Keep \(controller.name) on screen", action: #selector(togglePinned), keyEquivalent: "")
         pinItem = pin
         menu.addItem(pin)
+        let hudSummon = NSMenuItem(title: "HUD when I talk to \(controller.name)", action: #selector(toggleHudSummon), keyEquivalent: "")
+        HudOverlay.shared.summonItem = hudSummon
+        menu.addItem(hudSummon)
+        let hudPin = NSMenuItem(title: "Keep the HUD up  ⌥⇧H", action: #selector(toggleHudPinned), keyEquivalent: "")
+        HudOverlay.shared.pinItem = hudPin
+        menu.addItem(hudPin)
         let flute = NSMenuItem(title: "Flute chimes", action: #selector(toggleFlute), keyEquivalent: "")
         fluteItem = flute
         menu.addItem(flute)
@@ -3262,6 +3270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.pinned.toggle()
         refreshChecks()
     }
+    @objc func toggleHudSummon() { HudOverlay.shared.onSummon.toggle(); HudOverlay.shared.refreshChecks() }
+    @objc func toggleHudPinned() { HudOverlay.shared.togglePinned() }
     @objc func toggleFlute() {
         controller.flute.toggle()
         refreshChecks()
@@ -3279,6 +3289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinItem?.state = controller.pinned ? .on : .off
         fluteItem?.state = controller.flute ? .on : .off
         announceItem?.state = controller.announceTasks ? .on : .off
+        HudOverlay.shared.refreshChecks()
     }
     @objc func newTopic() {
         controller.newTopic()
@@ -3304,12 +3315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌥Space via Carbon — works without Accessibility permission.
     func registerHotKey() {
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ -> OSStatus in
-            Task { @MainActor in (NSApp.delegate as? AppDelegate)?.controller.toggle() }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
+            // Which key: 1 is ⌥Space (talk), 2 is ⌥⇧H (keep the HUD up).
+            var hk = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
+            let which = hk.id
+            Task { @MainActor in
+                if which == 2 { HudOverlay.shared.togglePinned() } else { (NSApp.delegate as? AppDelegate)?.controller.toggle() }
+            }
             return noErr
         }, 1, &eventType, nil, nil)
         let id = EventHotKeyID(signature: OSType(0x4A525653), id: 1) // "JRVS"
         RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
+        let hud = EventHotKeyID(signature: OSType(0x4A525653), id: 2)
+        RegisterEventHotKey(UInt32(kVK_ANSI_H), UInt32(optionKey | shiftKey), hud, GetApplicationEventTarget(), 0, &hudHotKeyRef)
     }
 }
 

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerApproval, pendingApprovals, waitForApproval } from "./approvals.js";
 import { awayState, lookSeq, openParked } from "./away.js";
+import { overlayState, setOverlay, sysStats } from "./overlay.js";
 import { allowBlocked, askThread, asksNow, board, recentShows, threadDetail } from "./board.js";
 import { renameThread, threadOfTask } from "./threads.js";
 import { trailFor } from "./trail.js";
@@ -264,6 +265,14 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && (p === "/hud" || p === "/hud.html")) return await sendFile(req, res, "hud.html", html);
       // Kai's desktop: the HUD that's always up on its own Space, around its live screen (KaiSpace.swift).
       if (req.method === "GET" && (p === "/space" || p === "/space.html")) return await sendFile(req, res, "space.html", html);
+      // The heads-up display over his screen (HudOverlay.swift), what it needs, and whether it's pinned up.
+      if (req.method === "GET" && (p === "/overlay" || p === "/overlay.html")) return await sendFile(req, res, "overlay.html", html);
+      if (req.method === "GET" && p === "/api/sys") return json(res, 200, await sysStats());
+      if (req.method === "GET" && p === "/api/overlay") return json(res, 200, overlayState());
+      if (req.method === "POST" && p === "/api/overlay") {
+        const body = await readBody(req);
+        return json(res, 200, setOverlay(body.pinned === true));
+      }
       if (req.method === "GET" && p === "/api/hud/now") return json(res, 200, await hudNow());
       // Research as it happens, for the HUD on Kai's desktop: each running task's searches, pages read and steps.
       if (req.method === "GET" && p === "/api/live") {

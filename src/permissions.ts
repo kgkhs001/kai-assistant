@@ -86,6 +86,7 @@ export const ALWAYS_ALLOW: string[] = [
     "hud_present",
     "hud_open",
     "hud_close",
+    "hud_overlay",
     "away_mode",
     "parked_list",
     "parked_answer",
@@ -199,6 +200,8 @@ export const BACKGROUND_OFF: string[] = [
   "pw_attach",
   // Takes him over to Kai's desktop.
   "desktop_show",
+  // Puts the HUD over his screen.
+  "hud_overlay",
 ].map((n) => `mcp__jarvis__${n}`);
 
 /** Tools his level lets run without a question (they'd otherwise go to review). */

@@ -231,6 +231,17 @@ export function threadTools(ctx: ToolContext = {}) {
           return how === "call" ? `"${h.title}" goes up after his call.` : `"${h.title}" is on his screen. Say nothing more than "There it is" or so.`;
         }),
     ),
+    tool(
+      "hud_overlay",
+      `${config.user}'s heads-up display: the see-through HUD over his whole screen (live threads, what you're doing right now, the Mac's vitals, the clock). It comes up by itself whenever he talks to you. on: true pins it up until he says otherwise ("HUD on", "keep the HUD up", "give me the heads-up display"); on: false takes it down ("HUD off", "hide the HUD"). Not the research big screen (that's hud_present / hud_open).`,
+      { on: z.boolean() },
+      async ({ on }) =>
+        guard(async () => {
+          const { setOverlay } = await import("./overlay.js");
+          setOverlay(on);
+          return on ? "The HUD is up and stays up. Say one short line at most." : "HUD down. Say one short line at most.";
+        }),
+    ),
     tool("hud_close", `Take the big-screen report down and give ${config.user} his desktop back: "close it", "put it away", "I'm done".`, {}, async () =>
       guard(() => (closeHud() ? "Closed." : "Nothing was up.")),
     ),

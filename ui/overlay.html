@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Kai · HUD</title>
+<style>
+  /* Kai's heads-up display. A see-through layer over his whole screen (HudOverlay.swift), drawn around the edges so the
+     middle stays his: the clock and status top left, the Mac's vitals top right, what Kai is doing down the left, what
+     needs him down the right, the live feed and the last result along the bottom. While he talks to Kai, a reactor
+     comes up in the middle and moves with the voice. It never takes a click: everything passes through to his apps. */
+  :root {
+    --c: #64d2ff; --c2: #0a84ff; --warn: #ffd60a; --bad: #ff453a; --ok: #30d158; --violet: #bf5af2;
+    --text: rgba(235, 248, 255, .94); --dim: rgba(170, 215, 240, .66); --faint: rgba(140, 190, 220, .38);
+    --line: rgba(100, 210, 255, .38); --line-soft: rgba(100, 210, 255, .16);
+    --panel: rgba(2, 10, 20, .64);
+    --cut: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    --glow: 0 0 10px rgba(100, 210, 255, .45);
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  body[data-state="thinking"] { --c: #bf5af2; --line: rgba(191, 90, 242, .42); }
+  body[data-state="speaking"] { --c: #9feaff; }
+  body[data-state="confirming"] { --c: #ff453a; --line: rgba(255, 69, 58, .45); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  body { color: var(--text); font: 12.5px/1.45 var(--sans); -webkit-font-smoothing: antialiased; pointer-events: none; user-select: none; transition: color .4s; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* the visor: a faint glow at the edges, corner brackets, rulers, a slow scan line */
+  #vignette { position: fixed; inset: 0; background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 60%, rgba(10, 132, 255, .085) 100%); transition: background .5s; }
+  body[data-state="confirming"] #vignette { background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 58%, rgba(255, 69, 58, .10) 100%); }
+  .corner { position: fixed; width: 34px; height: 34px; border-color: var(--c); border-style: solid; border-width: 0; filter: drop-shadow(0 0 6px var(--c)); opacity: .85; transition: transform .7s var(--ease), opacity .7s, border-color .4s; }
+  .corner.tl { left: 10px; top: 10px; border-top-width: 2px; border-left-width: 2px; }
+  .corner.tr { right: 10px; top: 10px; border-top-width: 2px; border-right-width: 2px; }
+  .corner.bl { left: 10px; bottom: 10px; border-bottom-width: 2px; border-left-width: 2px; }
+  .corner.br { right: 10px; bottom: 10px; border-bottom-width: 2px; border-right-width: 2px; }
+  .corner::after { content: ""; position: absolute; width: 5px; height: 5px; background: var(--c); }
+  .corner.tl::after { left: 5px; top: 5px; } .corner.tr::after { right: 5px; top: 5px; } .corner.bl::after { left: 5px; bottom: 5px; } .corner.br::after { right: 5px; bottom: 5px; }
+  .ruler { position: fixed; height: 8px; opacity: .5; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 12px); -webkit-mask: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent); transition: opacity .7s, transform .9s var(--ease); }
+  .ruler.t1 { top: 14px; left: 60px; width: 30%; } .ruler.t2 { top: 14px; right: 60px; width: 30%; }
+  .ruler.b1 { bottom: 14px; left: 32%; width: 36%; }
+  .ruler::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-soft); }
+  #scan { position: fixed; left: 0; right: 0; top: 0; height: 120px; background: linear-gradient(180deg, transparent, rgba(100, 210, 255, .045) 85%, rgba(100, 210, 255, .12) 100%); animation: scan 9s linear infinite; opacity: .9; }
+  @keyframes scan { from { transform: translateY(-140px); } to { transform: translateY(110vh); } }
+
+  /* modules: chamfered glass with a 1px edge */
+  .mod { position: fixed; padding: 12px 14px 12px; transition: opacity .55s var(--ease), transform .65s var(--ease); transition-delay: var(--d, 0ms); }
+  .mod::before, .mod::after { content: ""; position: absolute; clip-path: var(--cut); pointer-events: none; }
+  .mod::before { inset: 0; background: linear-gradient(135deg, var(--line), var(--line-soft) 40%, var(--line-soft) 60%, var(--line)); transition: background .4s; }
+  .mod::after { inset: 1px; background: var(--panel); }
+  .mod > * { position: relative; z-index: 1; }
+  .hd { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font: 600 10px/1 var(--sans); letter-spacing: .24em; text-transform: uppercase; color: var(--c); text-shadow: var(--glow); transition: color .4s; }
+  .hd::before { content: ""; width: 14px; height: 2px; background: var(--c); box-shadow: var(--glow); }
+  .hd .n { margin-left: auto; font: 500 11px/1 var(--mono); letter-spacing: .05em; color: var(--dim); }
+  .empty { color: var(--faint); font: 500 10.5px/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+
+  /* top left: who, how, when */
+  #tl { left: 30px; top: 30px; width: 300px; --d: 40ms; }
+  .word { display: flex; align-items: center; gap: 9px; font: 650 13px/1 var(--sans); letter-spacing: .5em; }
+  .word i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c), 0 0 22px var(--c); animation: beat 2.4s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: .45; transform: scale(.8); } }
+  .status { margin-top: 7px; font: 500 10px/1 var(--mono); letter-spacing: .2em; color: var(--c); text-shadow: var(--glow); transition: color .4s; }
+  .status .pin { margin-left: 8px; color: var(--faint); }
+  .clock { margin-top: 10px; display: flex; align-items: baseline; gap: 6px; }
+  .clock b { font: 200 56px/1 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; text-shadow: 0 0 18px rgba(100, 210, 255, .35); }
+  .clock s { text-decoration: none; font: 300 18px/1 var(--mono); color: var(--dim); }
+  .date { margin-top: 6px; font: 500 10.5px/1 var(--mono); letter-spacing: .22em; color: var(--dim); text-transform: uppercase; }
+
+  /* top right: the Mac's vitals */
+  #tr { right: 30px; top: 30px; width: 300px; --d: 90ms; }
+  .gauges { display: flex; justify-content: space-between; gap: 6px; }
+  .g { text-align: center; width: 78px; }
+  .g svg { width: 72px; height: 72px; overflow: visible; }
+  .g .bg { fill: none; stroke: var(--line-soft); stroke-width: 4; }
+  .g .ticks { fill: none; stroke: var(--line); stroke-width: 3; stroke-dasharray: 1 7.38; opacity: .7; }
+  .g .arc { fill: none; stroke: var(--c); stroke-width: 4; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 36px 36px; transition: stroke-dashoffset 1s var(--ease), stroke .4s; filter: drop-shadow(0 0 4px var(--c)); }
+  .g[data-l="warn"] .arc { stroke: var(--warn); filter: drop-shadow(0 0 4px var(--warn)); }
+  .g[data-l="bad"] .arc { stroke: var(--bad); filter: drop-shadow(0 0 4px var(--bad)); }
+  .g text { fill: var(--text); font: 300 17px var(--sans); font-variant-numeric: tabular-nums; }
+  .g text.u { fill: var(--dim); font: 500 8px var(--mono); }
+  .g .lab { margin-top: 3px; font: 600 9px/1 var(--sans); letter-spacing: .24em; color: var(--dim); }
+  #spark { display: block; width: 100%; height: 32px; margin-top: 10px; }
+  .meta { display: flex; justify-content: space-between; margin-top: 6px; font: 500 9.5px/1 var(--mono); letter-spacing: .14em; color: var(--faint); text-transform: uppercase; }
+
+  /* left: what Kai is doing */
+  #ops { left: 30px; top: 222px; width: 340px; max-height: calc(100vh - 222px - 250px); overflow: hidden; --d: 140ms; }
+  .op { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--line-soft); align-items: start; }
+  .op:first-of-type { border-top: 0; padding-top: 2px; }
+  .spin { width: 24px; height: 24px; margin-top: 1px; }
+  .spin circle { fill: none; stroke-width: 2; stroke: var(--c); transform-origin: 12px 12px; }
+  .spin .a { stroke-dasharray: 18 40; animation: rot 1.4s linear infinite; filter: drop-shadow(0 0 3px var(--c)); }
+  .spin .b { stroke-dasharray: 6 10; stroke-width: 1; opacity: .5; animation: rot 3.2s linear infinite reverse; }
+  .op[data-s="waiting"] .spin circle { stroke: var(--bad); }
+  .op[data-s="waiting"] .spin .a { animation-duration: .9s; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .opt { font: 600 12.5px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opt b { font: 600 10.5px/1 var(--mono); color: var(--c); margin-right: 6px; letter-spacing: .06em; }
+  .opa { font: 400 11px/1.4 var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opa::before { content: "› "; color: var(--c); }
+  .op[data-s="waiting"] .opa { color: #ff8f87; }
+  .opm { font: 500 10.5px/1.3 var(--mono); color: var(--faint); }
+  .bar { grid-column: 2 / 4; height: 2px; background: var(--line-soft); overflow: hidden; margin-top: 2px; }
+  .bar i { display: block; width: 30%; height: 100%; background: linear-gradient(90deg, transparent, var(--c), transparent); animation: sweep 1.8s var(--ease) infinite; }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+  /* right: what needs him, and how things stand */
+  #stat { right: 30px; top: 222px; width: 260px; --d: 190ms; }
+  .row { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+  .row:first-of-type { border-top: 0; padding-top: 0; }
+  .row i { width: 7px; height: 7px; transform: rotate(45deg); background: var(--faint); justify-self: center; }
+  .row[data-l="ok"] i { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .row[data-l="on"] i { background: var(--c); box-shadow: 0 0 8px var(--c); }
+  .row[data-l="warn"] i { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .row[data-l="bad"] i { background: var(--bad); box-shadow: 0 0 10px var(--bad); animation: beat 1.2s ease-in-out infinite; }
+  .row span { font: 600 9.5px/1 var(--sans); letter-spacing: .2em; color: var(--dim); text-transform: uppercase; }
+  .row b { font: 500 13px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .row[data-l="bad"] b { color: var(--bad); text-shadow: 0 0 8px rgba(255, 69, 58, .6); }
+  .row[data-l="warn"] b { color: var(--warn); }
+
+  /* bottom left: the live feed */
+  #feed { left: 30px; bottom: 30px; width: 520px; --d: 240ms; }
+  .lines { font: 400 11px/1.65 var(--mono); }
+  .ln { display: grid; grid-template-columns: 62px 58px minmax(0, 1fr); gap: 8px; white-space: nowrap; animation: lnin .5s var(--ease) both; }
+  .ln > :last-child { overflow: hidden; text-overflow: ellipsis; }
+  .ln .t { color: var(--faint); }
+  .ln .k { color: var(--c); letter-spacing: .1em; }
+  .ln[data-k="read"] .k { color: #7fe3a5; } .ln[data-k="done"] .k { color: var(--ok); } .ln[data-k="draw"] .k { color: var(--violet); } .ln[data-k="fail"] .k { color: var(--bad); }
+  .ln:nth-last-child(n+5) { opacity: .55; } .ln:nth-last-child(n+7) { opacity: .3; }
+  @keyframes lnin { from { opacity: 0; transform: translateX(-8px); } }
+  .cursor { display: inline-block; width: 7px; height: 12px; background: var(--c); vertical-align: -2px; animation: blink 1s steps(1) infinite; margin-left: 2px; box-shadow: var(--glow); }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* bottom right: the last thing that finished */
+  #last { right: 30px; bottom: 30px; width: 360px; --d: 290ms; }
+  .lr b { display: block; font: 600 13.5px/1.3 var(--sans); }
+  .lr b em { font: 600 10.5px/1 var(--mono); font-style: normal; color: var(--c); margin-right: 7px; }
+  .lr p { margin: 5px 0 0; color: var(--dim); font-size: 11.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .lr small { display: block; margin-top: 6px; font: 500 9.5px/1 var(--mono); color: var(--faint); letter-spacing: .14em; text-transform: uppercase; }
+
+  /* the reactor in the middle, while he talks to Kai */
+  #core { position: fixed; left: 50%; top: 50%; width: 420px; height: 420px; margin: -232px 0 0 -210px; opacity: 0; transform: scale(.82); transition: opacity .45s var(--ease), transform .6s var(--ease); }
+  body[data-state="listening"] #core, body[data-state="thinking"] #core, body[data-state="speaking"] #core, body[data-state="confirming"] #core { opacity: 1; transform: none; }
+  #core::before { content: ""; position: absolute; inset: -60px; border-radius: 50%; background: radial-gradient(circle, rgba(0, 6, 14, .55) 30%, transparent 68%); }
+  #core svg, #core canvas { position: absolute; inset: 0; width: 420px; height: 420px; }
+  #core svg * { fill: none; stroke: var(--c); transform-origin: 210px 210px; transition: stroke .4s; }
+  .r1 { stroke-width: 9; stroke-dasharray: 1.2 5.4; opacity: .35; animation: rot 60s linear infinite; }
+  .r2 { stroke-width: 1; opacity: .45; }
+  .r3 { stroke-width: 3; opacity: .85; animation: rot 22s linear infinite reverse; filter: drop-shadow(0 0 6px var(--c)); }
+  .r4 { stroke-width: 1.5; stroke-dasharray: 46 10 6 10; opacity: .6; animation: rot 14s linear infinite; }
+  .r5 { stroke-width: 1; stroke-dasharray: 2 4; opacity: .5; animation: rot 30s linear infinite reverse; }
+  .xh { stroke-width: 1; opacity: .5; }
+  body[data-state="thinking"] .r3 { animation-duration: 4s; } body[data-state="thinking"] .r4 { animation-duration: 3s; } body[data-state="thinking"] .r1 { animation-duration: 12s; }
+  body[data-state="confirming"] .r3 { animation-duration: 8s; }
+  .cs { position: absolute; left: 0; right: 0; top: 14px; text-align: center; font: 600 10.5px/1 var(--sans); letter-spacing: .5em; color: var(--c); text-shadow: var(--glow); transition: color .4s; }
+  #caption { position: fixed; left: 50%; top: calc(50% + 200px); width: min(720px, 70vw); transform: translateX(-50%); text-align: center; font: 300 20px/1.4 var(--sans); color: var(--text); text-shadow: 0 0 14px rgba(0, 0, 0, .9), 0 0 4px rgba(0, 0, 0, .9); opacity: 0; transition: opacity .4s; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  body:not([data-state="idle"]):not([data-state="offline"]) #caption.has { opacity: 1; }
+  #caption { background: rgba(2, 10, 20, .62); padding: 10px 18px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line-soft); width: auto; max-width: min(720px, 70vw); }
+  body[data-state="idle"]:not(.boot) .mod { opacity: .88; }
+
+  /* coming up: brackets fly in from the corners, panels rise, labels decode */
+  body.boot .mod { opacity: 0; transform: translateY(10px); transition-delay: 0ms; }
+  body.boot .corner.tl { transform: translate(-30px, -30px); opacity: 0; } body.boot .corner.tr { transform: translate(30px, -30px); opacity: 0; }
+  body.boot .corner.bl { transform: translate(-30px, 30px); opacity: 0; } body.boot .corner.br { transform: translate(30px, 30px); opacity: 0; }
+  body.boot .ruler { opacity: 0; transform: scaleX(.2); }
+
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; } }
+  @media (max-width: 1180px) { #feed { width: 420px; } #last { width: 300px; } #ops { width: 300px; } }
+  @media (max-height: 760px) { #core { transform: scale(.8); } }
+</style>
+</head>
+<body class="boot" data-state="idle">
+<div id="vignette"></div>
+<div id="scan"></div>
+<div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
+<div class="ruler t1"></div><div class="ruler t2"></div><div class="ruler b1"></div>
+
+<section class="mod" id="tl">
+  <div class="word"><i></i><span id="name">KAI</span></div>
+  <div class="status" id="status">SYSTEMS NOMINAL</div>
+  <div class="clock"><b id="hm">--:--</b><s id="ss">--</s></div>
+  <div class="date" id="date"></div>
+</section>
+
+<section class="mod" id="tr">
+  <div class="hd" data-t="Vitals">Vitals <span class="n" id="host"></span></div>
+  <div class="gauges" id="gauges"></div>
+  <canvas id="spark" width="544" height="64"></canvas>
+  <div class="meta"><span id="m1">CPU · 60s</span><span id="m2"></span></div>
+</section>
+
+<section class="mod" id="ops">
+  <div class="hd" data-t="Active operations">Active operations <span class="n" id="opn">00</span></div>
+  <div id="oplist"><div class="empty">All quiet · no active operations</div></div>
+</section>
+
+<section class="mod" id="stat">
+  <div class="hd" data-t="Status">Status <span class="n" id="mood"></span></div>
+  <div id="rows"></div>
+</section>
+
+<section class="mod" id="feed">
+  <div class="hd" data-t="Live feed">Live feed <span class="n" id="feedn"></span></div>
+  <div class="lines" id="lines"><div class="empty">Standing by<span class="cursor"></span></div></div>
+</section>
+
+<section class="mod" id="last">
+  <div class="hd" data-t="Last result">Last result</div>
+  <div class="lr" id="lr"><div class="empty">Nothing finished yet today</div></div>
+</section>
+
+<div id="core">
+  <svg viewBox="0 0 420 420" aria-hidden="true">
+    <circle class="r1" cx="210" cy="210" r="196"/>
+    <circle class="r2" cx="210" cy="210" r="178"/>
+    <g class="r3">
+      <path d="M 210 46 A 164 164 0 0 1 352 128"/>
+      <path d="M 352 292 A 164 164 0 0 1 210 374"/>
+      <path d="M 68 292 A 164 164 0 0 1 68 128"/>
+    </g>
+    <circle class="r4" cx="210" cy="210" r="146"/>
+    <circle class="r5" cx="210" cy="210" r="128"/>
+    <path class="xh" d="M 210 0 V 22 M 210 398 V 420 M 0 210 H 22 M 398 210 H 420"/>
+  </svg>
+  <canvas id="wave" width="840" height="840"></canvas>
+  <div class="cs" id="cs">LISTENING</div>
+</div>
+<div id="caption"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const pad = (n) => String(n).padStart(2, "0");
+  const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"], MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const hms = (iso) => { const d = new Date(iso); return isNaN(d) ? "--:--:--" : `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+  const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+  const elapsed = (iso) => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
+
+  // ---------------------------------------------------------------- what the Mac app tells us (HudOverlay.swift)
+  const WORDS = { idle: "SYSTEMS NOMINAL", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING", confirming: "AWAITING CONFIRMATION", offline: "ENGINE OFFLINE" };
+  let state = "idle", pinned = false, live = true, target = 0, level = 0, engineDown = false;
+  const setStatus = () => { $("status").innerHTML = `${esc(engineDown ? WORDS.offline : WORDS[state] || WORDS.idle)}${pinned ? '<span class="pin">· PINNED</span>' : ""}`; };
+  window.kai = {
+    state(s) { state = WORDS[s] ? s : "idle"; document.body.dataset.state = state; $("cs").textContent = state === "thinking" ? "PROCESSING" : state === "confirming" ? "CONFIRM" : (WORDS[state] || ""); setStatus(); },
+    caption(t) { const c = $("caption"); c.textContent = t || ""; c.classList.toggle("has", Boolean(t)); },
+    level(v) { target = Math.max(0, Math.min(1, Number(v) || 0)); },
+    pinned(b) { pinned = Boolean(b); setStatus(); },
+    visible(b) { live = Boolean(b); if (live) { refresh(); } },
+    boot() {
+      document.body.classList.add("boot");
+      void document.body.offsetWidth;
+      requestAnimationFrame(() => { document.body.classList.remove("boot"); decodeAll(); });
+    },
+  };
+
+  // Labels decode from noise as the panels come up.
+  const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*<>/";
+  function decode(el, text) {
+    const len = text.length;
+    let frame = 0;
+    const tick = () => {
+      frame++;
+      let out = "";
+      for (let i = 0; i < len; i++) out += i < frame / 2 || text[i] === " " ? text[i] : GLYPHS[(Math.random() * GLYPHS.length) | 0];
+      el.firstChild.nodeValue = out;
+      if (frame / 2 < len) requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  function decodeAll() { document.querySelectorAll(".hd[data-t]").forEach((h, i) => setTimeout(() => decode(h, h.dataset.t.toUpperCase()), 120 + i * 70)); }
+
+  // ---------------------------------------------------------------- clock
+  function clock() {
+    const d = new Date();
+    $("hm").textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    $("ss").textContent = pad(d.getSeconds());
+    $("date").textContent = `${DAYS[d.getDay()]} · ${MONTHS[d.getMonth()]} ${pad(d.getDate())} · ${d.getFullYear()}`;
+    document.querySelectorAll("[data-since]").forEach((e) => (e.textContent = elapsed(e.dataset.since)));
+  }
+
+  // ---------------------------------------------------------------- vitals
+  const cpuHist = [];
+  const gauge = (key, label, pct, unit, l) => {
+    const C = 2 * Math.PI * 30, v = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+    return `<div class="g" data-l="${l}"><svg viewBox="0 0 72 72"><circle class="ticks" cx="36" cy="36" r="34"/><circle class="bg" cx="36" cy="36" r="28"/><circle class="arc" cx="36" cy="36" r="28" stroke-dasharray="${(2 * Math.PI * 28).toFixed(1)}" stroke-dashoffset="${((2 * Math.PI * 28) * (1 - v / 100)).toFixed(1)}"/><text x="36" y="40" text-anchor="middle">${pct == null ? "—" : Math.round(v)}</text><text class="u" x="36" y="52" text-anchor="middle">${unit}</text></svg><div class="lab">${label}</div></div>`;
+  };
+  function drawSpark() {
+    const cv = $("spark"), g = cv.getContext("2d"), w = cv.width, h = cv.height;
+    g.clearRect(0, 0, w, h);
+    const col = getComputedStyle(document.body).getPropertyValue("--c").trim() || "#64d2ff";
+    g.strokeStyle = "rgba(100,210,255,.14)"; g.lineWidth = 1;
+    for (let y = 0; y <= h; y += h / 4) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(w, y + .5); g.stroke(); }
+    if (cpuHist.length < 2) return;
+    const step = w / 59;
+    g.beginPath();
+    cpuHist.forEach((v, i) => { const x = w - (cpuHist.length - 1 - i) * step, y = h - 4 - (v / 100) * (h - 8); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.strokeStyle = col; g.lineWidth = 2.5; g.shadowColor = col; g.shadowBlur = 8; g.stroke();
+    g.lineTo(w, h); g.lineTo(w - (cpuHist.length - 1) * step, h); g.closePath();
+    const grad = g.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, "rgba(100,210,255,.25)"); grad.addColorStop(1, "rgba(100,210,255,0)");
+    g.shadowBlur = 0; g.fillStyle = grad; g.fill();
+  }
+  async function sys() {
+    const s = await fetch("/api/sys", { cache: "no-store" }).then((r) => r.json());
+    cpuHist.push(s.cpu); if (cpuHist.length > 60) cpuHist.shift();
+    const lv = (p, warn, bad) => (p == null ? "" : p >= bad ? "bad" : p >= warn ? "warn" : "");
+    const bl = s.battery == null ? "" : s.charging ? "" : s.battery <= 10 ? "bad" : s.battery <= 20 ? "warn" : "";
+    $("gauges").innerHTML = gauge("cpu", "CPU", s.cpu, "%", lv(s.cpu, 75, 92)) + gauge("mem", "MEM", s.mem, `${s.memUsedGb}/${s.memTotalGb}G`, lv(s.mem, 80, 92)) + gauge("bat", s.charging ? "PWR ⚡" : "PWR", s.battery, s.battery == null ? "AC" : "%", bl);
+    $("host").textContent = (s.host || "").toUpperCase().slice(0, 22);
+    $("m2").textContent = `${s.diskFreeGb ?? "?"}G FREE · UP ${s.uptimeH}H`;
+    drawSpark();
+  }
+
+  // ---------------------------------------------------------------- operations, feed, status
+  const shown = new Map();
+  function typeInto(el, text) {
+    if (el.dataset.full === text) return;
+    el.dataset.full = text;
+    let i = 0;
+    const step = () => { i += 2; el.textContent = text.slice(0, i); if (i < text.length && el.dataset.full === text) setTimeout(step, 14); };
+    step();
+  }
+  async function ops() {
+    const list = await fetch("/api/live", { cache: "no-store" }).then((r) => r.json());
+    $("opn").textContent = pad(list.length);
+    const box = $("oplist");
+    if (!list.length) { box.innerHTML = '<div class="empty">All quiet · no active operations</div>'; shown.clear(); }
+    else {
+      const keep = new Set();
+      for (const t of list.slice(0, 7)) {
+        const key = `op${t.id}`; keep.add(key);
+        let row = box.querySelector(`[data-key="${key}"]`);
+        if (!row) {
+          box.querySelector(".empty")?.remove();
+          row = document.createElement("div");
+          row.className = "op"; row.dataset.key = key;
+          row.innerHTML = `<svg class="spin" viewBox="0 0 24 24"><circle class="a" cx="12" cy="12" r="9"/><circle class="b" cx="12" cy="12" r="5"/></svg><div><div class="opt"></div><div class="opa"></div></div><div class="opm" data-since="${esc(t.startedAt || new Date().toISOString())}"></div><div class="bar"><i></i></div>`;
+          box.appendChild(row);
+        }
+        row.dataset.s = t.status;
+        row.querySelector(".opt").innerHTML = `<b>${t.thread ? `T-${t.thread.id}` : `#${t.id}`}</b>${esc(t.thread?.name || t.title)}`;
+        typeInto(row.querySelector(".opa"), t.status === "waiting" ? "waiting on you" : (t.activity || "working").toLowerCase());
+      }
+      box.querySelectorAll(".op").forEach((r) => { if (!keep.has(r.dataset.key)) r.remove(); });
+    }
+    // The feed: every search, page and step, from every running task, newest last.
+    const items = list.flatMap((t) => (t.trail || []).map((x) => ({ ...x, th: t.thread?.id ?? t.id })));
+    items.sort((a, b) => a.at.localeCompare(b.at));
+    feedItems = items.slice(-9).map((x) => ({ at: x.at, k: x.kind, text: x.kind === "read" ? (x.host || x.text) + (x.url ? new URL(x.url, "https://x").pathname.slice(0, 60).replace(/\/$/, "") : "") : x.text, th: x.th }));
+    drawFeed();
+    clock();
+  }
+  let feedItems = [], doneItems = [];
+  const KW = { search: "SEARCH", read: "READ", step: "EXEC", draw: "RENDER", done: "DONE", fail: "FAIL" };
+  function drawFeed() {
+    const items = feedItems.length ? feedItems : doneItems;
+    $("feedn").textContent = feedItems.length ? "LIVE" : "LOG";
+    const sig = items.map((x) => x.at + x.text).join("|");
+    if ($("lines").dataset.sig === sig) return;
+    $("lines").dataset.sig = sig;
+    $("lines").innerHTML = items.length
+      ? items.map((x, i) => `<div class="ln" data-k="${esc(x.k)}"><span class="t">${hms(x.at)}</span><span class="k">${KW[x.k] || "EXEC"}</span><span>${x.th ? `<span style="color:var(--faint)">T-${esc(x.th)} </span>` : ""}${esc(x.text)}${i === items.length - 1 ? '<span class="cursor"></span>' : ""}</span></div>`).join("")
+      : '<div class="empty">Standing by<span class="cursor"></span></div>';
+  }
+  async function board() {
+    const b = await fetch("/api/board", { cache: "no-store" }).then((r) => r.json());
+    $("name").textContent = (b.name || "Kai").toUpperCase();
+    const lvl = (l) => (l === "bad" ? "bad" : l === "warn" ? "warn" : "ok");
+    const word = (l) => (l === "bad" ? "ISSUE" : l === "warn" ? "CHECK" : "OK");
+    const rows = [
+      ["Needs you", pad(b.counts.needs), b.counts.needs ? "bad" : "ok"],
+      ["Running", pad(b.counts.running), b.counts.running ? "on" : ""],
+      ["Queued", pad(b.counts.queued), b.counts.queued ? "on" : ""],
+      ["Done today", pad(b.counts.doneToday), b.counts.doneToday ? "ok" : ""],
+      [`${b.tickets?.name || "Kanha"} tickets`, word(b.tickets?.level), lvl(b.tickets?.level)],
+      ["Money", word(b.money?.level), lvl(b.money?.level)],
+      ["Mode", b.away?.on ? "AWAY" : "PRESENT", b.away?.on ? "warn" : "on"],
+    ];
+    $("rows").innerHTML = rows.map(([k, v, l]) => `<div class="row" data-l="${l}"><i></i><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("");
+    $("mood").textContent = String(b.mood || "").toUpperCase();
+    // Last result: the newest finished thread.
+    const lanes = (b.threads || []).flatMap((t) => (t.tasks || []).filter((k) => k.status === "done" && k.outcome).map((k) => ({ th: t.id, name: t.name, outcome: k.outcome, at: t.updatedAt })));
+    const fin = lanes.sort((a, z) => String(z.at).localeCompare(String(a.at)))[0] || (b.earlier || []).filter((e) => e.outcome).map((e) => ({ th: e.id, name: e.name, outcome: e.outcome, at: e.updatedAt }))[0];
+    $("lr").innerHTML = fin ? `<b><em>T-${esc(fin.th)}</em>${esc(fin.name)}</b><p>${esc(fin.outcome)}</p><small>${esc(ago(fin.at))}</small>` : '<div class="empty">Nothing finished yet today</div>';
+    // With nothing running, the feed shows what finished lately.
+    doneItems = (b.earlier || []).slice(0, 6).reverse().map((e) => ({ at: e.updatedAt, k: e.state === "failed" ? "fail" : "done", text: e.name, th: e.id }));
+    drawFeed();
+  }
+
+  // ---------------------------------------------------------------- the reactor's voice ring
+  const wave = $("wave"), wg = wave.getContext("2d");
+  function frame(t) {
+    requestAnimationFrame(frame);
+    if (state === "idle" || state === "offline" || !live) return;
+    level += (target - level) * (target > level ? 0.35 : 0.12);
+    const W = wave.width, cx = W / 2, R = W * 0.19;
+    wg.clearRect(0, 0, W, W);
+    const col = getComputedStyle(document.body).getPropertyValue("--c").trim() || "#64d2ff";
+    const s = t / 1000;
+    const amp = state === "thinking" ? 10 + 6 * Math.sin(s * 3) : state === "confirming" ? 8 + 8 * (0.5 + 0.5 * Math.sin(s * 4)) : 6 + level * 70;
+    for (const [k, alpha, width] of [[1, 0.9, 3], [1.6, 0.35, 1.5]]) {
+      wg.beginPath();
+      for (let i = 0; i <= 160; i++) {
+        const a = (i / 160) * Math.PI * 2;
+        const n = Math.sin(a * 6 + s * 3.1 * k) * 0.5 + Math.sin(a * 11 - s * 4.3) * 0.3 + Math.sin(a * 3 + s * 1.7) * 0.2;
+        const r = R + amp * n * (k === 1 ? 1 : 0.6) + (k === 1 ? 0 : 18);
+        const x = cx + Math.cos(a) * r, y = cx + Math.sin(a) * r;
+        i ? wg.lineTo(x, y) : wg.moveTo(x, y);
+      }
+      wg.closePath();
+      wg.strokeStyle = col; wg.globalAlpha = alpha; wg.lineWidth = width; wg.shadowColor = col; wg.shadowBlur = 18; wg.stroke();
+    }
+    wg.globalAlpha = 1;
+    const core = R * (0.42 + level * 0.18 + (state === "thinking" ? 0.04 * Math.sin(s * 5) : 0));
+    const g = wg.createRadialGradient(cx, cx, 0, cx, cx, core * 1.9);
+    g.addColorStop(0, "rgba(255,255,255,.95)"); g.addColorStop(0.25, col); g.addColorStop(1, "rgba(0,0,0,0)");
+    wg.shadowBlur = 0; wg.fillStyle = g; wg.beginPath(); wg.arc(cx, cx, core * 1.9, 0, Math.PI * 2); wg.fill();
+  }
+  requestAnimationFrame(frame);
+
+  // ---------------------------------------------------------------- polling
+  const guard = (fn) => () => { if (!live) return; fn().then(() => { if (engineDown) { engineDown = false; setStatus(); } }).catch(() => { if (!engineDown) { engineDown = true; setStatus(); } }); };
+  const refresh = () => { guard(sys)(); guard(ops)(); guard(board)(); };
+  setInterval(clock, 1000);
+  setInterval(guard(sys), 3000);
+  setInterval(guard(ops), 2000);
+  setInterval(guard(board), 4000);
+  clock(); refresh();
+  // Opened in a browser (not by the Mac app), it boots by itself.
+  setTimeout(() => { if (document.body.classList.contains("boot")) window.kai.boot(); }, 150);
+  const q = new URLSearchParams(location.search);
+  if (q.get("state")) window.kai.state(q.get("state"));
+  if (q.get("caption")) window.kai.caption(q.get("caption"));
+  if (q.get("level")) setInterval(() => window.kai.level(0.25 + Math.random() * 0.6), 120);
+})();
+</script>
+</body>
+</html>
