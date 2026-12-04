@@ -74,7 +74,7 @@ export function upMs(etime: string): number {
 }
 
 /** lsof's -F output: one "p<pid>" line per process, then a group of lines per open file. */
-function eachFile(out: string, onFile: (pid: number, fields: Record<string, string[]>) => void): void {
+export function eachFile(out: string, onFile: (pid: number, fields: Record<string, string[]>) => void): void {
   let pid = 0;
   let fields: Record<string, string[]> | null = null;
   const flush = () => {
@@ -117,7 +117,7 @@ async function processes(now: number): Promise<Proc[]> {
   return out;
 }
 
-async function sockets(): Promise<Sock[]> {
+export async function sockets(): Promise<Sock[]> {
   const raw = await run("/usr/sbin/lsof", ["-nP", "-iTCP", "-FpnT"], { maxBuffer: 16 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? "");
   const out: Sock[] = [];
   eachFile(raw, (pid, f) => {
@@ -142,7 +142,7 @@ const alive = (pid: number) => {
 };
 
 /** Ask every process to stop, give them five seconds, then make the ones still there stop. Returns the pids that are gone. */
-async function stop(pids: number[]): Promise<number[]> {
+export async function stop(pids: number[]): Promise<number[]> {
   for (const pid of pids) {
     try {
       process.kill(pid, "SIGTERM");

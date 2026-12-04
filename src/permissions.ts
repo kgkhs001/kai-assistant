@@ -87,6 +87,8 @@ export const ALWAYS_ALLOW: string[] = [
     "hud_open",
     "hud_close",
     "hud_overlay",
+    // Stopping its own dead leftovers (reaper.ts): nothing of his is touched.
+    "free_memory",
     "away_mode",
     "parked_list",
     "parked_answer",

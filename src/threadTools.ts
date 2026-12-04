@@ -242,6 +242,16 @@ export function threadTools(ctx: ToolContext = {}) {
           return on ? "The HUD is up and stays up. Say one short line at most." : "HUD down. Say one short line at most.";
         }),
     ),
+    tool(
+      "free_memory",
+      `Free memory from work that's over: headless Chrome windows no session is using, Claude agent processes whose task died, test watchers and dev servers left in finished tasks' copies, orphaned MCP servers. Only Kai's own leftovers: never his apps, his Chrome, his projects or anything a running task uses. It also runs by itself every ten minutes. "Free up memory", "my Mac is slow", "kill the dead stuff". dry_run: say what it would stop.`,
+      { dry_run: z.boolean().optional() },
+      async ({ dry_run }) =>
+        guard(async () => {
+          const { reap, reapText } = await import("./reaper.js");
+          return reapText(await reap({ dryRun: dry_run === true, tight: true }));
+        }),
+    ),
     tool("hud_close", `Take the big-screen report down and give ${config.user} his desktop back: "close it", "put it away", "I'm done".`, {}, async () =>
       guard(() => (closeHud() ? "Closed." : "Nothing was up.")),
     ),

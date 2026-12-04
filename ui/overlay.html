@@ -310,6 +310,7 @@
     $("gauges").innerHTML = gauge("cpu", "CPU", s.cpu, "%", lv(s.cpu, 75, 92)) + gauge("mem", "MEM", s.mem, `${s.memUsedGb}/${s.memTotalGb}G`, lv(s.mem, 80, 92)) + gauge("bat", s.charging ? "PWR ⚡" : "PWR", s.battery, s.battery == null ? "AC" : "%", bl);
     $("host").textContent = (s.host || "").toUpperCase().slice(0, 22);
     $("m2").textContent = `${s.diskFreeGb ?? "?"}G FREE · UP ${s.uptimeH}H`;
+    $("m1").textContent = s.freedMb ? `CLEANUP · FREED ${s.freedMb >= 1024 ? (s.freedMb / 1024).toFixed(1) + "G" : s.freedMb + "M"} ${hms(s.freedAt).slice(0, 5)}` : "CPU · 60S";
     drawSpark();
   }
 

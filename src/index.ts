@@ -220,6 +220,13 @@ async function main(): Promise<void> {
     case "cleanup":
       console.log(cleanupText(await cleanupCopies({ dryRun: rest.includes("--dry-run") })));
       return;
+    case "free": {
+      // Free memory from finished and crashed tasks' leftovers. The engine does it (it knows what's live).
+      const dry = rest.includes("--dry-run");
+      const r = await fetch(`http://127.0.0.1:${config.port}/api/reap${dry ? "?dry=1" : ""}`, { method: dry ? "GET" : "POST" }).then((x) => x.json() as Promise<{ text: string }>).catch(() => null);
+      console.log(r ? r.text : "Kai's engine isn't running, so there's nothing to ask. Start it (kai serve) and try again.");
+      return;
+    }
     case "tidy": {
       const { tidy, tidyText } = await import("./housekeeping.js");
       const only = rest.filter((r) => !r.startsWith("--"));

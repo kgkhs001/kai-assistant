@@ -3247,6 +3247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "New topic", action: #selector(newTopic), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Board (or push the mouse to the right edge)", action: #selector(toggleDashboard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Free up memory (stop dead tasks' leftovers)", action: #selector(freeMemory), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Open in the browser", action: #selector(openWeb), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Kai's desktop", action: #selector(showKaiDesktop), keyEquivalent: ""))
         menu.addItem(.separator())
@@ -3296,6 +3297,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.caption = "New topic."
         controller.restartIdleListening()
         controller.flash(2)
+    }
+    /// Stops what finished and crashed tasks left holding memory (the engine's reaper.ts), and says how much came back.
+    @objc func freeMemory() {
+        controller.caption = "Freeing memory…"
+        controller.flash(3)
+        guard let url = URL(string: serverBase + "/api/reap") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        Task { @MainActor in
+            var text = "Couldn't reach the engine."
+            if let (d, _) = try? await URLSession.shared.data(for: req),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let t = o["text"] as? String { text = t }
+            self.controller.caption = text
+            self.controller.flash(6)
+        }
     }
     @objc func openWeb() { if let u = URL(string: serverBase + "/") { NSWorkspace.shared.open(u) } }
     @objc func restartEngine() {
