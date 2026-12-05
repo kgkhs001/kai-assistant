@@ -253,7 +253,9 @@ export function studySession(prompt: string): "start" | "end" | undefined {
 export function isTeaching(prompt: string, inSession = false): boolean {
   const said = whatHeSaid(prompt);
   if (!said || STUDY_END.test(said)) return false;
-  if (TEACH.test(said)) return true;
+  // A work question that happens to say "I don't know how" or "walk me through" (2026-12-04: how Retell should set up
+  // each hotel, thread 402) isn't a lesson unless it's about the studying too.
+  if (TEACH.test(said)) return STUDY_START.test(said) || !NOT_TEACHING.test(said);
   if (!inSession && !STUDY_START.test(said)) return false;
   return !NOT_TEACHING.test(said) && !ABOUT_STUDYING.test(said);
 }
@@ -293,6 +295,8 @@ const HANDS_BACK = [
   /\b(?:in|from|using) your own (?:browser|chrome|account)\b/i,
   /\b(?:needs?|requires?) (?:a|your) (?:login|sign-?in)\b/i,
   /\bonce you(?:'ve| have)? (?:signed|logged) in\b/i,
+  // Offering the next step instead of doing it (2026-12-05, thread 402: "…then buy the number, test call. Want me to run that now?").
+  /\b(?:(?:do )?you want me to|would you like me to|want me to|shall i|say the word|just say (?:go|yes|so)|if you(?:'d)? (?:want|like),? i(?:'ll| can| will))\b/i,
 ];
 
 /**
@@ -300,7 +304,8 @@ const HANDS_BACK = [
  * hands back to him work it could have done or asked for with one button. Null when the report is a real finish.
  */
 export function handBack(report: string): "waits" | "hands back" | null {
-  const t = (report || "").replace(/\s+/g, " ");
+  // Quoted words are about something, not said by it (2026-12-05: a report naming a fix for "I'll check back" endings was sent back).
+  const t = (report || "").replace(/\s+/g, " ").replace(/["“][^"“”]{1,160}["”]/g, " ");
   if (!t.trim()) return null;
   if (WAITS.some((r) => r.test(t))) return "waits";
   if (HANDS_BACK.some((r) => r.test(t))) return "hands back";
