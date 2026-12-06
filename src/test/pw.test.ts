@@ -12,7 +12,11 @@ process.env.JARVIS_HOME = home;
 process.env.JARVIS_BRAIN = "mock";
 process.env.JARVIS_EMBED = "hash";
 
-const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText, cookiesToRestore, mergeCookies, mergeOrigins, signInWall, isSolo } = await import("../pw.js");
+// Never his real Chrome from a test: a run that hits a sign-in page would otherwise move to it.
+const noChrome = fs.mkdtempSync(path.join(os.tmpdir(), "pw-no-chrome-"));
+process.env.JARVIS_PW_CHROME_DIR = noChrome;
+
+const { Pw, targetKind, prepare, resolveUrl, checkFlow, urlMatches, runText, cookiesToRestore, mergeCookies, mergeOrigins, signInWall, isSolo, isAttachedName, siteOf, siteIn } = await import("../pw.js");
 const { gate } = await import("../policy.js");
 const { ALWAYS_ALLOW, BACKGROUND_OFF } = await import("../permissions.js");
 const { browserPath } = await import("../desk.js");
@@ -300,14 +304,38 @@ test("attaching to a running Chrome gives Kai a tab of its own, and closing leav
     assert.ok(later.ok, runText(later));
     assert.equal((await pw.session("chrome")).browser, conn);
     assert.equal(((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length, before + 1, "only one tab of Kai's at a time");
+    // Closing one tab keeps the connection (another would be another question for him); closing everything lets go.
     await pw.close("chrome");
+    assert.ok((pw as unknown as { conn: unknown }).conn, "closing Kai's tab dropped the connection");
+    await pw.close();
     const res = await fetch(`http://127.0.0.1:${port}/json/version`);
     assert.ok(res.ok, "closing the session closed his Chrome");
     const pages = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter((t) => t.type === "page").length;
     assert.equal(pages, before, "Kai's tab should be the only one closed");
-    await assert.rejects(pw.session("chrome"), /isn't attached/);
+    // Used again (from a background task too), it attaches again by itself.
+    const back = await pw.session("chrome");
+    assert.notEqual(back.browser, conn);
+    await pw.close();
   } finally {
-    delete process.env.JARVIS_PW_CHROME_DIR;
+    process.env.JARVIS_PW_CHROME_DIR = noChrome;
     proc.kill("SIGKILL");
   }
+});
+
+test("signed-in sites go to his Chrome: chrome tabs by name, sites remembered, runs routed there", () => {
+  assert.ok(isAttachedName("chrome") && isAttachedName("chrome-t12") && !isAttachedName("main") && !isAttachedName("chromebook"));
+  assert.equal(siteOf("https://www.Vercel.com/dashboard"), "vercel.com");
+  assert.equal(siteOf("/relative"), null);
+  assert.ok(siteIn("app.vercel.com", ["vercel.com"]) && !siteIn("notvercel.com", ["vercel.com"]));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-sites-"));
+  const p = new Pw(dir);
+  p.rememberSite("console.twilio.com", null);
+  assert.deepEqual(p.hisChromeSites(), ["console.twilio.com"]);
+  (p as unknown as { canAttach(): boolean }).canAttach = () => true;
+  assert.equal(p.route([{ do: "goto", url: "https://console.twilio.com/us1/home" }], "chrome-t3"), "chrome-t3");
+  assert.equal(p.route([{ do: "goto", url: "https://example.com" }]), "main");
+  (p as unknown as { canAttach(): boolean }).canAttach = () => false;
+  assert.equal(p.route([{ do: "goto", url: "https://console.twilio.com/" }]), "main", "his Chrome not there: Kai's own browser");
+  const r = runText({ ok: false, ms: 1, steps: [], url: "https://x.com/login", title: "", signIn: "x.com", session: "chrome" });
+  assert.match(r, /his own Chrome either/);
 });

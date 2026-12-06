@@ -9,7 +9,8 @@ import { config, log } from "./config.js";
 import { dashboard, type Row } from "./dashboard.js";
 import { allowFromNowOn, LEVEL_WORDS, myRules } from "./policy.js";
 import { latestShow, recentShows, showsForThread, type Show } from "./shows.js";
-import { allTasks, debrief, type Task } from "./tasks.js";
+import { planCard } from "./plans.js";
+import { allTasks, debrief, finishedForBoard, type Task } from "./tasks.js";
 import { allThreads, digest, getThread, recordOnThread, redact, relatedText, threadEvents, threadFlow, threadState, type FlowSpec, type Thread, type ThreadEvent } from "./threads.js";
 
 const minutes = (iso?: string) => (iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)) : 0);
@@ -28,7 +29,7 @@ export type BoardThread = {
   updatedAt: string;
   tasks: BoardTask[];
   /** The live lines: what each running task is doing this minute (or that it's asking him something). */
-  live: { taskId: number; activity: string; minutes: number; asking: boolean }[];
+  live: { taskId: number; activity: string; minutes: number; asking: boolean; plan?: { goal: string; steps: { text: string; done?: boolean }[]; now: number } }[];
   needs: Need[];
   blocked: number;
   outcome?: string;
@@ -58,6 +59,8 @@ export type Board = {
   screen?: Show;
   look: number;
   back?: { since: string; text: string; done: number; failed: number; parked: number };
+  /** Finished work he hasn't said he's seen: what it did and what it needs from him. */
+  finished: { taskId: number; title: string; ok: boolean; outcome: string; needs: string[]; at: string; thread?: number }[];
   rules: string[];
   /** How many things are waiting on the second page (self-updates to look at, setup reminders). */
   elsewhere: number;
@@ -103,7 +106,10 @@ function threadCard(th: Thread, live: Map<number, Task>, needs: Need[], blocked:
     createdAt: th.createdAt,
     updatedAt: th.updatedAt,
     tasks,
-    live: active.slice(-3).map((r) => ({ taskId: r.id, activity: r.status === "waiting" ? "Waiting for your okay" : r.activity || "Working", minutes: r.minutes ?? 0, asking: r.status === "waiting" })),
+    live: active.slice(-3).map((r) => {
+      const p = planCard(r.id);
+      return { taskId: r.id, activity: r.status === "waiting" ? "Waiting for your okay" : r.activity || "Working", minutes: r.minutes ?? 0, asking: r.status === "waiting", ...(p ? { plan: { goal: redact(clip(p.goal, 200)), steps: p.steps.map((x) => ({ text: redact(clip(x.text, 160)), done: x.done })), now: p.now } } : {}) };
+    }),
     needs: mine,
     blocked: blocked.filter((b) => b.thread === th.id && !b.allowed).length,
     outcome: last?.outcome,
@@ -240,6 +246,7 @@ export function board(): Board {
     screen: latestShow(45 * 60_000),
     look: lookSeq(),
     back,
+    finished: finishedForBoard().slice(0, 12).map((f) => ({ ...f, outcome: redact(clip(f.outcome, 240)), needs: f.needs.map((n) => redact(clip(n, 200))) })),
     rules: myRules(),
     elsewhere: dash.needsYou.filter((n) => n.kind === "decision").length,
   };

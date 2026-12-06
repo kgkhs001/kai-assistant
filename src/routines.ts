@@ -35,7 +35,7 @@ export function routinePrompt(r: Routine, now = new Date()): string {
       return `Compose my morning brief for ${today}. Gather:
 1. Today's calendar (calendar_events, 1 day) and tomorrow's first event (calendar_events, 2 days); open reminders (reminders_list).
 ${canvas.enabled ? "2. Canvas: anything due in the next 7 days (canvas_upcoming), flagging what's due within 48 hours.\n" : ""}3. WORK.md (worklist): anything with a due date in the next 7 days, and the single most valuable open item.
-${isWeekday ? `4. Job scout: jobs_list first. Then WebSearch for fully remote, entry-to-mid-level software engineer roles posted in the last 3 days that fit me (TypeScript/React/Next.js/Node/Python/PostgreSQL; full-stack or backend; US remote). Add up to 3 genuinely good new ones with jobs_add (status "found", include the link; skip any already tracked). Mention follow-ups that are due.\n` : ""}5. status_board: anything red or late across the companies and money, and what finished overnight.
+${isWeekday ? `4. Business: anything the spend review or a business decision left for my yes, and the biggest saving found this week (~/.jarvis/business/vendors.md). (No job scouting: I'm not looking for work.)\n` : ""}5. status_board: anything red or late across the companies and money, and what finished overnight.
 6. fitness_today: today's session in my split and my protein target.
 7. study_next for Marathi (1 card): give me the phrase of the day with its meaning.
 8. Weather today in Conway, NH (one line).

@@ -24,6 +24,7 @@ import { memory } from "./memory.js";
 import { noteMade, noteSearched } from "./recall.js";
 import { localLlm, ocrDocument } from "./ocr.js";
 import { opsTools } from "./opsTools.js";
+import { planTools } from "./plans.js";
 import { gate } from "./policy.js";
 import { threadTools, type ToolContext } from "./threadTools.js";
 
@@ -459,7 +460,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background }), ...planTools({ background: ctx.background, taskId: ctx.taskId })]);
 }
 
 /**

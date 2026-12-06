@@ -191,7 +191,7 @@ export function opsTools() {
         guard(async () => {
           const s = findSkill(name);
           if (!s) throw new Error(`No skill called "${name}".`);
-          return `Started task ${await runSkill(s, undefined)}.`;
+          return `Started task ${await runSkill(s, null)}.`;
         }),
     ),
     tool(

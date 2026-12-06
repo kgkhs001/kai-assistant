@@ -504,6 +504,10 @@ enum VocabularyCorrector {
         return out
     }
 
+    /// Little words that glue a sentence together. Run together with the next word they sound like anything: "the right"
+    /// and "through the" both come out TRKT, the same as TruckDay, and "I'm ready" is Marathi (voice-events, Nov-Dec 2026).
+    static let glue: Set<String> = ["a", "an", "the", "i", "im", "i'm", "it", "its", "it's", "is", "was", "be", "at", "all", "in", "on", "to", "of", "or", "and", "but", "with", "through", "that", "this", "there", "their", "my", "me", "we", "you", "your", "our", "so", "some", "more", "any", "no", "not", "do", "did", "go", "get", "got", "can", "will", "would", "right", "ready", "now", "then", "up", "out"]
+
     /// `isWord`: true for an ordinary dictionary word (those aren't "fixed" on sound alone).
     static func correct(_ text: String, vocabulary: [String], aliases: [String: [String]], isWord: (String) -> Bool) -> (text: String, changes: [(from: String, to: String)]) {
         let tokens = VoiceText.tokens(text)
@@ -550,13 +554,18 @@ enum VocabularyCorrector {
                 let w = tokens[i].norm
                 if w.count >= 4, !isWord(w) {
                     let k = soundKey(w)
-                    if k == key || (k.count >= 4 && key.count >= 4 && NameMatcher.distance(k, key) <= 1) {
+                    // Near misses only for names with plenty of sound to go on: "Bursell" isn't Prisma, "Saturday" isn't Stripe.
+                    if k == key || (k.count >= 5 && key.count >= 5 && NameMatcher.distance(k, key) <= 1) {
                         edits.append(Edit(a: i, b: i + 1, to: name))
                         i += 1
                         continue scan
                     }
                 }
-                if i + 1 < tokens.count, tokens[i + 1].norm.count >= 2, soundKey(w + tokens[i + 1].norm) == key {
+                // Two words run together: only when neither is a little word and they aren't both real words ("long time"
+                // isn't LinkedIn, "was busy" isn't Supabase). Real two-word mishearings go in the aliases instead.
+                if i + 1 < tokens.count, w.count >= 3, tokens[i + 1].norm.count >= 3,
+                   !glue.contains(w), !glue.contains(tokens[i + 1].norm), !(isWord(w) && isWord(tokens[i + 1].norm)),
+                   soundKey(w + tokens[i + 1].norm) == key {
                     edits.append(Edit(a: i, b: i + 2, to: name))
                     i += 2
                     continue scan

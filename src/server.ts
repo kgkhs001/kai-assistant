@@ -12,6 +12,7 @@ import { allowBlocked, askThread, asksNow, board, recentShows, threadDetail } fr
 import { renameThread, threadOfTask } from "./threads.js";
 import { trailFor } from "./trail.js";
 import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
+import { noteSpoken, pauseWalkForHim, steerWalk, walkState, type WalkAction } from "./walk.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
 import { ensureCompanies } from "./companies.js";
@@ -30,7 +31,7 @@ import { route } from "./router.js";
 import { prewarmTts, speculate, speech, ttsEnabled, VOICE_LIST } from "./tts.js";
 import { clearSession, currentSession, getSession, recentSessions, touchSession } from "./sessions.js";
 import { deskRoute } from "./deskRoutes.js";
-import { ackNotice, allTasks, cancelTask, comeBack, goAway, initTasks, pendingNotices, startTask, taskCounts, tasksForApi, watchForReturn } from "./tasks.js";
+import { ackNotice, allTasks, cancelTask, comeBack, goAway, initTasks, markFinishedSeen, pendingNotices, startTask, taskCounts, tasksForApi, watchForReturn } from "./tasks.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(here, "..", "ui");
@@ -296,6 +297,14 @@ export function startServer(port = config.port): http.Server {
       }
       if (req.method === "GET" && p === "/api/huds") return json(res, 200, recentHuds(20).map((h) => ({ id: h.id, title: h.title, note: h.note, at: h.at, blocks: h.blocks.length, sources: h.sources.length })));
       if (req.method === "POST" && p === "/api/hud/close") return json(res, 200, { closed: closeHud() });
+      // The walkthrough (walk.ts): the big screen follows it, and its arrows and space bar steer it.
+      if (req.method === "GET" && p === "/api/hud/walk") return json(res, 200, walkState());
+      if (req.method === "POST" && p === "/api/hud/walk") {
+        const body = await readBody(req);
+        const action = String(body.action ?? "");
+        if (!["next", "back", "again", "pause", "resume", "toggle", "stop", "restart"].includes(action)) return json(res, 400, { error: "action: next, back, again, pause, resume, toggle, stop or restart" });
+        return json(res, 200, steerWalk(action as WalkAction));
+      }
       if (req.method === "POST" && p === "/api/hud/open") {
         const body = await readBody(req);
         const h = getHud(String(body.id ?? ""));
@@ -339,7 +348,7 @@ export function startServer(port = config.port): http.Server {
         const body = await readBody(req);
         const skill = findSkill(String(body.name ?? ""));
         if (!skill) return json(res, 404, { error: "no such skill" });
-        return json(res, 200, { taskId: await runSkill(skill, undefined) });
+        return json(res, 200, { taskId: await runSkill(skill, null) });
       }
       if (req.method === "GET" && (p === "/arm" || p === "/arm.html")) return await sendFile(req, res, "arm.html", html);
       if (req.method === "GET" && p === "/api/devices/arm") return json(res, 200, { now: Date.now(), state: armState() });
@@ -367,6 +376,14 @@ export function startServer(port = config.port): http.Server {
         const body = await readBody(req);
         return json(res, 200, { text: cancelTask(String(body.id ?? body.task ?? "")) });
       }
+      if (req.method === "POST" && p === "/api/finished/seen") {
+        // The board's "Done" card: he's seen it (all of it, or the ids given).
+        const body = await readBody(req);
+        const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(Number.isFinite) : undefined;
+        const n = markFinishedSeen(ids);
+        changed();
+        return json(res, 200, { ok: true, cleared: n });
+      }
       if (req.method === "POST" && p === "/api/notices/ack") {
         const body = await readBody(req);
         return json(res, 200, { ok: ackNotice(String(body.id ?? "")) });
@@ -378,6 +395,7 @@ export function startServer(port = config.port): http.Server {
         const text = String(body.text ?? "").trim();
         if (!text) return json(res, 400, { error: "text is required" });
         if (!ttsEnabled()) return json(res, 503, { error: "neural voice not installed or disabled" });
+        noteSpoken(text); // a walkthrough waits until Kai has finished saying this
         const voice = typeof body.voice === "string" && body.voice ? body.voice : undefined;
         const speed = typeof body.speed === "number" ? body.speed : undefined;
         const wav = await speech(text.slice(0, 2000), voice, speed);
@@ -392,6 +410,8 @@ export function startServer(port = config.port): http.Server {
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
         if (!sessionId && body.resumeChannel === true) sessionId = (body.voice === true ? getSession(channel) : currentSession(channel))?.id;
         const voice = body.voice === true;
+        // He's talking to Kai: a walkthrough holds where it is ("go on" picks it up).
+        if (voice) pauseWalkForHim();
         const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
         const engine = warmUp({ channel, sessionId: thread.sessionId, fresh: thread.fresh, effort: effortOf(body.effort) ?? (voice ? config.voiceEffort : undefined) });
         if (voice) prewarmTts();
@@ -414,6 +434,8 @@ export function startServer(port = config.port): http.Server {
         let sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
         if (!sessionId && body.resumeChannel === true) sessionId = (body.voice === true ? getSession(channel) : currentSession(channel))?.id;
         const voice = body.voice === true;
+        // He's talking to Kai: a walkthrough holds where it is ("go on" picks it up).
+        if (voice) pauseWalkForHim();
         const thread = voice ? voiceThread(channel, sessionId) : { sessionId, fresh: false };
         if (thread.fresh && sessionId) log("voice thread", "starting fresh (idle over", VOICE_THREAD_MS / 3600_000, "h)");
         sessionId = thread.sessionId;

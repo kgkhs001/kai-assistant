@@ -516,6 +516,27 @@
   body.panel .sechead .count { color: #d8d8dd; background: rgba(255, 255, 255, .12); }
   body.panel .box, body.panel .needs, body.panel .back, body.panel .blocked { background: #1f1f24; }
   body.panel .needs { background: #2a1517; box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .55); }
+  /* A running task's plan: where it is ("Step 2 of 5: …") in the panel, the whole checklist on the full board. */
+  .pl { display: block; font-size: 12.5px; color: #64d2ff; margin-top: 2px; }
+  body.panel .pl { font-size: 13.5px; color: #8fd8ff; }
+  ol.plan { margin: 6px 0 4px; padding-left: 20px; font-size: 12.5px; color: var(--dim); }
+  ol.plan li { margin: 2px 0; }
+  ol.plan li[data-d] { color: var(--faint); text-decoration: line-through; }
+  ol.plan li[data-now] { color: #8fd8ff; font-weight: 600; }
+  .goal { font-size: 12.5px; color: var(--dim); margin: 4px 0 0; }
+  /* Done: finished work he hasn't said he's seen. Solid and high-contrast; stays until "Got it". */
+  .donecard { border-radius: var(--r, 14px); background: #10241a; box-shadow: inset 0 0 0 1px rgba(48, 209, 88, .45); padding: 14px 16px 10px; }
+  .donecard .sechead { display: flex; align-items: center; }
+  .donecard .sechead .key { margin-left: auto; }
+  .donecard .item { border-top: 1px solid rgba(255, 255, 255, .08); padding: 10px 0; display: grid; grid-template-columns: 18px 1fr auto; gap: 4px 8px; }
+  .donecard .item:first-of-type { border-top: 0; }
+  .donecard .ic { font-weight: 700; color: #4ee06d; }
+  .donecard .item[data-ok="0"] .ic { color: #ff6961; }
+  .donecard .ti { font-weight: 650; color: #fff; font-size: 15px; }
+  .donecard .oc { grid-column: 2 / 4; color: #e5e5ea; font-size: 14px; }
+  .donecard .nd { grid-column: 2 / 4; color: #ffd60a; font-weight: 600; font-size: 14px; }
+  .donecard .at { color: #c7c7cc; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .donecard .x { background: none; border: 0; color: #c7c7cc; font-size: 12.5px; padding: 0; grid-column: 3; justify-self: end; }
   body.panel .need .what { font-size: 15px; color: #fff; }
   body.panel .need .from, body.panel .need .sub { color: #d8d8dd; }
   body.panel .srow { padding: 10px 0; }
@@ -897,7 +918,7 @@
     const word = (WORD[t.state] || WORD.done)[1];
     const shown = t.tasks.slice(-4), skipped = t.tasks.length - shown.length;
     const started = (id) => (t.tasks.find((k) => k.id === id) || {}).startedAt;
-    const live = (t.live || []).map((l) => `<p class="live" data-key="l${l.taskId}" ${l.asking ? "data-wait" : ""}><span>#${l.taskId} ${esc(l.activity)}</span>${timer(started(l.taskId), l.minutes)}</p>`).join("");
+    const live = (t.live || []).map((l) => `<p class="live" data-key="l${l.taskId}" ${l.asking ? "data-wait" : ""}><span>${esc(l.activity)}</span>${timer(started(l.taskId), l.minutes)}</p>${planList(l)}`).join("");
     const st = shown.map((k) => {
       const out = k.status === "running" || k.status === "waiting" ? "" : k.outcome || (k.status === "queued" ? "Hasn't started yet." : "");
       return `<li class="st" data-key="k${k.id}" data-flip="t${t.id}k${k.id}" data-s="${esc(k.status)}"><div class="h"><span class="n">#${k.id}</span><span class="ttl">${esc(cap(k.title))}</span></div>${out ? `<div class="out">${esc(out)}</div>` : ""}${k.major ? `<span class="major" title="${esc(k.major)}">Major change</span>` : ""}</li>`;
@@ -931,6 +952,29 @@
       <div class="box" data-flip="box-mj"><div class="sechead"><span class="plate">Major code changes</span></div>${mj}</div>`;
   }
 
+  // Where a running task is in its plan.
+  const stepLine = (l) => {
+    const p = l.plan;
+    if (!p || !p.steps.length) return "";
+    const done = p.steps.filter((x) => x.done).length;
+    const cur = p.steps[Math.min(p.now, p.steps.length - 1)];
+    return done === p.steps.length ? `<span class="pl">All ${p.steps.length} steps done: checking it worked</span>` : `<span class="pl">Step ${Math.min(p.now, p.steps.length - 1) + 1} of ${p.steps.length}: ${esc(cur.text)}</span>`;
+  };
+  const planList = (l) => {
+    const p = l.plan;
+    if (!p || !p.steps.length) return "";
+    return `<p class="goal">${esc(p.goal)}</p><ol class="plan">${p.steps.map((x, i) => `<li${x.done ? " data-d" : ""}${!x.done && i === p.now ? " data-now" : ""}>${esc(x.text)}</li>`).join("")}</ol>`;
+  };
+
+  // Done: what finished since he last looked, in plain words, with what each needs from him. Stays until "Got it".
+  function doneCard(b, attrs = "") {
+    const f = b.finished || [];
+    if (!f.length) return "";
+    const needs = f.reduce((n, i) => n + i.needs.length, 0);
+    const items = f.map((i) => `<div class="item" data-key="f${i.taskId}" data-ok="${i.ok ? 1 : 0}"><span class="ic">${i.ok ? "✓" : "✗"}</span><span class="ti">${esc(cap(i.title))}</span><span class="at">${hm(i.at)}</span>${i.outcome ? `<div class="oc">${i.ok ? "" : "Didn't finish: "}${esc(i.outcome)}</div>` : ""}${i.needs.map((n) => `<div class="nd">Needs you: ${esc(n)}</div>`).join("")}</div>`).join("");
+    return `<section class="donecard" aria-label="Done" ${attrs}><div class="sechead"><span class="plate">Done</span><span class="count">${f.length}</span>${needs ? `<span class="count" style="color:#ffd60a">${needs} for you</span>` : ""}<button class="key" data-seen="all">Got it</button></div>${items}</section>`;
+  }
+
   // The side panel: what's running, what needs him, what just finished, and what he asked to keep. Nothing else.
   function side(b) {
     const open = (id) => `href="/board#t=${id}" target="_blank" rel="noopener"`;
@@ -938,7 +982,7 @@
     const part = (id) => `data-key="${id}" data-flip="${id}"`;
     const active = b.threads.filter((t) => t.state === "running" || t.state === "needs" || t.state === "queued");
     const run = active.map((t) => {
-      const lines = (t.live || []).map((l) => `<span class="ln" data-key="l${l.taskId}" ${l.asking ? "data-wait" : ""}>#${l.taskId} ${esc(l.activity)}</span>`).join("") || `<span class="ou">${t.state === "queued" ? "Waiting for a free slot." : t.needs.length ? "A step is parked for your yes." : ""}</span>`;
+      const lines = (t.live || []).map((l) => `<span class="ln" data-key="l${l.taskId}" ${l.asking ? "data-wait" : ""}>${esc(l.activity)}</span>${stepLine(l)}`).join("") || `<span class="ou">${t.state === "queued" ? "Waiting for a free slot." : t.needs.length ? "A step is parked for your yes." : ""}</span>`;
       const m = (t.live || []).reduce((n, l) => Math.max(n, l.minutes), 0);
       // The longest-running of its tasks sets the clock.
       const earliest = (t.live || []).map((l) => (t.tasks.find((k) => k.id === l.taskId) || {}).startedAt).filter(Boolean).sort()[0];
@@ -952,10 +996,11 @@
     const mj = b.major.slice(0, 3).map((m) => `<div class="rowi" data-key="m${m.taskId}"><a ${open(m.thread)}>${esc(cap(m.title))}</a><div class="s">${esc(m.why)}. ${day(m.at)}</div></div>`).join("") || `<p class="hint">None this week.</p>`;
     const more = b.tickets.rows.length > 4 ? `<span>${b.tickets.rows.length - 4} more tickets on the full board.</span>` : "";
     return `${s ? `<section class="tv" ${part("s-tv")}><div class="bar"><h2>${esc(s.title)}</h2><button class="linkbtn" data-hide="${esc(s.id)}">Put away</button></div>${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}<div class="pic">${picture(s.spec, document.body.clientWidth - 70)}</div></section>` : ""}
+      ${doneCard(b, part("s-done"))}
       ${b.back ? `<div class="back" ${part("s-back")}><span class="dot">Welcome back</span><p>${esc(b.back.text)}</p></div>` : ""}
       ${b.needs.length ? `<section class="needs" ${part("s-needs")}><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">Needs you</span><span class="count">${b.needs.length}</span></div>${b.needs.map((n) => needRow(n)).join("")}</div></section>` : ""}
       <section class="sgroup" ${part("s-run")}><div class="sechead"><span class="plate">Running now</span><span class="count">${active.length}</span></div>${run}</section>
-      ${fin ? `<section class="sgroup" ${part("s-fin")}><div class="sechead"><span class="plate">Just finished</span></div>${fin}</section>` : ""}
+      ${fin && !(b.finished || []).length ? `<section class="sgroup" ${part("s-fin")}><div class="sechead"><span class="plate">Just finished</span></div>${fin}</section>` : ""}
       <section class="sgroup" ${part("s-tk")}><div class="sechead"><span class="plate">${esc(b.tickets.name)} tickets</span>${lvl(b.tickets.level)}</div>${tk}</section>
       <section class="sgroup" ${part("s-mo")}><div class="sechead"><span class="plate">Money</span>${lvl(b.money.level)}</div>${mo}</section>
       <section class="sgroup" ${part("s-mj")}><div class="sechead"><span class="plate">Major code changes</span></div>${mj}</section>
@@ -969,7 +1014,7 @@
     const out = [["name", esc(b.name)], ["tally", tally(b)]];
     if (PANEL) return [...out, ["side", side(b)]];
 
-    out.push(["back", b.back ? `<div class="back"><span class="dot">Welcome back</span><p>${esc(b.back.text)}</p></div>` : ""]);
+    out.push(["back", `${doneCard(b)}${b.back ? `<div class="back"><span class="dot">Welcome back</span><p>${esc(b.back.text)}</p></div>` : ""}`]);
 
     const asks = b.needs;
     out.push(["needs", asks.length ? `<section class="needs" aria-label="Needs you"><div class="stripe"></div><div class="in"><div class="sechead"><span class="plate">Needs you</span><span class="count">${asks.length}</span></div>${asks.map((n) => needRow(n)).join("")}</div></section>` : ""]);
@@ -1145,10 +1190,16 @@
   }
 
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-yes],[data-no],[data-open],[data-close],[data-hide],[data-allow]");
+    const t = e.target.closest("[data-yes],[data-no],[data-open],[data-close],[data-hide],[data-allow],[data-seen]");
     if (!t) { if (e.target.id === "shade") closeThread(); return; }
     if (t.dataset.close != null) return closeThread();
     if (t.dataset.hide) { hidden = t.dataset.hide; return draw(); }
+    if (t.dataset.seen) {
+      if (busy.has("seen")) return;
+      busy.add("seen");
+      await post("/api/finished/seen", t.dataset.seen === "all" ? {} : { ids: [Number(t.dataset.seen)] });
+      return settle("seen");
+    }
     if (t.dataset.yes || t.dataset.no) {
       e.stopPropagation();
       const id = t.dataset.yes ?? t.dataset.no;

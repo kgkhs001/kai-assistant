@@ -208,6 +208,48 @@ export type NewTask = {
   thread?: string;
 };
 
+// Words that say what a task does, not what it's about: "fix", "finish", "the". Two tasks sharing only these aren't the
+// same work.
+const GENERIC = new Set(
+  "the and for with from into onto after before your his her this that these those now new next add adding added fix fixing fixes fixed finish finishing finished build building built check checking checks update updating updated run running runs test testing tests merge merging ship shipping review reviewing research audit audits make making set setup get getting page pages task tasks work working step steps okayed sign signin again plus more about them one use using all how what why when where its it's out off first last final quick small big real follow followup up".split(" "),
+);
+
+/** What a task is about, as words: lowercase, no generic verbs, plural s dropped ("retitles" is "retitle"). */
+export function topicWords(text: string): string[] {
+  const out = new Set<string>();
+  for (let w of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (w.length < 3 || /^\d+$/.test(w) || GENERIC.has(w)) continue;
+    if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
+    out.add(w);
+  }
+  return [...out];
+}
+
+const threadWords = (x: Thread) => new Set(topicWords([x.name, ...x.tasks.map((y) => y.title)].join(" ")));
+
+/**
+ * How much of a new task's subject (its title's topic words) a thread already covers, 0 to 1; 0 when it isn't the same
+ * work. Kai names a thread for anything said while that thread was in the air, and the terms-of-use audit ended up in
+ * the voice concierge thread (2026-12-05). It's the same work when two topic words are shared and they're at least a
+ * quarter of the title, or one is shared, it's a third of the title, and it's rare across his threads (a name like
+ * "Telnyx", not "voice" or "kanha") or the title is that short.
+ */
+export function workOverlap(th: Thread, title: string, threads: Thread[]): number {
+  const mine = topicWords(title);
+  if (!mine.length) return 1; // nothing to judge by: go with the name
+  const theirs = threadWords(th);
+  const shared = mine.filter((w) => theirs.has(w));
+  const share = shared.length / mine.length;
+  if (shared.length >= 2) return share >= 0.25 ? share : 0;
+  if (!shared.length || share < 1 / 3) return 0;
+  if (mine.length <= 3 && share >= 0.5) return share;
+  const pool = threads.filter((x) => !x.auto);
+  const seen = pool.filter((x) => threadWords(x).has(shared[0])).length;
+  return seen <= Math.max(3, Math.ceil(pool.length * 0.01)) ? share : 0;
+}
+
+export const sameWork = (th: Thread, title: string, threads: Thread[]): boolean => workOverlap(th, title, threads) > 0;
+
 /** File a new task under a thread (an existing one it belongs to, or a new one) and log what was asked. */
 export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
   const s = load();
@@ -217,9 +259,29 @@ export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
   const mentioned = mentionedTasks(text).filter(known);
   let home: Thread | undefined;
   let why = "";
+  // A thread that was named but isn't this work: a thread of its own, linked to it, instead of mixed in.
+  let namedOther: Thread | undefined;
   if (t.thread) {
-    home = findThread(t.thread);
-    why = "named";
+    const named = findThread(t.thread);
+    if (named && (t.parent !== undefined || sameWork(named, t.title, s.threads))) {
+      home = named;
+      why = "named";
+    } else if (named) {
+      // Not the named thread's work, but maybe the work that split off from it (the Telnyx build that came up in the
+      // Retell design thread): the linked thread it's most plainly about, if it's still warm.
+      let best = 0;
+      for (const l of named.links) {
+        const x = byId(l.thread);
+        if (!x || x.auto || x.tasks.length >= MAX_CHAIN || Date.parse(t.createdAt) - Date.parse(x.updatedAt) >= CHAIN_WINDOW_MS) continue;
+        const o = workOverlap(x, t.title, s.threads);
+        if (o > best) {
+          best = o;
+          home = x;
+        }
+      }
+      if (home) why = `named thread ${named.id}; same work as this one`;
+      else namedOther = named;
+    }
   }
   if (!home && t.parent !== undefined && s.byTask[String(t.parent)] !== undefined) {
     home = byId(s.byTask[String(t.parent)]);
@@ -236,14 +298,19 @@ export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
     const there = first ? mentioned.filter((n) => s.byTask[String(n)] === first.id).length : 0;
     const mostly = there * 2 >= mentioned.length;
     const at = lead?.at ?? 0; // named only in the title: that's the subject
-    if (joinable(first) && (at < LEAD_CHARS || (mostly && (at < EARLY_CHARS || there >= 2)))) {
+    // Not back into a thread that was just named and turned down as other work: the brief citing where the ask came
+    // from ("from the Search Console check-in, task 718") doesn't make it that work.
+    // A brief that opens by pointing there is a follow-up, and so is one leaning on two of its tasks; a single mention
+    // further in also has to be the same work (the bring-your-own processor feature cited the voice concierge PRD once
+    // and moved in with it).
+    if (joinable(first) && first!.id !== namedOther?.id && (at < LEAD_CHARS || (mostly && (there >= 2 || (at < EARLY_CHARS && sameWork(first!, t.title, s.threads)))))) {
       home = first;
       why = at < LEAD_CHARS ? "follows" : "mentions";
     }
   }
   if (!home && !t.auto && prs.length && prs.length <= 2 && t.project) {
     const cands = s.threads.filter((x) => x.project === t.project && x.prs.some((p) => prs.includes(p)));
-    if (cands.length === 1 && joinable(cands[0])) {
+    if (cands.length === 1 && joinable(cands[0]) && cands[0].id !== namedOther?.id) {
       home = cands[0];
       why = "same PR";
     }
@@ -267,6 +334,10 @@ export function fileTask(t: NewTask, opts: { quiet?: boolean } = {}): Thread {
   if (home.auto && !t.auto) home.auto = undefined;
   for (const p of prs) if (!home.prs.includes(p)) home.prs.push(p);
   s.byTask[String(t.id)] = home.id;
+  if (namedOther && namedOther.id !== home.id) {
+    link(home.id, namedOther.id, `asked while on thread ${namedOther.id}`);
+    if (!why) why = `new work (named thread ${namedOther.id}, but it's about something else)`;
+  }
   // Other threads this one talks about.
   for (const n of mentioned) {
     const other = s.byTask[String(n)];

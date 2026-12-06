@@ -1220,7 +1220,9 @@ final class Controller: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
         for (k, v) in extraAliases { aliases[k, default: []] += v }
         let checker = NSSpellChecker.shared
         let fixed = VocabularyCorrector.correct(text, vocabulary: vocabulary, aliases: aliases) { word in
+            // Lowercased, "saturday" looks misspelled: a word that's right capitalized is a word too.
             checker.checkSpelling(of: word, startingAt: 0).location == NSNotFound
+                || checker.checkSpelling(of: word.capitalized, startingAt: 0).location == NSNotFound
         }
         for c in fixed.changes { VoiceEvents.log("vocab_corrected", ["from": c.from, "to": c.to]) }
         return fixed.text

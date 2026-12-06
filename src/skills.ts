@@ -23,6 +23,8 @@ export type Skill = {
   only_if?: string;
   /** Run in this project's copy of the code. */
   project?: string;
+  /** Scheduled runs are told to him like work he asked for (a review he wants to hear), not run quietly. */
+  tell?: boolean;
   body: string;
   learned: boolean;
   file: string;
@@ -46,6 +48,7 @@ export function parseSkill(raw: string, file: string, learned: boolean): Skill |
     schedule: meta.schedule || undefined,
     only_if: meta.only_if || undefined,
     project: meta.project || undefined,
+    tell: /^(yes|true|on)$/i.test(meta.tell ?? "") || undefined,
     body: m[2].trim(),
     learned,
     file,

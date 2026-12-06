@@ -15,6 +15,7 @@ process.env.JARVIS_PRESENCE = "off"; // his real idle time would park every test
 process.env.JARVIS_TASKS_MAX = "1";
 process.env.JARVIS_ADDRESS = "sir";
 process.env.JARVIS_TASK_APPROVAL_TIMEOUT_MS = "1500";
+process.env.JARVIS_TELL_QUIET_MS = "0"; // say each finished task at once here; the batching has its own test
 process.env.TZ = "America/New_York";
 fs.writeFileSync(path.join(home, "gitconfig"), "");
 process.env.GIT_CONFIG_GLOBAL = path.join(home, "gitconfig");
@@ -65,7 +66,7 @@ test("a background task runs on its own, then leaves a report and something to s
   assert.match(fs.readFileSync(done.resultFile!, "utf8"), /## What you asked[\s\S]*cottages near Conway/);
   const n = pendingNotices().find((x) => x.taskId === t.id);
   assert.equal(n?.kind, "done");
-  assert.match(n!.text, /^Sir, thread \d+: the cottage pricing research is done\. Mock brain here/);
+  assert.match(n!.text, /^Sir, the cottage pricing research is done\. Mock brain here/);
   assert.ok(done.thread, "it belongs to a thread");
   assert.ok(ackNotice(n!.id));
   assert.ok(!pendingNotices().some((x) => x.id === n!.id), "said once, then gone");
@@ -87,7 +88,7 @@ test("a step that needs his okay waits for him (without stopping anything else) 
   await until("waiting", () => task(t.id).status === "waiting");
   const n = pendingNotices().find((x) => x.taskId === t.id && x.kind === "approval");
   assert.ok(n?.approvalId, "the voice app gets something to ask");
-  assert.match(n!.preface ?? "", /^Sir, thread \d+: the cleanup needs your okay\.$/);
+  assert.match(n!.preface ?? "", /^Sir, the cleanup needs your okay\.$/);
   assert.equal(n!.ask, "say hello in Terminal");
   assert.ok(pendingApprovals().some((r) => r.id === n!.approvalId), "answerable from the web app too");
   assert.equal(taskCounts().waiting, 1);
@@ -242,9 +243,9 @@ test("every task lands in a thread, and a follow-up joins the thread it names", 
   assert.ok(th.tasks[0].sessionId, "the session is kept, so the work can be picked up later");
   const kinds = threadEvents(th.id).filter((e) => e.task === a.id).map((e) => e.kind);
   assert.deepEqual(kinds, ["asked", "started", "done"]);
-  // A later step is announced under its thread's name, so he knows which line of work is talking.
+  // Said in plain words: what the work is, no thread numbers (he asked for that, 2026-12-05).
   const n = pendingNotices().find((x) => x.taskId === b.id);
-  assert.match(n!.text, new RegExp(`^Sir, thread ${th.id}, Stuck Expedia booking case: the full OTA reconciliation is done\\.`));
+  assert.match(n!.text, /^Sir, the full OTA reconciliation is done\./);
   assert.match(digest(th.id), /He asked: Find out why the booking never landed/);
   for (const x of pendingNotices()) ackNotice(x.id);
 });
@@ -340,9 +341,18 @@ test("the tools: thread history after the fact, pictures kept with their thread,
   assert.equal(lookSeq(), look);
   assert.ok(threadEvents(first.thread!).some((e) => e.kind === "show"));
   assert.ok((await call("show", { title: "x", kind: "flow" })).isError, "a flow needs boxes");
-  // From the conversation, it does.
-  await call("show", { title: "Before and after", kind: "compare", columns: [{ title: "Before", items: ["$134"] }, { title: "After", items: ["$149"] }] });
-  assert.equal(lookSeq(), look + 1);
+  // From the conversation it goes up on his screen and he's walked through it (2026-12-05: "show me and walk me through it").
+  const said = await call("show", { title: "Before and after", kind: "compare", columns: [{ title: "Before", items: ["$134"] }, { title: "After", items: ["$149"] }], say: "Here's what changed.", says: ["Before, it was 134.", "Now it's 149."] });
+  assert.match(said.text, /up on his screen/);
+  const { hudNow } = await import("../hud.js");
+  const { walkState, stopWalk } = await import("../walk.js");
+  const up = await hudNow();
+  assert.ok(up.open, "on the big screen");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(walkState().id, up.open, "and being walked through");
+  assert.equal(walkState().total, 3, "the opening line, then one line per column");
+  stopWalk();
+  void look;
   // parked_answer: the model can't supply the yes itself.
   const t = await startTask({ title: "the damage refund", instructions: "Send the refund for the damaged cabin claim." });
   goAway();
@@ -417,4 +427,46 @@ test("an engine restart doesn't lose work in flight: a task with a session is pi
   assert.match(again.instructions, /The engine restarted while task 7001 was running/);
   await until("both finish", () => task(again.id).status === "done" && task(7002).status === "done", 12_000);
   for (const x of pendingNotices()) ackNotice(x.id);
+});
+
+test("a task the network cut off isn't a result: it's picked up again once online", async () => {
+  const { isCutOff } = await import("../tasks.js");
+  assert.ok(isCutOff(undefined, "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"));
+  assert.ok(isCutOff("Connection lost while your computer was asleep", ""));
+  assert.ok(!isCutOff(undefined, "Merged PR 443. I couldn't pull Vercel's logs (ETIMEDOUT) but the live site shows the new wording."), "a real report that mentions a timeout");
+  assert.ok(!isCutOff("Failed to authenticate: OAuth session expired", "API Error: Failed to authenticate"), "a sign-in problem won't fix itself by waiting");
+});
+
+test("finished work is told once, in plain words: what's done and what it needs from him", async () => {
+  const { digestText, needsOf, outcomeOf } = await import("../tasks.js");
+  const report = "The Telnyx number answers calls now and the old Retell leg is gone.\nNeeds from Krishna: approve the $12 number port fee.";
+  assert.equal(needsOf(report), "approve the $12 number port fee");
+  assert.equal(outcomeOf(report), "The Telnyx number answers calls now and the old Retell leg is gone.");
+  assert.equal(needsOf("Done.\nNeeds from Krishna: nothing."), undefined);
+  const one = digestText([{ title: "the Telnyx switchover", ok: true, outcome: "The number answers calls now.", needs: [] }]);
+  assert.equal(one, "The Telnyx switchover is done. The number answers calls now. Nothing needs you.");
+  const many = digestText([
+    { title: "the Telnyx switchover", ok: true, outcome: "The number answers calls now.", needs: ["approve the port fee"] },
+    { title: "the Merrill titles", ok: true, outcome: "Merrill's room pages have the new titles.", needs: [] },
+    { title: "the CI heap fix", ok: false, outcome: "CI still fails", needs: [] },
+  ]);
+  assert.match(many, /^2 things finished\. The number answers calls now\. Merrill's room pages have the new titles\./);
+  assert.match(many, /The CI heap fix didn't finish\./);
+  assert.match(many, /It needs one thing from you: approve the port fee\./);
+  assert.doesNotMatch(many, /thread/i);
+});
+
+test("outcomes are said without thread numbers, and long ones by their first clause", async () => {
+  const { outcomeOf, spoken } = await import("../tasks.js");
+  assert.equal(outcomeOf("Thread 428: all seven PRs that were red now pass every check."), "All seven PRs that were red now pass every check.");
+  assert.equal(outcomeOf("Thread 427, Merrill: the old pages redirect (thread 426) now."), "The old pages redirect now.");
+  assert.equal(spoken("New pages and better titles are live on all four lodging sites, and WMC guests now get a review request the day after they leave and also something else entirely"), "New pages and better titles are live on all four lodging sites");
+});
+
+test("an expired Claude sign-in isn't a result: it's told once and waits for kai login", async () => {
+  const { isSignedOut } = await import("../tasks.js");
+  assert.ok(isSignedOut("The model returned an error: Failed to authenticate: OAuth session expired and could not be refreshed", "Failed to authenticate: OAuth session expired and could not be refreshed"));
+  assert.ok(isSignedOut("API Error: 401 OAuth access token has expired.", ""));
+  assert.ok(!isSignedOut(undefined, "Merged PR 12. The Stripe webhook had an expired signing secret, so I rotated it."), "a report that mentions something expired");
+  assert.ok(!isSignedOut(undefined, "API Error: Can't reach the API server (ENOTFOUND)"), "that's the network, not the sign-in");
 });

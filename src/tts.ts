@@ -126,10 +126,13 @@ export async function synthesize(text: string, voice = config.tts.voice, speed =
   touch();
   const id = crypto.randomBytes(5).toString("hex");
   const file = await new Promise<string>((resolve, reject) => {
+    // A sentence takes a second or two. Far longer means the worker has hung, and every sentence after this one would
+    // wait out the same clock (five in a row on 2026-11-30): restart it, so the next one gets a fresh worker.
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new Error("speech timed out"));
-    }, 60_000);
+      stop("hung on a sentence");
+    }, Math.min(60_000, 15_000 + text.length * 40));
     pending.set(id, { resolve, reject, timer });
     proc!.stdin.write(JSON.stringify({ id, text, voice, speed }) + "\n");
   });

@@ -655,7 +655,9 @@ async function loginCmd(sub: string): Promise<void> {
     console.log(onSubscription(st) ? `Signed in to Claude${describe(st)}.` : "Not signed in with a Claude subscription. Run: jarvis login");
     return console.log(`${config.name} uses: ${config.auth === "subscription" ? "your Claude subscription" : "the API key"}.`);
   }
-  if (!onSubscription(st)) {
+  // Always sign in again when he asks: a sign-in can look fine here and still be expired on Anthropic's side (it
+  // couldn't be refreshed on 2026-12-05, and this used to skip straight past the browser).
+  {
     console.log("Opening the Claude sign-in in your browser. Use the account that has your Pro/Max plan.\n");
     await new Promise<void>((resolve) => {
       const p = spawn(bin, ["auth", "login", "--claudeai"], { stdio: "inherit", env: signInEnv() });

@@ -81,11 +81,16 @@ export const ALWAYS_ALLOW: string[] = [
     // parked_answer only passes on what he said; the step itself still runs through the gate.
     "threads_list",
     "thread_history",
+    // A background task's own plan and its progress through it (plans.ts).
+    "task_plan",
+    "task_step",
     "thread_rename",
     "show",
     "hud_present",
     "hud_open",
     "hud_close",
+    // Steering the walkthrough of what's on his screen (walk.ts).
+    "hud_walk",
     // Stopping its own dead leftovers (reaper.ts): nothing of his is touched.
     "free_memory",
     "away_mode",

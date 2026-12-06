@@ -141,6 +141,7 @@ export async function companyEnv(c: Company): Promise<Record<string, string>> {
   }
   const v = c.vercel?.[0];
   if (v?.teamId) env.VERCEL_ORG_ID = v.teamId;
+  if (v && process.env.VERCEL_TOKEN) env.VERCEL_TOKEN = process.env.VERCEL_TOKEN;
   if (c.stripe) env.STRIPE_ACCOUNT = c.stripe.account;
   if (c.supabase) env.SUPABASE_PROJECT_REF = c.supabase.ref;
   return env;

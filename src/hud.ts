@@ -34,6 +34,10 @@ export type HudBlock = {
   /** Which sources this block came from: their numbers in the report's list, from 1. */
   cites?: number[];
   body: HudBody;
+  /** What Kai says while this block is up front, walking him through it (walk.ts). */
+  say?: string;
+  /** One line per item (step, bar, figure, row…), said while that item is lit up. */
+  says?: string[];
 };
 
 export type HudSource = { title: string; url: string; site?: string };
@@ -43,6 +47,8 @@ export type Hud = {
   title: string;
   /** One line under the title: the whole report in a sentence. */
   note?: string;
+  /** The opening line of the walkthrough. */
+  say?: string;
   blocks: HudBlock[];
   sources: HudSource[];
   thread?: number;
@@ -186,7 +192,7 @@ function hasContent(b: HudBody): boolean {
   }
 }
 
-export function tidyHud(input: { title: string; note?: string; blocks: HudBlock[]; sources?: HudSource[] }): Pick<Hud, "title" | "note" | "blocks" | "sources"> {
+export function tidyHud(input: { title: string; note?: string; say?: string; blocks: HudBlock[]; sources?: HudSource[] }): Pick<Hud, "title" | "note" | "say" | "blocks" | "sources"> {
   const sources = (input.sources ?? []).flatMap((s) => {
     const url = webUrl(s.url);
     return url ? [{ title: clean(s.title, 120) || site(url), url, site: clean(s.site, 40) || site(url) }] : [];
@@ -197,12 +203,13 @@ export function tidyHud(input: { title: string; note?: string; blocks: HudBlock[
     if (!hasContent(body)) return [];
     const cites = [...new Set((b.cites ?? []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= kept.length))].slice(0, 12);
     const size = (["s", "m", "l", "xl"] as const).includes(b.size as HudSize) ? b.size : undefined;
-    return [{ title: clean(b.title, 70), ...(b.note ? { note: clean(b.note, 180) } : {}), ...(size ? { size } : {}), ...(cites.length ? { cites } : {}), body }];
+    const says = (b.says ?? []).map((x) => clean(x, 320)).slice(0, 20);
+    return [{ title: clean(b.title, 70), ...(b.note ? { note: clean(b.note, 180) } : {}), ...(size ? { size } : {}), ...(cites.length ? { cites } : {}), body, ...(b.say ? { say: clean(b.say, 700) } : {}), ...(says.some(Boolean) ? { says } : {}) }];
   });
-  return { title: clean(input.title, 80), ...(input.note ? { note: clean(input.note, 240) } : {}), blocks, sources: kept };
+  return { title: clean(input.title, 80), ...(input.note ? { note: clean(input.note, 240) } : {}), ...(input.say ? { say: clean(input.say, 500) } : {}), blocks, sources: kept };
 }
 
-export function addHud(input: { title: string; note?: string; blocks: HudBlock[]; sources?: HudSource[]; thread?: number; task?: number }): Hud {
+export function addHud(input: { title: string; note?: string; say?: string; blocks: HudBlock[]; sources?: HudSource[]; thread?: number; task?: number }): Hud {
   const t = tidyHud(input);
   if (!t.blocks.length) throw new Error("A report needs at least one block with something in it.");
   const hud: Hud = { id: crypto.randomBytes(4).toString("hex"), ...t, thread: input.thread, task: input.task, at: new Date().toISOString() };
@@ -262,6 +269,7 @@ export async function presentHud(id: string, opts: { now?: boolean } = {}): Prom
     s.pending = null;
     s.seq++;
     saveState();
+    walkThrough(id);
     return "shown";
   }
   s.pending = id;
@@ -286,10 +294,17 @@ async function promotePending(): Promise<void> {
   s.pending = null;
   s.seq++;
   saveState();
+  walkThrough(s.open);
+}
+
+/** It's up on his screen: walk him through it (walk.ts). */
+function walkThrough(id: string): void {
+  void import("./walk.js").then((m) => m.startWalk(id)).catch((e) => log("walk not started", String(e)));
 }
 
 export function closeHud(): boolean {
   const s = loadState();
+  void import("./walk.js").then((m) => m.stopWalk()).catch(() => {});
   if (!s.open) return false;
   s.open = null;
   s.seq++;

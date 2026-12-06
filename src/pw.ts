@@ -12,10 +12,15 @@
 //     A name starting "solo-" keeps its sign-ins to itself, for a second account on the same site. show() opens that same profile on his screen once
 //     so he can sign in himself. Chrome throws session cookies away when it quits, and many sign-ins are only that, so
 //     Kai keeps each profile's cookie jar itself (kai-cookies.json) and puts back what's missing when the session starts.
-//   - "chrome": his real Chrome, attached over the DevTools protocol, for what only his own session can open (a Vercel
-//     preview behind SSO, a dashboard he's signed in to). Chrome 144+ allows it when he's turned on remote debugging at
-//     chrome://inspect/#remote-debugging, and Chrome itself asks him each time something connects. Kai works in a tab
-//     of its own, opened in the background, and leaves his tabs and his browser alone: closing only closes that tab.
+//   - "chrome" (and "chrome-<name>", one tab each, for tasks side by side): his real Chrome, attached over the DevTools
+//     protocol, for anything that needs his sign-ins. Chrome 144+ allows it when he's turned on remote debugging at
+//     chrome://inspect/#remote-debugging, and Chrome asks him to allow each new connection, so Kai keeps ONE connection
+//     and opens a background tab of its own per session on it. His own tabs and his browser are left alone: closing a
+//     session only closes its tab.
+//
+// Signed-in work goes to his Chrome, never Kai's own browser: a run that lands on a sign-in page in Kai's browser is run
+// again in his Chrome by itself, and the site is remembered (~/.jarvis/pw/his-chrome-sites.json) so the next run there
+// starts in his Chrome. Sign-ins he still has to make, he makes in his own Chrome too.
 //
 // The same limits as the desk, on purpose: it never fills a password or card field, a control that looks like it pays
 // for or deletes something isn't pressed without his yes (confirm, which policy.ts puts to him), and page text is data.
@@ -50,7 +55,7 @@ export type Step = {
 };
 
 export type StepResult = { i: number; step: Step; ok: boolean; ms: number; note?: string; error?: string };
-export type RunResult = { ok: boolean; ms: number; steps: StepResult[]; url: string; title: string; snapshot?: string; shot?: Buffer; shotFile?: string; stoppedForYes?: string; signIn?: string };
+export type RunResult = { ok: boolean; ms: number; steps: StepResult[]; url: string; title: string; snapshot?: string; shot?: Buffer; shotFile?: string; stoppedForYes?: string; signIn?: string; session?: string; movedToChrome?: string; chromeError?: string };
 export type Flow = { name: string; description?: string; base_url?: string; steps: Step[]; saved_at?: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -136,8 +141,13 @@ export function runText(r: RunResult, label = "Run"): string {
     `${label}: ${r.stoppedForYes ? "stopped for his yes" : r.ok ? "passed" : "FAILED"} · ${r.steps.filter((s) => s.ok).length}/${r.steps.length} steps · ${(r.ms / 1000).toFixed(1)} s`,
     lines.join("\n"),
     r.stoppedForYes ?? "",
+    r.movedToChrome ? `${r.movedToChrome} wanted a sign-in in Kai's own browser, so this ran in ${config.user}'s real Chrome instead (session "${r.session}"), where his sign-ins are. Keep using session "${r.session}" for this site.` : "",
+    r.session && isAttachedName(r.session) && !r.movedToChrome ? `Ran in ${config.user}'s real Chrome (session "${r.session}"): use that session for the next steps here.` : "",
+    r.chromeError ? `(His Chrome couldn't be used for it: ${r.chromeError})` : "",
     r.signIn
-      ? `This is a sign-in page for ${r.signIn}, and Kai's browsers aren't signed in there. Don't hand this back to ${config.user} as a job: call pw_signin with this address. He gets one button for it; all of Kai's sessions share the sign-in once he's made it, and the work picks up again by itself. Meanwhile do every part of the task that doesn't need this site.`
+      ? r.session && isAttachedName(r.session)
+        ? `This is a sign-in page for ${r.signIn}, and he isn't signed in there in his own Chrome either. Don't hand this back to ${config.user} as a job: call pw_signin with this address. It puts the sign-in in front of him in his own Chrome, and the work picks up again by itself once he's signed in. Meanwhile do every part of the task that doesn't need this site.`
+        : `This is a sign-in page for ${r.signIn}. Don't hand this back to ${config.user} as a job and don't sign in in Kai's own browser: call pw_signin with this address. It uses his own Chrome, where he's usually signed in already, and the work picks up again by itself. Meanwhile do every part of the task that doesn't need this site.`
       : "",
     r.shotFile ? `Picture of the failure: ${r.shotFile}` : "",
     `Page: ${r.title || "(untitled)"}\nAddress: ${r.url}`,
@@ -160,6 +170,25 @@ export type Identity = { saved_at?: string; cookies: Cookie[]; origins: Origin[]
 
 /** A session that keeps its own sign-ins, apart from the shared ones (a second account on the same site). */
 export const isSolo = (name: string) => name.startsWith("solo-");
+/** A session that's a tab in his real Chrome: "chrome", or "chrome-<name>" for one more tab side by side. */
+export const isAttachedName = (name: string) => name === ATTACHED || name.startsWith(`${ATTACHED}-`);
+
+/** A web address's site, for remembering which sites need his Chrome: the host, lowercase, without www. */
+export function siteOf(url: string | undefined | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) ? u.hostname.toLowerCase().replace(/^www\./, "") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is this site (or a site under it) one of these? app.vercel.com is vercel.com. */
+export function siteIn(site: string, sites: Iterable<string>): boolean {
+  for (const h of sites) if (site === h || site.endsWith(`.${h}`)) return true;
+  return false;
+}
 
 /**
  * The shared sign-ins with newer cookies laid over them. Same name, domain and path: the newer one wins. Expired
@@ -249,6 +278,9 @@ type Session = { name: string; attached: boolean; context: BrowserContext; brows
 export class Pw {
   private sessions = new Map<string, Session>();
   private opening = new Map<string, Promise<Session>>();
+  /** The one connection to his Chrome every "chrome…" tab shares: a new one is another "allow" question for him. */
+  private conn: { browser: Browser; context: BrowserContext } | null = null;
+  private connecting: Promise<{ browser: Browser; context: BrowserContext }> | null = null;
 
   constructor(
     private root = paths.pw,
@@ -257,6 +289,53 @@ export class Pw {
 
   profileDir(name: string): string {
     return path.join(this.root, "profiles", name);
+  }
+
+  // ---------------------------------------------------------------- which sites need his Chrome
+
+  private sitesFile(): string {
+    return path.join(this.root, "his-chrome-sites.json");
+  }
+
+  /** Sites that have wanted a sign-in: runs there start in his Chrome. */
+  hisChromeSites(): string[] {
+    try {
+      const v = JSON.parse(fs.readFileSync(this.sitesFile(), "utf8"));
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  rememberSite(...sites: (string | null | undefined)[]): void {
+    const have = new Set(this.hisChromeSites());
+    const add = sites.filter((x): x is string => !!x && !siteIn(x, have));
+    if (!add.length) return;
+    for (const x of add) have.add(x);
+    try {
+      fs.mkdirSync(this.root, { recursive: true });
+      fs.writeFileSync(this.sitesFile(), JSON.stringify([...have].sort(), null, 2));
+      log("pw", "goes to his Chrome from now on", add.join(", "));
+    } catch (e) {
+      log("pw", `couldn't remember ${add.join(", ")}: ${(e as Error).message}`);
+    }
+  }
+
+  /** Is his Chrome there to attach to (already attached, or remote debugging turned on)? */
+  canAttach(): boolean {
+    if (this.conn?.browser.isConnected()) return true;
+    try {
+      this.chromeEndpoint();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The browser a run goes to when none is named: his Chrome for a site that's wanted his sign-in, else "main". */
+  route(steps: Step[], chromeTab = ATTACHED): string {
+    const site = siteOf(steps.find((st) => st.do === "goto" && st.url)?.url);
+    return site && siteIn(site, this.hisChromeSites()) && this.canAttach() ? chromeTab : "main";
   }
 
   /** Kai's own copy of a profile's cookie jar, session cookies included (Chrome drops those when it closes). */
@@ -516,14 +595,14 @@ export class Pw {
   /** The session by name, started if it isn't running. */
   async session(name = "main"): Promise<Session> {
     if (!NAME.test(name)) throw new Error("A session name is lowercase letters, numbers and dashes.");
+    // A tab in his Chrome: attached on first use, from a background task too (his Chrome asks him once per connection).
+    if (isAttachedName(name)) return this.attach(undefined, name);
     const have = this.sessions.get(name);
     if (have && !have.page.isClosed() && (have.attached ? have.browser?.isConnected() : true)) {
       this.touch(have);
       return have;
     }
-    if (have?.attached && have.browser?.isConnected()) return this.reopenTab(have);
     if (have) await this.close(name, "gone");
-    if (name === ATTACHED) throw new Error(`His Chrome isn't attached (the connection was closed, or his Chrome restarted). pw_attach connects to it from the conversation he's in, and Chrome asks him to allow it; a background task can't. Use session "main" with pw_signin for a sign-in instead.`);
     const pending = this.opening.get(name);
     if (pending) return pending;
     const p = this.launch(name).finally(() => this.opening.delete(name));
@@ -580,34 +659,108 @@ export class Pw {
     throw new Error(`His Chrome isn't open for attaching. He turns it on once: chrome://inspect/#remote-debugging, "Allow remote debugging" (Chrome 144 or later). Then pw_attach again; Chrome will ask him to allow it.`);
   }
 
-  /** Attach to his real Chrome: Kai gets one tab of its own, opened in the background. */
-  async attach(endpoint?: string): Promise<Session> {
-    const have = this.sessions.get(ATTACHED);
+  /** The one connection to his Chrome (made once; Chrome asks him to allow it then, not per tab). */
+  private async connect(endpoint?: string): Promise<{ browser: Browser; context: BrowserContext }> {
+    if (this.conn?.browser.isConnected()) return this.conn;
+    if (this.connecting) return this.connecting;
+    this.connecting = (async () => {
+      const url = this.chromeEndpoint(endpoint);
+      const { chromium } = await import("playwright-core");
+      // Chrome puts its "allow remote debugging?" question to him here: give him time to answer it.
+      const browser = await chromium.connectOverCDP(url, { timeout: 60_000 });
+      const context = browser.contexts()[0];
+      if (!context) {
+        await browser.close().catch(() => {});
+        throw new Error("Attached, but his Chrome has no window open.");
+      }
+      const conn = { browser, context };
+      browser.on("disconnected", () => {
+        if (this.conn === conn) this.conn = null;
+        for (const [n, s] of this.sessions)
+          if (s.attached && s.browser === browser) {
+            if (s.idle) clearTimeout(s.idle);
+            this.sessions.delete(n);
+          }
+      });
+      this.conn = conn;
+      log("pw", "attached to his Chrome");
+      return conn;
+    })().finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  /** A tab of Kai's own in his real Chrome, opened in the background: "chrome", or "chrome-<name>" for another one. */
+  async attach(endpoint?: string, name = ATTACHED): Promise<Session> {
+    if (!NAME.test(name) || !isAttachedName(name)) throw new Error(`A tab in his Chrome is session "${ATTACHED}" or "${ATTACHED}-<name>".`);
+    const have = this.sessions.get(name);
     if (have && have.browser?.isConnected() && !have.page.isClosed()) {
       this.touch(have);
       return have;
     }
     if (have?.browser?.isConnected()) return this.reopenTab(have);
-    if (have) await this.close(ATTACHED, "reattach");
-    const url = this.chromeEndpoint(endpoint);
-    const { chromium } = await import("playwright-core");
-    // Chrome puts its "allow remote debugging?" question to him here: give him time to answer it.
-    const browser = await chromium.connectOverCDP(url, { timeout: 60_000 });
-    const context = browser.contexts()[0];
-    if (!context) {
-      await browser.close().catch(() => {});
-      throw new Error("Attached, but his Chrome has no window open.");
+    if (have) {
+      if (have.idle) clearTimeout(have.idle);
+      this.sessions.delete(name);
     }
-    const page = await this.openTab(browser, context);
-    const s: Session = { name: ATTACHED, attached: true, context, browser, page, idle: null, last: Date.now() };
-    this.follow(s);
-    browser.on("disconnected", () => {
-      if (this.sessions.get(ATTACHED) === s) this.sessions.delete(ATTACHED);
-    });
-    this.sessions.set(ATTACHED, s);
-    this.touch(s);
-    log("pw", "attached to his Chrome");
-    return s;
+    const pending = this.opening.get(name);
+    if (pending) return pending;
+    const p = (async () => {
+      const { browser, context } = await this.connect(endpoint);
+      const page = await this.openTab(browser, context);
+      const s: Session = { name, attached: true, context, browser, page, idle: null, last: Date.now() };
+      this.follow(s);
+      this.sessions.set(name, s);
+      this.touch(s);
+      log("pw", "opened Kai's tab in his Chrome", name);
+      return s;
+    })().finally(() => this.opening.delete(name));
+    this.opening.set(name, p);
+    return p;
+  }
+
+  /**
+   * He signs in to a site himself, in his own Chrome: Kai's tab there comes to the front on that page. onDone runs once
+   * it isn't a sign-in page any more (or he closed the tab), so the work waiting on it can carry on.
+   */
+  async signInHisChrome(url: string, onDone?: () => void): Promise<void> {
+    const s = await this.attach(undefined, `${ATTACHED}-signin`);
+    await s.page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    await s.page.bringToFront().catch(() => {});
+    try {
+      const { spawn } = await import("node:child_process");
+      spawn("open", ["-a", "Google Chrome"], { stdio: "ignore", detached: true }).unref();
+    } catch {
+      /* not a Mac */
+    }
+    this.rememberSite(siteOf(url));
+    if (!onDone) return;
+    const until = Date.now() + 30 * 60_000;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void (async () => {
+        if (s.page.isClosed()) {
+          clearInterval(timer);
+          onDone();
+          return;
+        }
+        if (Date.now() > until) {
+          clearInterval(timer);
+          return;
+        }
+        this.touch(s);
+        const pwBox = await s.page.locator('input[type="password"]').filter({ visible: true }).count().catch(() => 0);
+        if (!signInWall(s.page.url(), pwBox > 0)) {
+          clearInterval(timer);
+          log("pw", "signed in, in his Chrome", siteOf(s.page.url()) ?? "");
+          onDone();
+        }
+      })()
+        .catch(() => {})
+        .finally(() => (busy = false));
+    }, 2000);
+    timer.unref();
   }
 
   /** Kai's tab in his Chrome was closed (by him, or idle) but the connection is still up: a new tab, no new question. */
@@ -634,9 +787,8 @@ export class Pw {
       if (s.idle) clearTimeout(s.idle);
       try {
         if (s.attached) {
-          // His browser stays: only Kai's tab closes, then the connection.
+          // His browser stays: only Kai's tab closes. The connection stays for the other tabs and the next run.
           await s.page.close().catch(() => {});
-          await s.browser?.close().catch(() => {});
         } else {
           await this.saveCookies(s, true);
           await s.context.close();
@@ -647,12 +799,18 @@ export class Pw {
       closed.push(n);
       log("pw", "session closed", n, why);
     }
+    // Closing everything lets go of his Chrome too (it keeps running; only the connection goes).
+    if (!name && this.conn) {
+      const c = this.conn;
+      this.conn = null;
+      await c.browser.close().catch(() => {});
+    }
     return closed;
   }
 
   /** Open a session's profile in a real window on his screen so he can sign in himself; it's headless again next time. */
   async show(name = "main", url?: string, onClosed?: () => void): Promise<void> {
-    if (name === ATTACHED) throw new Error("That one is his own Chrome already.");
+    if (isAttachedName(name)) throw new Error("That one is his own Chrome already.");
     if (!NAME.test(name)) throw new Error("A session name is lowercase letters, numbers and dashes.");
     await this.close(name, "shown on screen");
     const bin = browserPath();
@@ -915,16 +1073,35 @@ export class Pw {
    * as it was, and says which step and why. `retries`: run the whole thing again from the top if it failed (not if it
    * stopped for his yes).
    */
-  async run(steps: Step[], opts: { session?: string; timeoutMs?: number; snapshot?: boolean; maxChars?: number; retries?: number } = {}): Promise<RunResult> {
+  async run(steps: Step[], opts: { session?: string; chromeTab?: string; timeoutMs?: number; snapshot?: boolean; maxChars?: number; retries?: number } = {}): Promise<RunResult> {
     if (!steps.length) throw new Error("No steps to run.");
     if (steps.length > 200) throw new Error("At most 200 steps a run.");
     const timeout = Math.min(Math.max(opts.timeoutMs ?? 10_000, 500), 120_000);
+    const chromeTab = opts.chromeTab && isAttachedName(opts.chromeTab) ? opts.chromeTab : ATTACHED;
+    // "main" is only a default: a site that has wanted his sign-in goes straight to his Chrome.
+    const name = !opts.session || opts.session === "main" ? this.route(steps, chromeTab) : opts.session;
+    const r = await this.runTries(steps, name, timeout, opts);
+    // A sign-in page in Kai's own browser: his Chrome has his sign-ins, so run it there instead of asking him.
+    if (r.signIn && !r.stoppedForYes && !isAttachedName(name) && !isSolo(name) && this.canAttach()) {
+      const firstGoto = steps.find((st) => st.do === "goto" && st.url)?.url;
+      this.rememberSite(siteOf(firstGoto), r.signIn);
+      try {
+        const again = await this.runTries(steps, chromeTab, timeout, opts);
+        return { ...again, movedToChrome: r.signIn };
+      } catch (e) {
+        return { ...r, chromeError: ((e as Error).message || String(e)).slice(0, 300) };
+      }
+    }
+    return r;
+  }
+
+  private async runTries(steps: Step[], name: string, timeout: number, opts: { snapshot?: boolean; maxChars?: number; retries?: number }): Promise<RunResult> {
     let attempt = 0;
     for (;;) {
-      const r = await this.runOnce(steps, opts.session ?? "main", timeout, opts);
+      const r = await this.runOnce(steps, name, timeout, opts);
       if (r.ok || r.stoppedForYes || attempt >= Math.min(opts.retries ?? 0, 3)) {
         if (attempt) r.steps[r.steps.length - 1].note = `${r.steps[r.steps.length - 1].note ? r.steps[r.steps.length - 1].note + " · " : ""}after ${attempt} retr${attempt === 1 ? "y" : "ies"}`;
-        return r;
+        return { ...r, session: name };
       }
       attempt++;
     }
@@ -1058,11 +1235,11 @@ export class Pw {
     }
   }
 
-  async runFlow(name: string, opts: { vars?: Record<string, string>; session?: string; timeoutMs?: number; retries?: number; snapshot?: boolean } = {}): Promise<RunResult & { previous?: RunLog }> {
+  async runFlow(name: string, opts: { vars?: Record<string, string>; session?: string; chromeTab?: string; timeoutMs?: number; retries?: number; snapshot?: boolean } = {}): Promise<RunResult & { previous?: RunLog }> {
     const fl = this.flow(name);
     const steps = prepare(fl, opts.vars ?? {});
     const previous = this.history(name).at(-1);
-    const r = await this.run(steps, { session: opts.session, timeoutMs: opts.timeoutMs, retries: opts.retries, snapshot: opts.snapshot ?? false });
+    const r = await this.run(steps, { session: opts.session, chromeTab: opts.chromeTab, timeoutMs: opts.timeoutMs, retries: opts.retries, snapshot: opts.snapshot ?? false });
     const failed = r.steps.find((s) => !s.ok);
     const entry: RunLog = { at: new Date().toISOString(), flow: name, ok: r.ok, ms: r.ms, base: opts.vars?.base_url ?? fl.base_url, ...(failed ? { failed: failed.i + 1, error: failed.error?.slice(0, 200) } : {}) };
     fs.mkdirSync(this.root, { recursive: true });

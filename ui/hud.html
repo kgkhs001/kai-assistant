@@ -281,6 +281,16 @@
   body::before { opacity: .35; }
   .blk h3, .blk .kh { letter-spacing: -.01em; }
   .corner { opacity: .35; }
+
+  /* The walkthrough (src/walk.ts): Kai talks him through it. The section being explained comes up front, the item
+     being described lights up, and the words run along the bottom. */
+  .caption { position: fixed; left: 50%; bottom: 30px; transform: translate(-50%, 12px); z-index: 40; max-width: min(1100px, 82vw); display: flex; align-items: flex-end; gap: 16px; padding: 14px 20px; border-radius: 14px; background: rgba(8, 8, 12, .9); box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 18px 50px rgba(0, 0, 0, .55); color: #fff; opacity: 0; pointer-events: none; transition: opacity .25s, transform .3s; }
+  .caption.on { opacity: 1; transform: translate(-50%, 0); }
+  .caption .t { font: 500 22px/1.42 var(--read); letter-spacing: -.005em; }
+  .caption .n { flex: none; font: 500 12.5px/1.6 var(--read); color: #aeaeb4; white-space: nowrap; }
+  .caption .n kbd { font: inherit; border: 1px solid rgba(255, 255, 255, .25); border-radius: 4px; padding: 0 4px; margin: 0 2px; }
+  .blk .it-cur { outline: 2px solid #64d2ff; outline-offset: 4px; border-radius: 6px; background: rgba(100, 210, 255, .12); transition: background .2s, opacity .2s; }
+  .blk .it-dim { opacity: .38; transition: opacity .2s; }
 </style>
 </head>
 <body class="boot">
@@ -312,6 +322,7 @@
   </footer>
 </div>
 <div class="zoom" id="zoom"></div>
+<div class="caption" id="caption" aria-live="polite"><span class="t"></span><span class="n"></span></div>
 <script>
 (() => {
   "use strict";
@@ -703,6 +714,68 @@
   $("#gridWrap").addEventListener("scroll", () => more(), { passive: true });
   let resizing = 0;
   addEventListener("resize", () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => report && fit()); });
+
+  // ---------------------------------------------------------------- Kai walking him through it (src/walk.ts)
+
+  const ITEM = { numbers: ".num", bars: ".bar", steps: ".psteps > li", timeline: ".psteps > li", compare: ".col", table: "tbody tr", flow: ".node", text: ".pts li", media: ".clip" };
+  let walkSeq = -1, walkBlock = null, walkLive = false;
+
+  function applyWalk(w) {
+    const cap = $("#caption");
+    walkLive = !w.done && Boolean(w.step);
+    if (!walkLive) {
+      cap.classList.remove("on");
+      if (walkBlock !== null) { unzoom(); $("#wall").classList.remove("walking"); walkBlock = null; }
+      return;
+    }
+    $(".t", cap).textContent = w.step.text;
+    $(".n", cap).innerHTML = `${w.index + 1} / ${w.total}${w.paused ? " · paused" : ""}<br><kbd>←</kbd><kbd>→</kbd> <kbd>space</kbd> <kbd>esc</kbd>`;
+    cap.classList.add("on");
+    const b = w.step.block;
+    if (b < 0 || !report.blocks[b]) {
+      if (walkBlock !== null) { unzoom(); $("#wall").classList.remove("walking"); }
+      walkBlock = null;
+      return;
+    }
+    if (walkBlock !== b || !$("#zoom").classList.contains("open")) { select(b); zoom(b); walkBlock = b; }
+    const z = $("#zoom .blk");
+    const sel = ITEM[report.blocks[b].body.kind];
+    const items = sel && z ? $$(sel, z) : [];
+    const at = w.step.item;
+    items.forEach((el, j) => {
+      el.classList.toggle("it-cur", at != null && j === at);
+      el.classList.toggle("it-dim", at != null && j !== at);
+    });
+    if (at != null && items[at]) items[at].scrollIntoView({ block: "nearest", behavior: CALM.matches ? "auto" : "smooth" });
+  }
+
+  async function followWalk() {
+    if (!report) return;
+    try {
+      const w = await getJson("/api/hud/walk");
+      if (w.id !== report.id) { if (walkLive) applyWalk({ done: true }); return; }
+      if (w.seq === walkSeq) return;
+      walkSeq = w.seq;
+      applyWalk(w);
+    } catch { /* the engine is busy; next round */ }
+  }
+
+  function steer(action) {
+    fetch("/api/hud/walk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).then(() => followWalk()).catch(() => {});
+  }
+
+  // While Kai is talking it through, the arrows and space steer the walkthrough; afterwards they walk the wall.
+  document.addEventListener("keydown", (e) => {
+    if (!walkLive || e.key === "Escape") return;
+    const k = e.key;
+    const act = k === "ArrowRight" || k === "ArrowDown" ? "next" : k === "ArrowLeft" || k === "ArrowUp" ? "back" : k === " " ? "toggle" : null;
+    if (!act) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    steer(act);
+  }, true);
+
+  setInterval(followWalk, 300);
 
   // ---------------------------------------------------------------- which report
 

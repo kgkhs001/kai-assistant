@@ -176,7 +176,9 @@ test("a brief that draws on several threads, or mentions a task in passing, is i
   const mk = (id: number, title: string, instructions: string, min: number) => th.fileTask({ id, title, instructions, createdAt: at(base + min), project: "Kanha" });
   const gate = mk(533, "the OTA check-in gate fix", "Check-in could be completed without the signed policy. Fix the gate.", 0);
   const resend = mk(534, "the registration link resend feature", `${"Staff need a way to resend the registration link to a guest before check-in. ".repeat(4)}This ties directly into the check-in gate fix in task #533.`, 5);
-  assert.equal(resend.id, gate.id, "pointed at early, and it's the only thread it mentions");
+  // It points at the gate fix, but it's a different feature: its own thread, linked (mixed threads confused him, 2026-12-05).
+  assert.notEqual(resend.id, gate.id, "another feature that mentions the gate fix isn't the gate fix");
+  assert.ok(resend.links.some((l) => l.thread === gate.id));
   const stuck = mk(536, "the stuck Expedia booking", "An Expedia booking never reached Kanha.", 10);
   mk(539, "the Rick booking fix", "Continuing task #536. Place the booking through the admin route.", 20);
   const asi = mk(548, "checking ASI-imported reservations get charged", "Are imported OTA reservations charged on check-in day?", 30);
@@ -184,9 +186,9 @@ test("a brief that draws on several threads, or mentions a task in passing, is i
   // A checklist written from the day's incidents: three threads, none of them most of it.
   const filler = "Write a durable onboarding checklist for bringing a new tenant onto Kanha, from everything learned today. ".repeat(6);
   const checklist = mk(550, "the tenant onboarding checklist", `${filler}\n1. Rick Doucette (task #536/#539).\n2. ASI import mistagging (task #548/#549).\n3. Check-in gate bug (task #533).\n4. Registration resend (task #534).`, 50);
-  assert.ok(![gate.id, stuck.id, asi.id].includes(checklist.id), "its own thread");
+  assert.ok(![gate.id, stuck.id, asi.id, resend.id].includes(checklist.id), "its own thread");
   assert.equal(checklist.name, "Tenant onboarding checklist");
-  assert.deepEqual(checklist.links.map((l) => l.thread).sort(), [gate.id, stuck.id, asi.id].sort(), "linked to every thread it draws on");
+  assert.deepEqual(checklist.links.map((l) => l.thread).sort(), [gate.id, stuck.id, asi.id, resend.id].sort(), "linked to every thread it draws on");
   // One mention, deep in a long brief: background, not what the task is about.
   const wizard = mk(551, "the guided tenant onboarding wizard", `${"A new hotel owner should be walked through setup one question at a time instead of being dropped into settings. ".repeat(7)}Steps include the policy signature (tied to the gate fixed in task #533 today).`, 60);
   assert.ok(![gate.id, checklist.id].includes(wizard.id));
@@ -232,3 +234,15 @@ test("a store built by older filing rules is refiled from the task records, but 
   assert.equal(th.getThread(1)!.name, "Pricing");
 });
 
+
+test("a named thread only takes a task that's the same work; anything else gets its own thread, linked", () => {
+  const voice = th.fileTask({ id: 900, title: "the voice concierge hold and settings build", instructions: "Build hold music and settings.", createdAt: at(9000), project: "Kanha" });
+  const same = th.fileTask({ id: 901, title: "finishing the voice concierge hold settings", instructions: "Finish it.", createdAt: at(9001), project: "Kanha", thread: String(voice.id) });
+  assert.equal(same.id, voice.id, "more of the same work stays in its thread");
+  const other = th.fileTask({ id: 902, title: "the terms-of-use liability disclaimer", instructions: "Write a disclaimer.", createdAt: at(9002), project: "Kanha", thread: String(voice.id) });
+  assert.notEqual(other.id, voice.id, "something else that came up there gets a thread of its own");
+  assert.ok(other.links.some((l) => l.thread === voice.id), "and is linked to the one it came up in");
+  const cont = th.fileTask({ id: 903, title: "the refund you okayed", instructions: "Do it.", createdAt: at(9003), parent: 900, thread: String(voice.id) });
+  assert.equal(cont.id, voice.id, "a continuation stays, whatever its title");
+  assert.deepEqual(th.topicWords("the Merrill room page retitles"), ["merrill", "room", "retitle"]);
+});

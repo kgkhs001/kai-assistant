@@ -204,10 +204,10 @@ test("tools: every new tool is listed; routine ones run freely; a deploy asks on
   assert.equal(activity("mcp__jarvis__code_task", { project: "kanha", task: "x" }), "Handing it to Claude Code in kanha…");
 });
 
-test("routines: the morning brief scouts jobs on weekdays only; all three ask for plain text", () => {
+test("routines: no job scouting (he isn't looking); the weekday brief carries the business decisions; all three ask for plain text", () => {
   const wed = routinePrompt("morning", new Date("2026-10-07T12:00:00Z"));
   const sat = routinePrompt("morning", new Date("2026-10-10T12:00:00Z"));
-  assert.match(wed, /jobs_add/);
-  assert.ok(!/jobs_add/.test(sat));
+  assert.ok(!/jobs_add/.test(wed) && !/jobs_add/.test(sat));
+  assert.match(wed, /spend review/);
   for (const r of ["morning", "evening", "weekly"] as const) assert.match(routinePrompt(r), /Don't mention tools, sources/);
 });

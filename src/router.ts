@@ -19,9 +19,9 @@ const STANDARD_ASK = /\buse sonnet\b/i;
 const DEEP = new RegExp(
   [
     // code and systems
-    String.raw`\b(?:bug|debug|fix(?:es|ing)? (?:the|a|this|that|my)|refactor|implement|architect(?:ure)?|schema|migration|endpoint|api route|stack ?trace|exception|segfault|race condition|memory leak|type ?error|compile|build (?:is )?(?:failing|broken)|tests? (?:are |is )?(?:failing|broken|red)|pull request|code review|review (?:the|my|this) (?:code|pr|diff)|write (?:a |the )?(?:function|script|test|class|component|query|migration)|sql|regex|typescript|python|next\.?js|supabase|prisma|stripe connect|rls|deploy pipeline|ci\b|docker|kubernetes)\b`,
+    String.raw`\b(?:bug|debug|fix(?:es|ing)? (?:the|a|this|that|my)|refactor|implement|architect(?:ure)?|schema|migration|endpoint|api route|stack ?trace|exception|segfault|race condition|memory leak|type ?error|compile|build (?:is )?(?:failing|broken)|tests? (?:are |is )?(?:failing|broken|red)|pull request|code review|review (?:the|my|this) (?:code|pr|diff)|write (?:a |the )?(?:function|script|test|class|component|query|migration)|sql|regex|typescript|python|next\.?js|supabase|prisma|stripe connect|rls|deploy pipeline|ci\b|docker|kubernetes|webhooks?|security (?:review|audit)|billing|metered|call limits|production ship|ship (?:it )?to production|playwright)\b`,
     // planning, strategy, decisions, analysis
-    String.raw`\b(?:plan (?:out|for|the|my)|strategy|roadmap|trade-?offs?|pros and cons|should (?:i|we)\b.{0,60}\b(?:or|vs\.?|versus)\b|compare|analy[sz]e|analysis|evaluate|audit|break ?even|pricing (?:model|strategy|tiers?)|business (?:plan|model)|forecast|projection|due diligence|system design|design (?:the|a) system|prd|spec(?:ification)?\b)`,
+    String.raw`\b(?:plan (?:out|for|the|my)|strategy|roadmap|trade-?offs?|pros and cons|should (?:i|we)\b.{0,60}\b(?:or|vs\.?|versus)\b|compare|analy[sz]e|analysis|comparison|evaluate|audit|break ?even|pricing (?:model|strategy|tiers?)|business (?:plan|model)|forecast|projection|due diligence|system design|design (?:the|a) system|prd|spec(?:ification)?\b)`,
     // writing that matters
     String.raw`\b(?:contract|proposal|pitch(?: deck)?|cover letter|legal|terms of service|privacy policy|patent|negotiat\w*|investor|grant application)\b`,
   ].join("|"),
@@ -89,9 +89,14 @@ export function route(prompt: string, opts: { voice?: boolean } = {}): Route {
   return make("standard", "default");
 }
 
-/** Background tasks: code work and anything that needs judgment gets Opus; research and drafts get Sonnet. */
+/**
+ * Background tasks: code work and anything that needs judgment gets Opus; research and drafts get Sonnet. Judged by the
+ * title and the opening of the brief, which say what the job is: the rest is context, and a long brief nearly always
+ * mentions Supabase, CI or "fix the" somewhere. Judged on the whole brief, a disk cleanup, a crawl status check and
+ * a run of outreach emails all went to Opus (39 of 90 such tasks, Nov 20 to Dec 4).
+ */
 export function routeTask(t: { instructions: string; title?: string; project?: string; origin?: "auto" }): Route {
-  const text = `${t.title ?? ""}\n${t.instructions}`;
+  const text = `${t.title ?? ""}\n${t.instructions.slice(0, 400)}`;
   const make = (lane: Lane, why: string): Route => ({ lane, model: modelFor(lane), effort: lane === "deep" ? "high" : "medium", why });
   if (!config.routing) return { lane: "standard", model: config.model, effort: config.effort, why: "routing off" };
   if (t.project) return make("deep", "code in one of his projects");

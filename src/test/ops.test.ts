@@ -992,3 +992,28 @@ test("routines: a brief the Mac slept through isn't reported as missed until it'
   assert.deepEqual(missedRoutines({ ...base, minutes: 23 * 60, awakeMin: 60, has: (n) => n === "2026-12-03.md" }), ["wrap-up"]);
   assert.deepEqual(missedRoutines({ ...base, minutes: 8 * 60, awakeMin: 60 }), []);
 });
+
+test("the sweep's FIX lines become code tasks: at most two, each with its project", async () => {
+  const { sweepFixes } = await import("../scheduler.js");
+  const report = [
+    "Kanha CI red on main and 6 PRs: tsc OOMs at the 2 GB heap. Fixing it now.",
+    "Gopala Labs clean.",
+    "FIX kanha: CI heap size for the typecheck :: In .github/workflows/ci.yml add NODE_OPTIONS=--max-old-space-size=4096 to the typecheck, test, build and e2e jobs.",
+    "- FIX truckday: the stale lockfile :: Regenerate package-lock.json with npm install and commit it.",
+    "FIX kanha: a third one :: Should be dropped, two is the cap.",
+    "Fix is regenerating the lock.",
+  ].join("\n");
+  const f = sweepFixes(report);
+  assert.equal(f.length, 2);
+  assert.deepEqual(f.map((x) => x.project), ["kanha", "truckday"]);
+  assert.equal(f[0].title, "the CI heap size for the typecheck");
+  assert.match(f[0].instructions, /max-old-space-size=4096/);
+  assert.equal(f[1].title, "the stale lockfile");
+  assert.deepEqual(sweepFixes("Both clean."), []);
+});
+
+test("a tell: yes skill is started as work he hears about, not a quiet routine", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../scheduler.js", import.meta.url), "utf8");
+  assert.match(src, /runSkill\(s, s\.tell \? null : "auto"\)/);
+  assert.match(src, /origin: origin \?\? undefined/);
+});

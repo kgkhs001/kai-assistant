@@ -3,6 +3,7 @@
 // is just the next tick, and everything overdue goes then.
 
 import fs from "node:fs";
+import { autofixTick } from "./autofix.js";
 import { config, log, paths } from "./config.js";
 import { tidyIfDue, tidyText } from "./housekeeping.js";
 import { initiativeTick } from "./initiative.js";
@@ -11,7 +12,7 @@ import { presence } from "./presence.js";
 import { readChecks, runMonitors } from "./monitors.js";
 import { applyReadyRepairs, startSelfHeal } from "./selfheal.js";
 import { isDue, parseSchedule, skills, type Skill } from "./skills.js";
-import { startTask } from "./tasks.js";
+import { allTasks, onTaskEnd, startTask, type Task } from "./tasks.js";
 
 const TICK_MS = 60_000;
 
@@ -33,14 +34,16 @@ export function conditionMet(skill: Pick<Skill, "only_if">, checks: Record<strin
 }
 
 /** Start one skill as a background task. */
-export async function runSkill(s: Skill, origin: "auto" | undefined = "auto"): Promise<number> {
+/** origin null: he hears about it like work he asked for. (Not undefined: a default parameter swallows that, and
+ * "tell: yes" skills ran quietly anyway, 2026-12-05.) */
+export async function runSkill(s: Skill, origin: "auto" | null = "auto"): Promise<number> {
   let instructions = s.body;
   if (s.name === "learn") {
     const d = buildDigest();
     instructions = `${s.body}\n\nToday's digest: ${d.file} (${d.exchanges} replies, ${d.refusals} refusals, ${d.corrections} corrections, ${d.longReplies} long replies). Write your note to ${paths.learned}/${new Date().toISOString().slice(0, 10)}.md.`;
     fs.mkdirSync(paths.learned, { recursive: true });
   }
-  const task = await startTask({ title: `the ${s.name.replace(/-/g, " ")} run`, instructions, project: s.project, origin });
+  const task = await startTask({ title: `the ${s.name.replace(/-/g, " ")} run`, instructions, project: s.project, origin: origin ?? undefined });
   log("skill started", s.name, `#${task.id}`);
   return task.id;
 }
@@ -55,9 +58,51 @@ async function runDueSkills(now = new Date()): Promise<void> {
     state[s.name] = now.getTime();
     changed = true;
     if (!conditionMet(s, checks)) continue;
-    await runSkill(s).catch((e) => log("skill failed to start", s.name, String(e)));
+    await runSkill(s, s.tell ? null : "auto").catch((e) => log("skill failed to start", s.name, String(e)));
   }
   if (changed) fs.writeFileSync(paths.skillsState, JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
+// ---------------------------------------------------------------- the sweep's fixes
+//
+// The company sweep runs read-only, so it used to stop at describing a fix: on Dec 3 and again on Dec 4 it found
+// Kanha's CI dying of a 2 GB heap, said exactly what to change, and nothing changed. Now it ends its report with
+// "FIX <project>: <title> :: <what to do>" lines, and each becomes a code task of its own: its own branch, the usual
+// tests and rules, and he hears about it like any task he asked for.
+
+export type SweepFix = { project: string; title: string; instructions: string };
+
+/** The FIX lines in a sweep's report, at most two. */
+export function sweepFixes(report: string): SweepFix[] {
+  const out: SweepFix[] = [];
+  for (const line of report.split("\n")) {
+    const m = /^\s*(?:[-*]\s*)?FIX\s+([a-z0-9][a-z0-9-]{0,40})\s*:\s*(.{3,120}?)\s*::\s*(.{10,})$/i.exec(line);
+    if (!m) continue;
+    const title = m[2].trim().replace(/^the\s+/i, "");
+    out.push({ project: m[1].toLowerCase(), title: `the ${title}`, instructions: m[3].trim() });
+    if (out.length === 2) break;
+  }
+  return out;
+}
+
+const sameFix = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() === b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+function startSweepFixes(t: Task): void {
+  if (t.status !== "done" || !t.summary || t.title !== "the company sweep run") return;
+  const fixes = sweepFixes(t.summary);
+  if (!fixes.length) return;
+  const recent = allTasks().filter((x) => Date.now() - Date.parse(x.createdAt) < 3 * 24 * 3600_000);
+  for (const f of fixes) {
+    // Already being fixed, or tried in the last three days: leave it (a second try the same way won't do better).
+    if (recent.some((x) => sameFix(x.title, f.title))) continue;
+    void startTask({
+      title: f.title,
+      project: f.project,
+      instructions: `The morning company sweep (task ${t.id}) found this and the fix is clear:\n${f.instructions}\n\nMake the fix on this branch, run the project's checks, open a PR, and once CI is green merge it the way his level allows. Check it worked (the failing job passes now). If the cause turns out to be different from what the sweep thought, fix the real cause and say so.`,
+    })
+      .then((n) => log("sweep fix started", f.project, f.title, `#${n.id}`))
+      .catch((e) => log("sweep fix not started", f.project, f.title, String(e)));
+  }
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -65,9 +110,12 @@ let timer: NodeJS.Timeout | null = null;
 export function startScheduler(): void {
   if (timer) return;
   startSelfHeal();
+  onTaskEnd(startSweepFixes);
   const tick = async () => {
     try {
       await runMonitors();
+      // Broken things the checks just found: fixed without being asked (autofix.ts).
+      await autofixTick().catch((e) => log("autofix tick failed", e instanceof Error ? e.message : String(e)));
       await runDueSkills();
       await applyReadyRepairs();
     } catch (e) {

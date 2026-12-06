@@ -25,7 +25,12 @@ export async function gh<T>(account: string | undefined, args: string[], timeout
 
 const VERCEL_AUTH = path.join(os.homedir(), "Library", "Application Support", "com.vercel.cli", "auth.json");
 
+/**
+ * A token of his own (VERCEL_TOKEN in ~/.jarvis/jarvis.env, made at vercel.com/account/tokens) wins: the CLI's sign-in
+ * expires, and when it did on 2026-11-04 every check answered 403 for a month.
+ */
 function vercelToken(): string {
+  if (process.env.VERCEL_TOKEN) return process.env.VERCEL_TOKEN;
   try {
     return (JSON.parse(fs.readFileSync(VERCEL_AUTH, "utf8")) as { token?: string }).token ?? "";
   } catch {
@@ -42,6 +47,8 @@ export async function latestProdDeployment(project: string, teamId?: string, fet
   const q = new URLSearchParams({ app: project, target: "production", limit: "1" });
   if (teamId) q.set("teamId", teamId);
   const res = await fetchImpl(`https://api.vercel.com/v6/deployments?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+  if (res.status === 401 || res.status === 403)
+    throw new Error(`Vercel won't let Kai in (${res.status}): ${process.env.VERCEL_TOKEN ? "VERCEL_TOKEN in jarvis.env is expired or can't see this team" : "the Vercel CLI's sign-in has expired. Run `vercel login`, or for good: make a token at vercel.com/account/tokens and put it in ~/.jarvis/jarvis.env as VERCEL_TOKEN"}`);
   if (!res.ok) throw new Error(`Vercel answered ${res.status}`);
   const d = ((await res.json()) as { deployments?: Record<string, unknown>[] }).deployments?.[0];
   if (!d) return null;

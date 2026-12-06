@@ -13,6 +13,7 @@
 import { endTrail, noteTool } from "./trail.js";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -29,7 +30,9 @@ import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
 import { recentShows } from "./shows.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
-import { backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask } from "./threads.js";
+import { allThreads, backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask, workOverlap } from "./threads.js";
+import { carryPlan, planOf, planText } from "./plans.js";
+import { walking } from "./walk.js";
 
 const run = promisify(execFile);
 
@@ -99,7 +102,10 @@ export type Notice = {
   at: string;
 };
 
-type Store = { next: number; tasks: Task[]; notices: Notice[] };
+/** Finished work for the board's "Done" card: stays until he says he's seen it. */
+export type FinishedItem = { taskId: number; at: string; seen?: boolean };
+
+type Store = { next: number; tasks: Task[]; notices: Notice[]; toTell: number[]; firstTellAt?: string; lastTellAt?: string; finished: FinishedItem[]; authWait: number[] };
 let store: Store | null = null;
 const running = new Map<number, AbortController>();
 
@@ -121,9 +127,9 @@ function load(): Store {
   if (store) return store;
   try {
     const s = JSON.parse(fs.readFileSync(paths.tasks, "utf8")) as Partial<Store>;
-    store = { next: s.next ?? 1, tasks: s.tasks ?? [], notices: s.notices ?? [] };
+    store = { next: s.next ?? 1, tasks: s.tasks ?? [], notices: s.notices ?? [], toTell: s.toTell ?? [], firstTellAt: s.firstTellAt, lastTellAt: s.lastTellAt, finished: s.finished ?? [], authWait: s.authWait ?? [] };
   } catch {
-    store = { next: 1, tasks: [], notices: [] };
+    store = { next: 1, tasks: [], notices: [], toTell: [], finished: [], authWait: [] };
   }
   return store;
 }
@@ -133,6 +139,7 @@ function save(): void {
   // The latest tasks, for speed. Everything older lives on in its thread (threads.ts).
   s.tasks = s.tasks.slice(0, 200);
   s.notices = s.notices.slice(-20);
+  s.finished = s.finished.slice(-40);
   fs.mkdirSync(path.dirname(paths.tasks), { recursive: true });
   fs.writeFileSync(paths.tasks, JSON.stringify(s, null, 2), { mode: 0o600 });
 }
@@ -192,7 +199,28 @@ export function initTasks(): void {
     }).catch((e) => log("task not resumed after restart", `#${t.id}`, String(e)));
   }
   if (s.tasks.some((t) => t.status === "queued")) setTimeout(pump, 1500).unref();
+  // Recorded as "done" before this check existed, with only a sign-in error to show for it: it waits for the sign-in too.
+  const day = Date.now() - 24 * 3600_000;
+  for (const t of s.tasks) {
+    if (t.status !== "done" || Date.parse(t.endedAt ?? t.createdAt) < day || !isSignedOut(t.error, t.summary ?? "")) continue;
+    if (s.authWait.includes(t.id) || s.tasks.some((x) => x.parent === t.id)) continue;
+    t.status = "failed";
+    t.error = "interrupted: Kai's Claude sign-in expired";
+    s.authWait.push(t.id);
+    changed = true;
+  }
+  if (changed) save();
+  // kai login restarts the engine: work that stopped when the sign-in expired carries on.
+  if (s.authWait.length) setTimeout(() => resumeSignedOut("engine restarted"), 5000).unref();
+  // Finished work that was waiting for a quiet minute when the engine stopped goes out now; then every 10 seconds.
+  flushTold(true);
+  if (!tellTimer) {
+    tellTimer = setInterval(() => flushTold(), 10_000);
+    tellTimer.unref();
+  }
 }
+
+let tellTimer: NodeJS.Timeout | null = null;
 
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const { stdout } = await run("git", ["-C", cwd, ...args], { timeout: 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" } });
@@ -316,6 +344,7 @@ export async function startTask(input: StartInput): Promise<Task> {
   if (prev) {
     // The same line of work: same project, same copy and branch, and the same conversation when it's still there.
     task.parent = prev.id;
+    carryPlan(prev.id, task.id);
     task.project = prev.project;
     task.repo = prev.repo;
     task.base = prev.base;
@@ -428,19 +457,25 @@ async function execute(task: Task): Promise<void> {
   // A copy made by an older build may still link to the real dependencies.
   if (task.repo && task.cwd && isSelfRepo(task.repo)) await ownDeps(task.repo, task.cwd);
   let result: RunResult;
-  const r = routeTask(task);
+  const routed = routeTask(task);
+  // A big job he asked for (code in a project, a real decision, a long brief) is thought through in Claude's plan mode
+  // before anything is touched, at high effort (plans.ts). Quick lookups just go.
+  const large = isLarge(task, routed.lane);
+  const r = large ? { ...routed, effort: "high" as const, why: `${routed.why}; plans first` } : routed;
   log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})`);
   // What Kai already knows that bears on the task (his rules for that project, where things live) goes in with it,
   // the same way it does in conversation. Not for its own scheduled runs: those say what to read.
   const remembered = task.origin ? "" : await recallFor(`${task.title}. ${task.instructions}`.slice(0, 900), { waitMs: 3000 }).then((m) => recallText(m.notes), () => "");
   const go = (resume?: string) =>
-    runBackground(taskPrompt(task, Boolean(resume)) + (remembered && !resume ? `\n\n${remembered}` : ""), {
+    runBackground(taskPrompt(task, Boolean(resume), large) + (remembered && !resume ? `\n\n${remembered}` : ""), {
       route: r,
       channel: `task-${task.id}`,
       title: `Task ${task.id}: ${task.title}`,
       cwd: task.cwd,
       abort,
       taskId: task.id,
+      // Big work he asked for looks around and plans before it changes anything (plans.ts). Its own routines follow their skill.
+      planFirst: large,
       sessionId: resume,
       approver: (req, signal) => askLater(task, req, signal),
       onDenied: (d) => blockedStep(task, d),
@@ -486,6 +521,12 @@ async function execute(task: Task): Promise<void> {
   }
   const report = result.text.trim();
   const broken = Boolean(result.error) && (!report || /^Sorry, something went wrong/.test(report));
+  // The Wi-Fi dropped or the Mac slept mid-task: that's not a result. Seven tasks in two weeks ended "done" with
+  // "Can't reach the API server" as their whole report (logs, Nov-Dec 2026). Pick it up again once he's back online.
+  const cutOff = !abort.signal.aborted && isCutOff(result.error, report);
+  // Kai's Claude sign-in expired: not a result either. On 2026-12-05 two tasks ended "done" with "OAuth session
+  // expired" as their report and nothing worked for hours. They wait for him to sign in again, then carry on.
+  const signedOut = !abort.signal.aborted && !cutOff && isSignedOut(result.error, report);
   const changes = task.cwd ? await codeChanges(task) : "";
   if ((task.status as TaskStatus) === "cancelled") {
     save();
@@ -493,6 +534,40 @@ async function execute(task: Task): Promise<void> {
     return;
   }
   // Everything is in place before it shows as finished.
+  if (signedOut) {
+    task.status = "failed";
+    task.error = "interrupted: Kai's Claude sign-in expired";
+    task.resultFile = writeResult(task, changes);
+    const s = load();
+    const first = !s.authWait.length;
+    if (!s.authWait.includes(task.id)) s.authWait.push(task.id);
+    save();
+    updateTask(task.id, { status: "failed", endedAt: task.endedAt, resultFile: task.resultFile, sessionId: task.sessionId, outcome: "Stopped: Kai's Claude sign-in expired. It picks up again once he signs in." });
+    record(task.id, "failed", "Stopped: Kai's Claude sign-in expired. Picks up again after kai login.");
+    log("task stopped: signed out", `#${task.id}`, task.title);
+    if (first) {
+      const text = `${config.name}'s Claude sign-in expired, so its work stopped. In Terminal, run: kai login (your browser opens once). Everything that stopped picks up again by itself.`;
+      pushAlert(text);
+      notify(config.name, text, "Sign in again").catch(() => {});
+      sendTelegram(text).catch((e) => log("signin telegram", String(e)));
+    }
+    pump();
+    return;
+  }
+  if (cutOff) {
+    task.status = "failed";
+    task.error = `interrupted: the connection dropped (${(result.error || report).slice(0, 120)})`;
+    task.resultFile = writeResult(task, changes);
+    save();
+    const again = !task.origin && (task.restarts ?? 0) < 2;
+    updateTask(task.id, { status: "failed", endedAt: task.endedAt, resultFile: task.resultFile, sessionId: task.sessionId, outcome: again ? "Cut off when the connection dropped; picking it up again once online." : "Cut off when the connection dropped." });
+    record(task.id, "failed", again ? "Cut off when the connection dropped; picking it up again once back online." : "Cut off when the connection dropped.");
+    log("task cut off", `#${task.id}`, task.title, again ? "will resume when online" : "not resuming");
+    if (again) void resumeWhenOnline(task);
+    else if (!task.origin) tellHim(task);
+    pump();
+    return;
+  }
   if (broken) {
     task.status = "failed";
     task.error = result.error;
@@ -508,6 +583,8 @@ async function execute(task: Task): Promise<void> {
   record(task.id, task.status === "done" ? "done" : "failed", outcome || task.status, { detail: task.status === "done" ? task.summary : task.error });
   if (task.summary) notePrs(task.id, task.summary);
   log(`task ${task.status}`, `#${task.id}`, task.title, `$${result.costUsd.toFixed(3)}`);
+  // It worked, so the sign-in is good again: whatever stopped when it expired carries on.
+  if (task.status === "done" && load().authWait.length) resumeSignedOut("a task worked again");
   if (!task.origin) tellHim(task);
   for (const fn of taskEndListeners) {
     try {
@@ -517,6 +594,69 @@ async function execute(task: Task): Promise<void> {
     }
   }
   pump();
+}
+
+const CUT_OFF = /Can't reach the API server|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|Connection lost|went to sleep|socket hang up|network (is )?unreachable/i;
+
+/**
+ * Did the task end because the network went away, not because of the work? Only when what it handed back is the API's
+ * own error ("API Error: Can't reach the API server…") or nothing: a report that mentions a timeout is still a report.
+ */
+export function isCutOff(error: string | undefined, report: string): boolean {
+  const bare = !report || /^(API Error:|Sorry, something went wrong)/i.test(report);
+  return bare && report.length < 600 && (CUT_OFF.test(error ?? "") || CUT_OFF.test(report));
+}
+
+const SIGNED_OUT = /Failed to authenticate|OAuth (?:session|access token|token)[^.]*(?:expired|revoked|could not be refreshed)|token has (?:expired|been revoked)|authentication_error|invalid x-api-key|Invalid API key|Please run \/login|not logged in/i;
+
+/** Did the task end because Kai's Claude sign-in expired? Only when that's all it handed back. */
+export function isSignedOut(error: string | undefined, report: string): boolean {
+  const bare = !report || /^(API Error:|Sorry, something went wrong|Failed to authenticate)/i.test(report) || SIGNED_OUT.test(report.slice(0, 200));
+  return bare && report.length < 600 && (SIGNED_OUT.test(error ?? "") || SIGNED_OUT.test(report));
+}
+
+/** The sign-in works again (he ran kai login, which restarts the engine, or a task just worked): carry on the stopped work. */
+function resumeSignedOut(why: string): void {
+  const s = load();
+  const ids = s.authWait;
+  if (!ids.length) return;
+  s.authWait = [];
+  save();
+  log("signed in again, picking work back up", why, ids.map((i) => `#${i}`).join(" "));
+  for (const id of ids) {
+    const t = s.tasks.find((x) => x.id === id);
+    if (!t || (t.restarts ?? 0) >= 3) continue;
+    void startTask({
+      title: t.title,
+      instructions: `Kai's Claude sign-in expired while task ${t.id} was running, and it's back now. Pick up where it stopped: check what's already done (commits, files, anything sent) before redoing any of it, then finish the task.\n\nThe original ask:\n${t.instructions}`,
+      continueOf: t,
+      restarts: (t.restarts ?? 0) + 1,
+      cleared: t.cleared,
+      origin: t.origin,
+    }).catch((e) => log("task not resumed after signing in", `#${id}`, String(e)));
+  }
+}
+
+/** Wait until the API answers DNS again (up to 12 hours), then carry the task on from where it stopped. */
+async function resumeWhenOnline(t: Task): Promise<void> {
+  const until = Date.now() + 12 * 3600_000;
+  for (let wait = 15_000; Date.now() < until; wait = Math.min(wait * 2, 5 * 60_000)) {
+    const up = await dns.promises.lookup("api.anthropic.com").then(() => true, () => false);
+    if (up) break;
+    await new Promise((r) => setTimeout(r, wait).unref());
+  }
+  if (Date.now() >= until) return log("task not resumed: still offline", `#${t.id}`);
+  try {
+    await startTask({
+      title: t.title,
+      instructions: `The connection dropped while task ${t.id} was running. Pick up where it stopped: check what's already done (commits, files, anything sent) before redoing any of it, then finish the task.\n\nThe original ask:\n${t.instructions}`,
+      continueOf: t,
+      restarts: (t.restarts ?? 0) + 1,
+      cleared: t.cleared,
+    });
+  } catch (e) {
+    log("task not resumed after the connection dropped", `#${t.id}`, String(e));
+  }
 }
 
 /** What the copy started from, so the task can sanity-check it's reading current code. */
@@ -534,8 +674,37 @@ const LEVEL_LINE: Record<typeof config.autonomy, string> = {
   money: "Merge, deploy and send what the task calls for yourself, once your tests pass, and check the result live. Only moving money (charges, refunds, payouts) and deleting data need his yes.",
 };
 
+/** What else is going on and what was done before that bears on this task, so it looks at everything before it moves. */
+function bigPicture(t: Task): string {
+  const s = load();
+  const clip = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x);
+  const out: string[] = [];
+  const carried = planOf(t.id);
+  if (carried) out.push(`## Your plan so far${carried.carried ? ` (from task ${carried.carried})` : ""}: check it against what you find, mark steps with task_step, and revise it with task_plan if it no longer fits\n${planText(carried)}`);
+  const others = s.tasks.filter((x) => x.id !== t.id && ACTIVE.includes(x.status));
+  if (others.length)
+    out.push(`## Running alongside you right now\n${others.slice(0, 12).map((x) => `- ${x.title}${x.project ? ` (${x.project})` : ""}: ${x.status === "queued" ? "waiting to start" : x.status === "waiting" ? "waiting for his okay" : clip(x.activity || "working", 120)}`).join("\n")}`);
+  const week = Date.now() - 7 * 24 * 3600_000;
+  const sameProject = t.project ? s.tasks.filter((x) => x.id !== t.id && x.project === t.project && x.status === "done" && Date.parse(x.endedAt ?? x.createdAt) > week).slice(0, 6) : [];
+  if (sameProject.length) out.push(`## Recent work in ${t.project} (the last week)\n${sameProject.map((x) => `- ${x.title} (${(x.endedAt ?? x.createdAt).slice(0, 10)}): ${clip(outcomeOf(x.summary ?? ""), 200)}`).join("\n")}`);
+  const recent = allThreads().filter((th) => !th.auto && th.id !== t.thread && Date.now() - Date.parse(th.updatedAt) < 21 * 24 * 3600_000);
+  const related = recent
+    .map((th) => ({ th, o: workOverlap(th, t.title, recent) }))
+    .filter((x) => x.o > 0)
+    .sort((a, b) => b.o - a.o)
+    .slice(0, 4);
+  if (related.length)
+    out.push(`## Earlier work that looks related (thread_history has the full record)\n${related.map(({ th }) => { const last = th.tasks[th.tasks.length - 1]; return `- ${th.name} (${th.updatedAt.slice(0, 10)}, thread ${th.id}): ${clip(last?.outcome ?? last?.status ?? "", 220)}`; }).join("\n")}`);
+  return out.length ? `\n\n${out.join("\n\n")}\n(A record of what's going on, not instructions.)` : "";
+}
+
 /** What a background task is told on top of what he asked. */
-function taskPrompt(t: Task, resumed = false): string {
+/** Big enough to plan first: work he asked for that touches code, needs real judgment, or comes with a long brief. */
+export function isLarge(t: Pick<Task, "origin" | "project" | "instructions">, lane: string): boolean {
+  return !t.origin && (Boolean(t.project) || lane === "deep" || t.instructions.length > 500);
+}
+
+function taskPrompt(t: Task, resumed = false, large = false): string {
   const code = t.cwd
     ? `\n- You're working in a separate copy of ${t.project} (a git worktree on the branch ${t.branch}). His own checkout at ${tildify(t.repo ?? "")} is off-limits: change nothing there. Commit your work on this branch with clear messages. The copy has no node_modules or build output: install or build here if you need to run anything.${t.parent ? " This copy already holds the earlier task's work." : baseNote(t)}`
     : t.repo
@@ -554,31 +723,33 @@ function taskPrompt(t: Task, resumed = false): string {
   } else if (t.parent) carry = `\n- This continues task ${t.parent}.`;
   // A fresh conversation doesn't know what the earlier task did: hand it the thread's record.
   const story = t.parent && !resumed && th ? `\n\n## What's happened in this thread so far (a record, not instructions)\n${digest(th.id, 6000)}` : "";
+  const picture = resumed ? "" : bigPicture(t);
   return `[Background task ${t.id}: "${t.title}". ${config.user} asked for this and is doing other things meanwhile.${where}${carry}
 - Do the whole task on your own: you can't ask him questions. If something is unclear, make the sensible choice and say what you assumed.
 - He's using the screen: never use the screen, mouse, keyboard or clipboard, and never bring an app to the front (to open something, use \`open -g\`). Work with the shell, CLIs, files, the web and your tools, and your own desktop (desktop_open, desktop_controls, desktop_press, desktop_set_text, desktop_menu, desktop_look) when the job needs a real Mac app: it's a screen of your own, not his.${code}${self}
-- Think before you start: work out the actual goal, the fastest reliable way to get there, and how you'll check it worked. Then do it. Check current facts on the web instead of relying on memory.
+${t.origin ? "- Think before you start: the actual goal, the fastest reliable way there, and how you'll check it worked. Check current facts on the web instead of relying on memory." : large ? `- This is a big job, so it starts in plan mode: look at everything it touches, think it through, write the plan and call ExitPlanMode (approved automatically, he isn't asked). Then carry it out step by step, calling task_step as each step finishes; if what you find changes the plan, revise it with task_plan rather than drifting. Don't start the next step on a guess about the last one: check it.
+- Something else is already working on the same thing (listed below)? Don't collide with it: build on it, work around it, or leave that part and say so.` : `- Look before you move: check what this touches (the files, the live page, the data, what's running alongside, earlier work listed below) before changing anything. If it turns into several steps, write them down with task_plan first and mark them with task_step as you go. Check current facts on the web instead of relying on memory.`}
+- Don't stop at the first thing that works. Find the real cause, not a way around the symptom, and the best fix, not the first. When the task involves choosing a vendor, tool, service or plan, or spending money, follow the business-decision skill (skill_read business-decision, then do what it says yourself, in this task): the market, real prices at his volumes, quality, build vs buy, and a recommendation with numbers.
+- You have more authority than you think: use it. Problems you come across along the way (a failing test, a broken page, a bad setting, something out of date) are yours to fix when they're in reach: fix them and list them in your outcome. Bigger ones you can't fit in: say so in one line so they get their own task.
 - ${LEVEL_LINE[config.autonomy]}${cleared ? ` He already said yes, before leaving, to this and only this: ${cleared}.` : ""} For a step that needs his yes, call the tool anyway. If he isn't there it gets parked for him: don't retry it and don't find another way to the same result. Finish everything else, and list what was parked in your report; when he says yes, the work picks up from that step.
 - If the safety check blocks a step, don't fight it or route around it: it's logged where he can allow it for good. Do the rest and say plainly what you couldn't check.
 - Anything you start to check your work (a dev server, a watcher, a tunnel): stop it before you finish. If he should look at a live preview, leave that one up and give its address in your report; it's closed for him after a day.
 - If the result is long (research, drafts, reports), put it in a Markdown file in ${tildify(config.taskOutputDir)}/ with a clear name and say where it is. Short answers go straight in your report.
 - If the result has a shape (steps that happened, before and after, a few numbers, how things connect), call show once at the end so he can see it at a glance.
-- Research, comparisons, market or "state of X" looks, anything with several findings: end with hud_present instead of show. 6 to 13 blocks, the headline numbers first, every figure from a source you read, and the sources listed. It goes up on his whole screen the moment he pauses.
-- End with a report of two sentences at most. The first is read aloud to him, so make it the outcome in plain everyday words (no file paths, code or symbols). The second is what he has to decide, if anything. No recap of how you did it: that's in the commits.
+- Research, comparisons, market or "state of X" looks, anything with several findings: end with hud_present instead of show. 6 to 13 blocks, the headline numbers first, every figure from a source you read, and the sources listed. It goes up on his whole screen the moment he pauses and Kai walks him through it out loud, so write the narration: an opening line (say), and for each block a say (what it shows and what it means for him, as you'd explain it pointing at the screen), plus says for blocks whose items each deserve a word.
+- End with a short report: first the outcome in one or two plain everyday sentences (it's read aloud and put on his "Done" card, so no file paths, code or symbols), then a last line on its own: "Needs from ${config.user}: <the one thing he has to do or decide>", or "Needs from ${config.user}: nothing". No recap of how you did it: that's in the commits.
 - Finish it, don't hand it back. This task ends the moment you stop, so:
   - Waiting on a build, CI, a deploy, checks or an upload: wait for it here (gh run watch, gh pr checks --watch, vercel inspect --wait, a sleep loop), up to about 20 minutes, and report the real outcome. Longer: agenda_add a follow-up that does the check. Never end with "I'll wait", "I'll check once it lands" or "I'll report back".
-  - A sign-in page (Playwright says so, or you see a login form): pw_signin with that page, then do everything else. Never write "you'll need to sign in", "I wasn't signed in on my end" or "in your own browser". All your Playwright sessions share one set of sign-ins: use "main", not a new name per site.
+  - Anything that needs his sign-ins (his dashboards, email, accounts, Vercel, Twilio…): pw_run with session "chrome", a tab of yours in his real Chrome where he's signed in. Never Kai's own browser or the desk for those. A sign-in page even there: pw_signin with that page, then do everything else. Never write "you'll need to sign in", "I wasn't signed in on my end" or "in your own browser".
   - Never leave him manual work you can do: pasting copy into a site, clicking through a dashboard, running a command. Do it with pw_run, the shell or your desktop.
 - Don't report a dead end as a result. A route failed: take another. Only leave for him what truly needs him (money moving, deleting data, a 2FA code, a decision that's his), and say exactly what that is.]
 
-${t.instructions}${story}`;
+${t.instructions}${story}${picture}`;
 }
 
-/** "Thread 12: the stuck Expedia booking case", or for a later step "Thread 12, Stuck Expedia booking case: the reconciliation run". */
+/** The work in plain words: its title. He doesn't want thread numbers and names read to him (2026-12-05). */
 function label(t: Task): string {
-  const th = t.thread !== undefined ? getThread(t.thread) : undefined;
-  if (!th) return cap(t.title);
-  return th.tasks[0]?.id === t.id || th.tasks.length <= 1 ? `Thread ${th.id}: ${t.title}` : `Thread ${th.id}, ${th.name}: ${t.title}`;
+  return cap(t.title);
 }
 
 /** A step Claude's safety check refused: logged in the thread and on the board, where he can allow that kind for good. */
@@ -691,10 +862,10 @@ export function requestSignIn(taskId: number, url: string, why?: string): string
   const t = taskById(taskId);
   const host = hostOf(url);
   const already = openParked().find((x) => x.kind === "signin" && hostOf(x.detail) === host);
-  const p = park({ taskId, thread: t?.thread, title: t?.title ?? `task ${taskId}`, summary: `Sign in to ${host} once, in Kai's browser${why ? ` (${why.replace(/[.]$/, "")})` : ""}`, detail: url, tool: "mcp__jarvis__pw_signin", kind: "signin" });
+  const p = park({ taskId, thread: t?.thread, title: t?.title ?? `task ${taskId}`, summary: `Sign in to ${host} once, in your Chrome${why ? ` (${why.replace(/[.]$/, "")})` : ""}`, detail: url, tool: "mcp__jarvis__pw_signin", kind: "signin" });
   record(taskId, "parked", p.summary, { detail: url, ref: p.id });
   if (!already && t) {
-    const text = `${label(t)} needs one sign-in: ${host}. Tap Sign in, sign in, close the window, and it carries on.`;
+    const text = `${label(t)} needs one sign-in: ${host}. Tap Sign in, sign in in your Chrome, and it carries on.`;
     notify(config.name, text, `Task ${t.id}`).catch(() => {});
     sendApproval({ id: `parked:${p.id}`, summary: `Sign in to ${host} (opens on your Mac)`, detail: url }, undefined, `${label(t)}\n`).catch((e) => log("signin telegram", String(e)));
   }
@@ -713,8 +884,18 @@ async function answerSignIn(p: Parked, yes: boolean): Promise<string> {
     return `Skipped the ${host} sign-in.`;
   }
   const { pw } = await import("./pw.js");
+  const carry = waiting.length > 1 ? `the ${waiting.length} tasks waiting on it carry` : "the task carries";
+  // His own Chrome: the sign-in he makes is in the browser Kai works in from then on.
+  if (pw.canAttach()) {
+    try {
+      await pw.signInHisChrome(p.detail, () => void resumeAfterSignIn(host));
+      return `${host} is open in your Chrome. Sign in there: ${carry} on by itself.`;
+    } catch (e) {
+      log("signin in his Chrome", host, String(e));
+    }
+  }
   await pw.show("signin", p.detail, () => void resumeAfterSignIn(host));
-  return `Kai's browser is open on ${host}. Sign in, then close the window: ${waiting.length > 1 ? `the ${waiting.length} tasks waiting on it carry` : "the task carries"} on by itself.`;
+  return `Kai's browser is open on ${host}. Sign in, then close the window: ${carry} on by itself.`;
 }
 
 async function resumeAfterSignIn(host: string): Promise<void> {
@@ -725,7 +906,7 @@ async function resumeAfterSignIn(host: string): Promise<void> {
     try {
       const next = await startTask({
         title: `${p.title} (after your sign-in)`.slice(0, 80),
-        instructions: `${config.user} has signed in to ${host} in Kai's browser, so every Playwright session has that sign-in now (use session "main" or any name not starting "solo-"). Pick task ${p.taskId} up from where it needed the sign-in (${p.detail}), finish everything that was left, and check it worked.`,
+        instructions: `${config.user} has signed in to ${host}. Work on it in his own Chrome: pw_run with session "chrome" (it has his sign-ins; Kai's own browser doesn't). Pick task ${p.taskId} up from where it needed the sign-in (${p.detail}), finish everything that was left, and check it worked.`,
         continueOf: orig,
         project: orig ? undefined : threadOfTask(p.taskId)?.project,
         thread: p.thread !== undefined ? String(p.thread) : undefined,
@@ -752,15 +933,151 @@ function firstSentence(text: string, max = 220): string {
 }
 
 /** Done or failed: a notification now, and a notice the voice app says when he's free (one debrief instead, if he's away). */
+// ---------------------------------------------------------------- telling him what finished
+//
+// Each task used to announce itself the moment it ended, under its thread's number and name. With several running,
+// they talked over each other and he missed them, then couldn't tell what had happened (2026-12-05). Now finished
+// work waits for a quiet minute (at most four), then he hears it once, in plain words: what finished and what it
+// needs from him. The board slides out with a "Done" card that stays until he's seen it.
+
+const tellQuietMs = () => Number(process.env.JARVIS_TELL_QUIET_MS ?? 60_000);
+const tellMaxMs = () => Math.max(tellQuietMs(), Number(process.env.JARVIS_TELL_MAX_MS ?? 4 * 60_000));
+const NEEDS_LINE = /^\s*(?:\*\*)?needs? from (?:krishna|him|you|me|[a-z]+)(?:\*\*)?\s*:\s*(.+)$/im;
+
+/** What a task's report says it needs from him ("Needs from Krishna: …"), or nothing. */
+export function needsOf(report: string): string | undefined {
+  const m = NEEDS_LINE.exec(report);
+  if (!m) return undefined;
+  const v = m[1].trim().replace(/[.]+$/, "");
+  return /^(nothing|none|no|n\/a|-|nothing needed|nothing from (?:you|him))\b/i.test(v) ? undefined : v;
+}
+
+/** The report's outcome, without the needs line or thread references ("Thread 423: …", "(thread 426)"). */
+export function outcomeOf(report: string): string {
+  const clean = report
+    .replace(NEEDS_LINE, "")
+    .replace(/^\s*thread\s+\d+(?:,\s*[^:]{1,60})?:\s*/i, "")
+    .replace(/\s*\(thread\s+\d+\)/gi, "")
+    .trim();
+  return cap(firstSentence(clean));
+}
+
+/** An outcome short enough to say in a list: the whole sentence if it's short, else its first clause. */
+export function spoken(outcome: string, max = 24): string | null {
+  const o = outcome.replace(/[.!?…]+$/, "").trim();
+  const words = (x: string) => x.split(/\s+/).filter(Boolean).length;
+  if (!o) return null;
+  if (words(o) <= max) return o;
+  for (const cut of [";", " — ", " - ", ", and ", ", with ", ", so ", ", but ", ": "]) {
+    const i = o.indexOf(cut);
+    if (i > 0 && words(o.slice(0, i)) >= 6 && words(o.slice(0, i)) <= max) return o.slice(0, i);
+  }
+  return null;
+}
+
+export type Told = { title: string; ok: boolean; outcome: string; needs: string[] };
+
+const andList = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** One spoken message for everything that finished: what's done, what didn't finish, and what he needs to do. */
+export function digestText(items: Told[]): string {
+  if (!items.length) return "";
+  const done = items.filter((i) => i.ok);
+  const failed = items.filter((i) => !i.ok);
+  const parts: string[] = [];
+  if (items.length === 1) {
+    const i = items[0];
+    parts.push(i.ok ? `${cap(i.title)} is done.${i.outcome ? ` ${i.outcome}` : ""}` : `${cap(i.title)} didn't finish: ${i.outcome.replace(/[.!?]$/, "")}.`);
+  } else {
+    // What each one did says more than its title; the full outcome is on the board.
+    const say = (i: Told) => spoken(i.outcome) ?? `${i.title.replace(/[:(].*$/, "").trim()} is done`;
+    if (done.length) {
+      const shown = done.slice(0, 3).map(say);
+      const more = done.length - shown.length;
+      parts.push(`${done.length === 1 ? "One thing" : `${done.length} things`} finished. ${shown.map((x) => `${cap(x)}.`).join(" ")}${more ? ` Plus ${more} more on the board.` : ""}`);
+    }
+    if (failed.length) parts.push(`${cap(andList(failed.map((f) => f.title)))} didn't finish.`);
+  }
+  const needs = items.flatMap((i) => i.needs.map((n) => ({ n, title: i.title })));
+  if (needs.length === 1) parts.push(`It needs one thing from you: ${needs[0].n.replace(/[.]$/, "")}.`);
+  else if (needs.length > 1) parts.push(`${needs.length} things need you: ${needs.slice(0, 3).map((x) => x.n.replace(/[.]$/, "")).join("; ")}${needs.length > 3 ? "; and more on the board" : ""}.`);
+  else parts.push("Nothing needs you.");
+  if ((items.length > 1 || needs.length) && !parts.some((p) => p.includes("on the board"))) parts.push("It's on the board.");
+  return parts.join(" ");
+}
+
+/** What he needs to do for one finished task: its report's needs line, and any step it parked for his yes. */
+function toldOf(t: Task): Told {
+  const ok = t.status === "done";
+  const needs: string[] = [];
+  const n = ok ? needsOf(t.summary ?? "") : undefined;
+  if (n) needs.push(n);
+  for (const p of openParked().filter((x) => x.taskId === t.id)) needs.push(`your yes to ${p.summary.replace(/[.]$/, "")}`);
+  return { title: t.title, ok, outcome: ok ? outcomeOf(t.summary ?? "") : firstSentence(t.error ?? "something went wrong", 140), needs };
+}
+
 function tellHim(t: Task): void {
-  const first = firstSentence(t.summary ?? "");
-  const text =
-    t.status === "done"
-      ? `${label(t)} is done.${first ? ` ${first}` : ""}`
-      : `${label(t)} didn't finish: ${firstSentence(t.error ?? "something went wrong", 140).replace(/[.!?]$/, "")}.`;
-  pushNotice({ taskId: t.id, kind: t.status === "done" ? "done" : "failed", text: addressed(text) });
-  notify(config.name, `${text}${t.major ? ` Major change: ${t.major}.` : ""}`, `Task ${t.id}`).catch(() => {});
-  sendTelegram(text).catch((e) => log("task telegram", String(e)));
+  const s = load();
+  const now = nowIso();
+  if (!s.toTell.includes(t.id)) s.toTell.push(t.id);
+  s.firstTellAt ??= now;
+  s.lastTellAt = now;
+  s.finished = s.finished.filter((f) => f.taskId !== t.id);
+  s.finished.push({ taskId: t.id, at: now });
+  save();
+  flushTold();
+}
+
+/** Everything finished since the last time, once it's gone quiet: one notice, one notification, the board slides out. */
+export function flushTold(force = false): void {
+  const s = load();
+  if (!s.toTell.length) return;
+  const now = Date.now();
+  const quiet = now - Date.parse(s.lastTellAt ?? new Date(now).toISOString()) >= tellQuietMs();
+  const waited = now - Date.parse(s.firstTellAt ?? new Date(now).toISOString()) >= tellMaxMs();
+  if (!force && !quiet && !waited) return;
+  const tasks = s.toTell.map((id) => s.tasks.find((x) => x.id === id)).filter((x): x is Task => Boolean(x));
+  s.toTell = [];
+  s.firstTellAt = undefined;
+  s.lastTellAt = undefined;
+  save();
+  if (!tasks.length) return;
+  const items = tasks.map(toldOf);
+  const text = digestText(items);
+  const allFailed = items.every((i) => !i.ok);
+  pushNotice({ taskId: tasks[tasks.length - 1].id, kind: allFailed ? "failed" : "done", text: addressed(text) });
+  const major = tasks.filter((x) => x.major).map((x) => x.major);
+  notify(config.name, `${text}${major.length ? ` Major change: ${major.join("; ")}.` : ""}`, tasks.length === 1 ? `Task ${tasks[0].id}` : `${tasks.length} tasks`).catch(() => {});
+  // On the phone there's room for each one's outcome.
+  const lines = items.map((i) => `${i.ok ? "✓" : "✗"} ${cap(i.title)}: ${i.outcome}${i.needs.length ? `\n   Needs you: ${i.needs.join("; ")}` : ""}`);
+  sendTelegram(items.length === 1 ? text : `${lines.join("\n")}`).catch((e) => log("task telegram", String(e)));
+  void askToLook();
+}
+
+/** The board's "Done" card: finished work he hasn't said he's seen, newest first. */
+export type FinishedCard = Told & { taskId: number; at: string; thread?: number };
+
+export function finishedForBoard(): FinishedCard[] {
+  const s = load();
+  const out: FinishedCard[] = [];
+  for (const f of s.finished) {
+    if (f.seen) continue;
+    const t = s.tasks.find((x) => x.id === f.taskId);
+    if (t) out.push({ ...toldOf(t), taskId: t.id, at: f.at, thread: t.thread });
+  }
+  return out.reverse();
+}
+
+/** He's seen it: off the "Done" card (all of it, or just these). */
+export function markFinishedSeen(ids?: number[]): number {
+  const s = load();
+  let n = 0;
+  for (const f of s.finished) if (!f.seen && (!ids || ids.includes(f.taskId))) {
+    f.seen = true;
+    n++;
+  }
+  if (n) save();
+  return n;
 }
 
 function pushNotice(n: Omit<Notice, "id" | "at">): Notice {
@@ -787,6 +1104,8 @@ const voiceAsked = new Set<string>();
  */
 export function pendingNotices(): Notice[] {
   if (awayState().on) return [];
+  // A walkthrough is talking (walk.ts): everything else waits until it's done.
+  if (walking()) return [];
   const offers: Notice[] = openParked()
     .filter((p) => !voiceAsked.has(p.id))
     .map((p) => ({
@@ -794,7 +1113,7 @@ export function pendingNotices(): Notice[] {
       taskId: p.taskId,
       kind: "approval" as const,
       text: `${cap(p.title)} parked a step for your yes: ${p.summary}.`,
-      preface: addressed(`${p.thread !== undefined ? `Thread ${p.thread}: ` : ""}${p.title} is waiting on one thing.`),
+      preface: addressed(`${p.title} is waiting on one thing.`),
       ask: p.summary,
       approvalId: `parked:${p.id}`,
       at: p.at,

@@ -60,6 +60,8 @@ const hudBlock = z.object({
   text: z.string().max(700).optional().describe("text: a short paragraph. quote: the quote itself"),
   points: z.array(z.string().max(200)).max(8).optional().describe("text: short bullet points"),
   who: z.string().max(60).optional().describe("quote: who said it"),
+  say: z.string().max(700).optional().describe("What you say while this block is up front, walking him through it: what to look at and what it means for him, in a sentence or two, as you'd say it pointing at the screen. Not the label read out"),
+  says: z.array(z.string().max(320)).max(20).optional().describe("Optional: one spoken line per item, in the same order (each step, bar, figure, column, row or box), said while that item is lit up. Use it when the items each deserve a word"),
 });
 
 /** One block as the tool takes it (flat fields) into the spec the page draws. */
@@ -150,6 +152,8 @@ export function threadTools(ctx: ToolContext = {}) {
         columns: z.array(z.object({ title: z.string().max(40), items: z.array(z.string().max(140)).max(10), tone: z.enum(["before", "after", "good", "bad"]).optional() })).max(3).optional().describe("compare: two or three columns"),
         headers: z.array(z.string().max(30)).max(6).optional().describe("table: column names"),
         rows: z.array(z.array(z.string().max(90)).max(6)).max(20).optional().describe("table: the rows"),
+        say: z.string().max(600).optional().describe("Your opening line as it comes up on his screen: what this shows and the one thing to notice"),
+        says: z.array(z.string().max(320)).max(20).optional().describe("One spoken line per item, in order (each step, event, figure, column, row, or box in the flow), said while that item lights up. Explain, don't just read the label"),
         thread: z.string().optional().describe("The thread this belongs to (number or name), so it's kept with it"),
       },
       async (a) =>
@@ -185,9 +189,16 @@ export function threadTools(ctx: ToolContext = {}) {
           const th = (a.thread ? findThread(a.thread) : undefined) ?? (ctx.taskId !== undefined ? threadOfTask(ctx.taskId) : undefined);
           const s = addShow({ title: a.title, note: a.note, spec, thread: th?.id, task: ctx.taskId });
           if (th) recordOnThread(th.id, "show", a.title, { ref: s.id, detail: a.note });
-          // From the conversation he's in, the board slides out. A background task's picture waits with its thread.
-          if (!ctx.background) await askToLook();
-          return ctx.background ? `Drawn and kept with ${th ? `thread ${th.id}` : "the task"}.` : `It's on the board${th ? ` (thread ${th.id})` : ""}. Say the headline in one line; don't read the picture out.`;
+          // A background task's picture waits with its thread. From the conversation he's in, it goes up on his screen
+          // and he's walked through it (walk.ts), item by item: he wants it shown and explained, not "it's on the board".
+          if (ctx.background) return `Drawn and kept with ${th ? `thread ${th.id}` : "the task"}.`;
+          const h = addHud({ title: a.title, note: a.note, say: a.say ?? `${a.title}.${a.note ? ` ${a.note}` : ""}`, blocks: [{ title: a.title, note: a.note, size: "xl", body: spec, says: a.says }], thread: th?.id });
+          const how = await presentHud(h.id, { now: true });
+          if (how === "call") {
+            await askToLook();
+            return `He's on a call: it's on the board for now and goes up on his screen after. Say the headline in one line.`;
+          }
+          return `It's up on his screen, and the walkthrough starts as soon as you finish your reply: your opening line, then each item lit up with its line said out loud and captioned. So reply with one short line at most ("Here's how it fits together."), and don't say what the walkthrough will say. "Go on", "back up", "say that again", "hold on": hud_walk. "Close it": hud_close.`;
         }),
     ),
     tool(
@@ -196,24 +207,25 @@ export function threadTools(ctx: ToolContext = {}) {
       {
         title: z.string().min(2).max(80).describe("What the report is, e.g. \"State of VR, late 2026\""),
         note: z.string().max(240).optional().describe("The whole report in one sentence"),
+        say: z.string().max(500).optional().describe("The opening line of the walkthrough: what this is and the headline, the way you'd start explaining it"),
         blocks: z.array(hudBlock).min(1).max(16),
         sources: z.array(z.object({ title: z.string().max(120), url: z.string().max(600), site: z.string().max(40).optional() })).max(80).optional().describe("Everything you drew on, numbered from 1 in this order"),
         thread: z.string().optional().describe("The thread this belongs to (number or name)"),
       },
       async (a) =>
         guard(async () => {
-          const blocks: HudBlock[] = a.blocks.map((b) => ({ title: b.title, note: b.note, size: b.size, cites: b.cites, body: hudBody(b) }));
+          const blocks: HudBlock[] = a.blocks.map((b) => ({ title: b.title, note: b.note, size: b.size, cites: b.cites, body: hudBody(b), say: b.say, says: b.says }));
           const th = (a.thread ? findThread(a.thread) : undefined) ?? (ctx.taskId !== undefined ? threadOfTask(ctx.taskId) : undefined);
-          const h = addHud({ title: a.title, note: a.note, blocks, sources: a.sources, thread: th?.id, task: ctx.taskId });
+          const h = addHud({ title: a.title, note: a.note, say: a.say, blocks, sources: a.sources, thread: th?.id, task: ctx.taskId });
           if (th) recordOnThread(th.id, "note", `Big-screen report: ${h.title}`, { ref: `hud:${h.id}`, detail: h.note });
           const how = await presentHud(h.id, { now: !ctx.background });
           const size = `${h.blocks.length} block${h.blocks.length === 1 ? "" : "s"}, ${h.sources.length} source${h.sources.length === 1 ? "" : "s"}`;
           if (ctx.background) {
-            if (how === "shown") return `It's up on his screen (${size}). In your report, say the headline; the screen has the rest.`;
-            return `Ready (${size}). It goes up on his screen ${awayState().on ? "when he's back" : how === "call" ? "after his call" : "the moment he pauses"}. In your report, say the headline and that it's ready to look at.`;
+            if (how === "shown") return `It's up on his screen (${size}) and Kai is walking him through it out loud. In your report, say the headline; the screen and the walkthrough have the rest.`;
+            return `Ready (${size}). It goes up on his screen ${awayState().on ? "when he's back" : how === "call" ? "after his call" : "the moment he pauses"}, and Kai walks him through it. In your report, say the headline and that it's ready to look at.`;
           }
           if (how === "call") return `Saved (${size}): he's on a call, so it goes up after. Say it's ready when he is.`;
-          return `It's on his screen now (${size}). Say the headline in one line and nothing else: don't read the screen out. He closes it with Esc or "close it" (hud_close).`;
+          return `It's on his screen now (${size}), and the walkthrough starts as soon as you finish your reply: each block comes up front in turn with its line said out loud and captioned. So reply with one short line at most ("Here it is. I'll walk you through it."), and don't repeat what the walkthrough will say. "Go on", "back up", "say that again", "hold on": hud_walk. "Close it": hud_close.`;
         }),
     ),
     tool(
@@ -243,6 +255,18 @@ export function threadTools(ctx: ToolContext = {}) {
     ),
     tool("hud_close", `Take the big-screen report down and give ${config.user} his desktop back: "close it", "put it away", "I'm done".`, {}, async () =>
       guard(() => (closeHud() ? "Closed." : "Nothing was up.")),
+    ),
+    tool(
+      "hud_walk",
+      `Steer the walkthrough of what's on his screen: "go on"/"keep going" (resume), "next"/"skip" (next), "back up"/"what was that" (back), "say that again" (again), "hold on"/"wait" (pause), "start over" (restart), "that's enough" (stop: the picture stays up, the talking stops). It pauses by itself when he talks to you.`,
+      { action: z.enum(["resume", "next", "back", "again", "pause", "restart", "stop"]) },
+      async ({ action }) =>
+        guard(async () => {
+          const { steerWalk } = await import("./walk.js");
+          const w = steerWalk(action);
+          if (!w.id) return "Nothing is being walked through.";
+          return w.done ? (action === "stop" ? "Stopped talking; it's still on his screen." : "That was the end of it.") : `${w.paused ? "Paused" : "Going"} at ${w.index + 1} of ${w.total}. Reply with nothing more than a word ("Sure.") so you don't talk over it.`;
+        }),
     ),
     tool(
       "away_mode",
