@@ -913,6 +913,11 @@ test("a study turn puts the question and the picture on the board before a word 
   assert.ok(!isTeaching(notes + "And what about before that for the last two hours?", true));
   // Asking to be taught still wins, even about handed-in work.
   assert.ok(isTeaching(notes + "I already submitted but walk me through question four"));
+  // A work question with "I don't know how" in it isn't a lesson, in a session or not (2026-12-04, thread 402).
+  const retell = "I don't know how tenants are gonna be auto generated on Retell account so you're gonna have to figure that out, and show me that in a diagram or something";
+  assert.ok(!isTeaching(notes + retell));
+  assert.ok(!isTeaching(notes + retell, true));
+  assert.ok(isTeaching(notes + "I don't know how to draw the sequence diagram for the CS 509 final"));
   // Ordinary work, outside a session, is left alone.
   for (const s of ["deploy Kanha", "fix the login bug", "how's the Reddit outreach going?", voiceNote()]) assert.ok(!isTeaching(notes + s), s);
   // Work talk that was taken for a lesson on 2026-12-04..06 and sent back to draw a question that didn't exist.
@@ -958,6 +963,9 @@ test("a study turn puts the question and the picture on the board before a word 
     "The posts are drafted; it needs about 30 minutes of you pasting ready-made copy in your own browser.",
     "I need your Twilio login to finish this.",
     "Checking the Stripe sign-in propagation before creating the live meter and prices — back shortly.",
+    // 2026-12-05, thread 402: offered the rest instead of doing it.
+    "Resuming needs step 1 of the runbook: grab a Telnyx API key from that tab, then it's setup script, Vercel env, buy the number, test call. Want me to run that now?",
+    "The draft's ready. If you want, I can send it to the guest tonight.",
   ])
     assert.ok(handBack(r), r);
   // Real finishes, and what genuinely is his.
@@ -965,6 +973,8 @@ test("a study turn puts the question and the picture on the board before a word 
     "SEO pages are live, IndexNow ping went out for 11 URLs, and the sitemap's resubmitted clean.",
     "The fix is merged and live. Decision for you: refund the guest $149 or not.",
     "Done. Nothing needs you.",
+    // Naming the phrase isn't saying it (2026-12-05, the learn run's own report was sent back).
+    'Learn run done: filed two corrections to memory and one self-repair for background tasks ending with "I\'ll check back" instead of finishing the step.',
   ])
     assert.equal(handBack(r), null, r);
   assert.equal(finishStop("I'll wait for CI to finish.", false).decision, "block");
