@@ -55,13 +55,38 @@ async function helper(args: string[]): Promise<Record<string, unknown>[] | null>
   return rows;
 }
 
+/** AppleScript's "Application isn't running" (-600): the app was closed, or macOS had just auto-quit it. */
+export function appNotRunning(e: unknown): boolean {
+  return /\(-600\)|isn.t running/i.test(String((e as Error)?.message ?? e));
+}
+
+/** Launch an app hidden and in the background (never in front of him), then give it a moment to answer events. */
+async function launchHidden(app: string): Promise<void> {
+  await run("open", ["-g", "-j", "-a", app], { timeout: 20_000 });
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+/**
+ * Run an AppleScript read against an app, and if the app turns out not to be running, start it hidden and try once
+ * more. Calendar and Reminders quit themselves when idle, so "isn't running" is a state to fix, not an answer.
+ */
+export async function withAppRunning<T>(app: string, fn: () => Promise<T>, launch: (app: string) => Promise<void> = launchHidden): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!appNotRunning(e)) throw e;
+    await launch(app);
+    return await fn();
+  }
+}
+
 export type CalEvent = { title: string; start: string; end: string; allDay: boolean; calendar: string; location: string };
 
 export async function calendarEvents(days = 1): Promise<CalEvent[]> {
   const rows = await helper(["events", String(days)]);
   if (rows) return rows as unknown as CalEvent[];
   // AppleScript fallback (note: recurring events only appear on their first occurrence)
-  const out = await osascript(`
+  const out = await withAppRunning("Calendar", () => osascript(`
 set startDate to current date
 set hours of startDate to 0
 set minutes of startDate to 0
@@ -81,7 +106,7 @@ tell application "Calendar"
     end try
   end repeat
 end tell
-return output`);
+return output`));
   return out
     .split("\n")
     .filter(Boolean)
@@ -97,7 +122,7 @@ export type Reminder = { title: string; due: string; list: string; priority?: nu
 export async function remindersList(): Promise<Reminder[]> {
   const rows = await helper(["reminders"]);
   if (rows) return rows as unknown as Reminder[];
-  const out = await osascript(`
+  const out = await withAppRunning("Reminders", () => osascript(`
 set output to ""
 tell application "Reminders"
   repeat with l in lists
@@ -113,7 +138,7 @@ tell application "Reminders"
     end repeat
   end repeat
 end tell
-return output`);
+return output`));
   return out
     .split("\n")
     .filter(Boolean)

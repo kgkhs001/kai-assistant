@@ -239,7 +239,9 @@ export const MONITORS: Monitor[] = [
         const ev = await calendarEvents(1);
         return [{ id: "system.calendar", group: "system", title: "Calendar", level: "ok", summary: `${ev.length} event${ev.length === 1 ? "" : "s"} today` }];
       } catch (e) {
-        return [{ id: "system.calendar", group: "system", title: "Calendar", level: "warn", summary: "Can't read it", detail: String(e), needs: `Privacy & Security → Calendars: turn on ${config.name}` }];
+        // Only point him at Privacy settings when it really is a permission refusal.
+        const denied = /not granted|denied|-1743|not authori[sz]ed/i.test(String(e));
+        return [{ id: "system.calendar", group: "system", title: "Calendar", level: "warn", summary: "Can't read it", detail: String(e), needs: denied ? `Privacy & Security → Calendars: turn on ${config.name}` : undefined }];
       }
     },
   },
