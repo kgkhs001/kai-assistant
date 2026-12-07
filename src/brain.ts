@@ -225,13 +225,20 @@ export function statusNote(): string {
  * had to ask "show me a visual", "I don't know the spec", "show me the answer diagram again" before the question and
  * diagram went on the board, though two memory rules and "Show, don't tell" already said to. So these turns get a
  * note up front, the reply is held back until show has been called, and the turn can't end without it (teachStop).
+ * A session only starts on words that mean school: "final" alone doesn't ("that'll be our final rate" on 2026-12-06
+ * turned the next half hour of voice billing and RevPAR work into "study turns" sent back to draw).
  */
 const STUDY_START =
-  /\b(?:stud(?:y|ying)|exams?|finals?|midterm|quiz(?:zes)?|practice (?:exam|test|question|problem)s?|answer key|model answer|homework|lecture|heineman|cs ?509|interview prep|system design)\b/i;
+  /\b(?:stud(?:y|ying)|exams?|finals|final (?:exam|test)s?|(?:for|before|after) (?:my|the) final\b|midterm|quiz(?:zes)?|practice (?:exam|test|question|problem)s?|answer key|model answer|homework|lecture|heineman|cs ?509|interview prep|system design)\b/i;
 const STUDY_END = /\b(?:(?:take a |a )?break from (?:studying|the studying|study)|done (?:studying|with (?:the )?studying)|stop studying|(?:enough|that'?s it) (?:studying|for (?:studying|now|today)))\b/i;
-/** Asking to be taught, whatever else is going on. */
+/**
+ * Asking to be taught, whatever else is going on. Only phrases that mean a lesson on their own: on 2026-12-04..06
+ * "I don't know how many tenants…", "I don't know how to feel about that" and "I grant GA, I don't know how to do that"
+ * were taken for lessons and sent back to draw a question. Plain confusion ("I'm lost", "no idea") counts only inside
+ * a study session, where every turn that isn't plainly something else is a teaching turn anyway.
+ */
 const TEACH =
-  /\b(?:show me (?:a |the |some )?(?:full )?visuals?|(?:show|draw) me (?:the |a )?(?:answer )?diagram|explain (?:it|this|that|them|each|to me)|teach (?:it to )?me|walk me through|go (?:over|through) (?:it|this|that|the (?:question|answer|next one))|i (?:don'?t|do not) (?:know|understand|get) (?:the spec|it|this|that|how)|i(?:'?m| am) (?:confused|lost)|i have no idea|(?:the )?next (?:one|question)|repeat (?:that|it|from|the)|(?:ask|give) me (?:the|a|another) question|q ?\d\b|question (?:\d+|one|two|three|four|five|six|seven|eight)|use case|(?:class|sequence|state|activity) diagram|model answer)\b/i;
+  /\b(?:show me (?:a |the |some )?(?:full )?visuals?|(?:show|draw) me (?:the |a )?(?:answer )?diagram|explain (?:it|this|that|them|each|to me)|teach (?:it to )?me|walk me through|go (?:over|through) (?:it|this|that|the (?:question|answer|next one))|i (?:don'?t|do not) (?:know|understand|get) the spec|i (?:don'?t|do not) understand (?:it|this|that|the (?:question|answer|diagram))|(?:the )?next (?:one|question)|repeat (?:that|it|from|the)|(?:ask|give) me (?:the|a|another) question|q ?\d\b|question (?:\d+|one|two|three|four|five|six|seven|eight)|use case|(?:class|sequence|state|activity) diagram|model answer)\b/i;
 /** Plainly something else, even mid-session: the work going on alongside, or stepping away for a minute. */
 const NOT_TEACHING =
   /\b(?:deploy\w*|merg\w*|pull requests?|PRs?|push(?:ed)? it|analytics|search console|reddit|retell|twilio|background task|thread \d+|hold on|be right back|brb|bathroom|one (?:sec|second|minute))\b/i;
