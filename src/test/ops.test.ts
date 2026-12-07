@@ -915,6 +915,21 @@ test("a study turn puts the question and the picture on the board before a word 
   assert.ok(isTeaching(notes + "I already submitted but walk me through question four"));
   // Ordinary work, outside a session, is left alone.
   for (const s of ["deploy Kanha", "fix the login bug", "how's the Reddit outreach going?", voiceNote()]) assert.ok(!isTeaching(notes + s), s);
+  // Work talk that was taken for a lesson on 2026-12-04..06 and sent back to draw a question that didn't exist.
+  for (const s of [
+    "Another thing is that I don't know how tenants are gonna be like how tenants are gonna get set up with Retell",
+    "Well, I just don't see Merrill Farm Inn when I search it up on my thing like on the Google hotel stuff so I don't know how to feel about that",
+    "I grant GA I don't know how to do that but yeah also just take off. I'm a pool as an amenity.",
+  ])
+    assert.ok(!isTeaching(notes + s), s);
+  // "final" in a business sense doesn't start a study session (it made the next half hour of billing work "study turns").
+  const rate = "we have to find what Telnyx is charging us and add $.20 to it and that'll be our final rate that we give the tenant";
+  assert.equal(studySession(notes + rate), undefined);
+  assert.ok(!isTeaching(notes + rate));
+  for (const s of ["I'm studying for my final", "my finals are next week", "let's prep for the final exam", "quiz me before the final"])
+    assert.equal(studySession(notes + s), "start", s);
+  // Inside a session, plain confusion still asks for the board.
+  for (const s of ["I don't know how to do that", "I'm lost", "I have no idea"]) assert.ok(isTeaching(notes + s, true), s);
   assert.match(teachNote(), /first step is show/);
   assert.match(teachNote(), /word for word/);
   assert.match(sp(), /teaching him .*show first, every time/);
