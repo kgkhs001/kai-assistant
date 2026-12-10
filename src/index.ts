@@ -27,6 +27,7 @@
 //   jarvis learn           run the learning pass now
 //   jarvis cleanup [--dry-run]  clear finished task copies of the repos
 //   jarvis tidy [--dry-run] [part…]  clear out after itself: memory, transcripts, workspace, copies, logs, records, tools
+//   jarvis core            how tight memory is, what Kai and each task are holding, and how much may run right now
 //   jarvis initiative      what it's holding to follow up on, and what it has done on its own lately
 //   jarvis tools           the tools it has built for itself
 //   jarvis desk [url]      open its own browser on your screen, to sign it in to a site
@@ -166,6 +167,8 @@ async function main(): Promise<void> {
   switch (cmd) {
     case "serve":
       startServer();
+      // The native core: watches memory and Kai's processes, and says how much may run (core.ts). Optional.
+      void import("./core.js").then((m) => m.startCore());
       prewarmTts();
       console.log(`${config.name} is at http://localhost:${config.port}`);
       void startTelegram();
@@ -220,6 +223,13 @@ async function main(): Promise<void> {
     case "cleanup":
       console.log(cleanupText(await cleanupCopies({ dryRun: rest.includes("--dry-run") })));
       return;
+    case "core": {
+      // The engine's core knows what's running; without the engine, the binary can still take one look by itself.
+      const r = await fetch(`http://127.0.0.1:${config.port}/api/core`).then((x) => x.json() as Promise<{ text: string }>).catch(() => null);
+      const { coreOnce } = await import("./core.js");
+      console.log(r?.text ?? coreOnce() ?? "The core isn't built yet. With Rust installed (rustup.rs), mac/update.command builds it.");
+      return;
+    }
     case "free": {
       // Free memory from finished and crashed tasks' leftovers. The engine does it (it knows what's live).
       const dry = rest.includes("--dry-run");

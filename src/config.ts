@@ -214,6 +214,15 @@ export const config = {
     speed: Number(env("JARVIS_VOICE_SPEED", "1.05")) || 1.05,
     idleMs: num("JARVIS_TTS_IDLE_MS", 30 * 60 * 1000),
   },
+  /**
+   * The native core (core/, Rust; core.ts): watches memory and Kai's own processes, and says how much may run.
+   * JARVIS_CORE=off: never started, and Kai runs by the old rules (tasksMax at once, timers for the rest).
+   * Its own knobs are read by the core itself: KAI_CORE_QOS=auto|off|always, KAI_CORE_WARN_SLOTS, KAI_CORE_RAMP_MS.
+   */
+  core: {
+    enabled: env("JARVIS_CORE", "on").toLowerCase() !== "off",
+    bin: env("JARVIS_CORE_BIN") || path.join(HOME, "bin", "kai-core"),
+  },
   telegram: {
     token: env("TELEGRAM_BOT_TOKEN"),
     chatId: env("TELEGRAM_CHAT_ID"),

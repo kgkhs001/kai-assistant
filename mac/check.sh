@@ -12,6 +12,14 @@ cd "$(dirname "$0")/.." || exit 1
   else
     echo "SWIFT_EXIT=noswiftc"
   fi
+  echo "== core (Rust)"
+  if [ -f core/Cargo.toml ] && { command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; }; then
+    (cd core && PATH="$HOME/.cargo/bin:$PATH" cargo test --locked > ../.core-test.log 2>&1)
+    echo "CORE_EXIT=$?"
+    grep -E "^test result|FAILED|panicked|^error" .core-test.log | head -20
+  else
+    echo "CORE_EXIT=nocargo"
+  fi
   echo "== tests"
   npm test 2>&1 | grep -E "^(# |ℹ |not ok|  ---|    (error|expected|actual))|✖|reply nobody asked|never stamps|replies are given whole" | head -60
   echo "TEST_EXIT=${PIPESTATUS[0]}"

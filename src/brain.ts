@@ -106,6 +106,15 @@ export function engineEnv(extra: Record<string, string>): Record<string, string 
   return { ...env, ...extra };
 }
 
+/**
+ * A background task's Claude process is started with its task number in the environment, and everything it starts
+ * (shells, builds, test runners, dev servers) inherits it. That's how the core (core.ts) knows which processes are
+ * which task's, what each task is holding, and what a finished task left running.
+ */
+function taskTag(o: { background?: boolean; taskId?: number }): Record<string, string> {
+  return o.background && o.taskId !== undefined ? { KAI_TASK: String(o.taskId) } : {};
+}
+
 // ---------------------------------------------------------------- prompts
 
 function now(): string {
@@ -1137,6 +1146,7 @@ function buildOptions(o: {
     env: engineEnv({
       CLAUDE_CODE_AUTO_MODE_SERVER: auto ? "1" : "0",
       DISABLE_ERROR_REPORTING: "1",
+      ...taskTag(o),
     }),
     stderr: (data) => log("sdk:", data.trim().slice(0, 500)),
   };
@@ -1158,6 +1168,7 @@ function buildOptions(o: {
       CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_ERROR_REPORTING: "1",
+      ...taskTag(o),
     });
   }
   if (local) {

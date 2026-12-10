@@ -46,9 +46,33 @@ export async function ollamaModels(): Promise<string[]> {
  */
 const EMBED_CTX = 512;
 
+let lastEmbedAt = 0;
+
 export async function embed(texts: string[], model = config.ollama.embedModel, timeoutMs = 120_000): Promise<number[][]> {
+  lastEmbedAt = Date.now();
   const data = await post<{ embeddings: number[][] }>("/api/embed", { model, input: texts, keep_alive: config.ollama.embedKeep, options: { num_ctx: EMBED_CTX } }, timeoutMs);
   return data.embeddings;
+}
+
+/**
+ * Memory has run out (core.ts): let the embedding model go now instead of when its keep-alive runs out (about 1 GB
+ * on his Mac). Only when it's actually loaded and hasn't been used in the last little while. The next ask loads it
+ * again (about two seconds, and recall goes by words alone for that one ask if it takes longer).
+ */
+export async function unloadEmbed(minIdleMs = 30_000, model = config.ollama.embedModel): Promise<boolean> {
+  if (Date.now() - lastEmbedAt < minIdleMs) return false;
+  try {
+    const res = await fetch(base() + "/api/ps", { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { models?: { name?: string; model?: string }[] };
+    const names = (data.models ?? []).flatMap((m) => [m.name, m.model]).filter(Boolean) as string[];
+    if (!names.some((n) => n === model || n === `${model}:latest` || n.split(":")[0] === model)) return false;
+    // keep_alive 0 on a request is how Ollama is told to unload: one tiny embedding, and the model goes with it.
+    await post("/api/embed", { model, input: ["."], keep_alive: 0, options: { num_ctx: EMBED_CTX } }, 8000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let lastStart = 0;

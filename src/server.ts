@@ -15,6 +15,7 @@ import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
 import { noteSpoken, pauseWalkForHim, steerWalk, walkState, type WalkAction } from "./walk.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
+import { coreSnapshot, coreStatus, coreText } from "./core.js";
 import { ensureCompanies } from "./companies.js";
 import { dashboard } from "./dashboard.js";
 import { runMonitors } from "./monitors.js";
@@ -213,6 +214,7 @@ export async function status() {
     permissionModeInEffect: permissionModeInEffect() || null,
     pending: pendingApprovals().length,
     tasks: taskCounts(),
+    core: coreStatus(),
     devices: devices().map((d) => ({
       name: d.name,
       description: d.description ?? "",
@@ -270,6 +272,13 @@ export function startServer(port = config.port): http.Server {
         const { reap, reapText } = await import("./reaper.js");
         const r = await reap({ dryRun: req.method === "GET" || url.searchParams.get("dry") === "1", tight: true });
         return json(res, 200, { ...r, text: reapText(r) });
+      }
+      // The native core's picture: memory, what Kai and each task hold, how much may run (core.ts, `kai core`).
+      if (req.method === "GET" && p === "/api/core") {
+        const snap = await coreSnapshot();
+        if (!snap) return json(res, 200, { ...coreStatus(), text: `The core isn't running (${String(coreStatus().why ?? "starting")}), so the old rules apply: up to ${config.tasksMax} background tasks at once.` });
+        const titles = new Map(allTasks().map((t) => [t.id, t.title] as [number, string]));
+        return json(res, 200, { running: true, ...snap, text: coreText(snap, { max: config.tasksMax, titles }) });
       }
       if (req.method === "GET" && p === "/api/hud/now") return json(res, 200, await hudNow());
       // Research as it happens, for the HUD on Kai's desktop: each running task's searches, pages read and steps.

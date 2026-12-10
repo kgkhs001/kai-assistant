@@ -43,7 +43,7 @@ export type ReapCtx = {
 };
 
 /** Never stopped, whatever else is true. */
-const KEEP = /dist\/index\.js|Kai\.app\/|JarvisVoice|jarvis-calendar|self-update\.sh|install\.sh|update\.command|check\.sh|typecheck\.command|Install Kai|\bollama\b|launchd/;
+const KEEP = /dist\/index\.js|kai-core|Kai\.app\/|JarvisVoice|jarvis-calendar|self-update\.sh|install\.sh|update\.command|check\.sh|typecheck\.command|Install Kai|\bollama\b|launchd/;
 
 const under = (p: string | undefined, dir: string) => Boolean(p) && (p === dir || p!.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
 const noTty = (t: string) => !t || t === "??" || t === "?";

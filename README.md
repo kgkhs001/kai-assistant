@@ -4,6 +4,19 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+### What changed on Dec 9, 2026
+
+A native core, in Rust (`core/`, `src/core.ts`, `kai core`). The first piece of Kai that isn't TypeScript, and the one place it pays: watching the machine.
+
+- **Kai no longer uses the Mac up.** It used to start up to four background tasks at once however full memory was. A small program (`kai-core`, under 1 MB, built by `mac/install.sh` when Rust is installed) now runs beside the engine, reads memory pressure straight from macOS (the same signal as Activity Monitor's graph, plus swap and how fast it's growing), and says how many may run: four when there's room, two while memory is tight and you're at the Mac (three when you're away), one when it has run out. Tasks start one at a time with a pause between, so the next reading shows what the last one costs. Something you asked for always gets a slot; Kai's own chores (routines, self-repair) wait for a better moment while it's tight.
+- **It knows whose process is whose.** Every background task's Claude process is started with `KAI_TASK=<number>`, and everything it starts inherits that. So `kai core` shows what each task is holding, and what a finished task left running, even after its parent died.
+- **It gives memory back, speed first.** While memory is tight, the voice model is let go after five quiet minutes (it used to hold about 900 MB for half an hour). When memory runs out: the voice model after 45 seconds, the embedding model (about 1 GB), and finished tasks' leftovers, at once. Both models load again by themselves. Nothing that would slow the next answer is dropped while there's still room.
+- **It steps aside.** While you're at the Mac and the processor is saturated (or memory has run out), task processes run at background priority: the efficiency cores, behind everything you're doing. When it eases or you step away, they get their priority back.
+- **It can't get in the way.** If the binary isn't built, `JARVIS_CORE=off` is set, or it keeps failing, the engine runs by the old rules. It exits when the engine does.
+- `kai core` shows memory, the level and why, how much may run, what Kai and each task hold, and the biggest processes. Also in `/api/status` (`core`) and `/api/core`.
+- Switches in `~/.jarvis/jarvis.env`: `JARVIS_CORE=off`, `KAI_CORE_QOS=auto|off|always`, `KAI_CORE_WARN_SLOTS=2`, `KAI_CORE_WARN_SLOTS_AWAY=3`, `KAI_CORE_RAMP_MS=10000`, `KAI_CORE_WARN_PCT=88`.
+- Tests: `cargo test` in `core/` (the rules, with made-up readings, and the real process table), and `src/test/core.test.ts` (the engine's side, and the real binary driving the real task runner when it's built).
+
 ### What changed on Nov 22, 2026
 
 Memory that comes to mind instead of being looked up (`src/recall.ts`, `src/filing.ts`, `src/mind.ts`, `kai mind`).
@@ -61,6 +74,7 @@ kai heal                  self-repairs (kai heal apply <id> ships a waiting one)
 kai learn                 run the learning pass now
 kai cleanup [--dry-run]   clear finished task copies
 kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, leftover dev servers, logs)
+kai core                  how tight memory is, how much may run, and what Kai and each task are holding
 kai initiative            what it's holding to follow up on, and what it did on its own
 kai tools                 the tools it has built for itself
 kai mind [something]      how memory stands, or what would come to mind for something you'd say
@@ -243,6 +257,9 @@ src/brain.ts        Claude Agent SDK: one live session per surface, auto mode, a
 src/permissions.ts  what runs freely, what's refused (rm -rf, sudo, curl|sh…), "always" rules, speakable summaries
 src/tools.ts        Kairo's tools (an in-process MCP server): memory, Mac control, local models, Canvas
 src/control.ts      client for the hands server inside the app (127.0.0.1:4142, secret token)
+src/core.ts         the engine's side of the native core: how much may run, giving memory back, `kai core`
+core/               the native core itself (Rust): policy.rs (the rules), tree.rs (whose process is whose),
+                    sample.rs (reading the machine), qos.rs (background priority), main.rs (the JSON-lines protocol)
 src/devices.ts      external devices from devices.json (MCP servers) + the physical-action safety gate
 src/personal.ts     ME.md / WORK.md / projects.json templates, the personal part of the system prompt, speech vocabulary
 src/projects.ts     his repos: scan, git status, open, dev servers, tests, deploys (in Terminal), Claude Code hand-off

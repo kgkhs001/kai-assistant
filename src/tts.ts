@@ -33,6 +33,8 @@ type Pending = { resolve: (p: string) => void; reject: (e: Error) => void; timer
 let proc: ChildProcessWithoutNullStreams | null = null;
 let ready: Promise<void> | null = null;
 let idleTimer: NodeJS.Timeout | null = null;
+/** When the worker was last started or asked for a sentence. */
+let lastUsedAt = 0;
 const pending = new Map<string, Pending>();
 
 export function ttsInstalled(): boolean {
@@ -56,7 +58,18 @@ function stop(reason: string): void {
   }
 }
 
+/**
+ * Memory is tight (core.ts): give the voice model's memory back now, unless it's in the middle of something or was
+ * used in the last little while (a reply may be on its way). It loads again by itself for the next sentence.
+ */
+export function shedTts(minIdleMs = 45_000): boolean {
+  if (!proc || pending.size > 0 || Date.now() - lastUsedAt < minIdleMs) return false;
+  stop("memory is tight");
+  return true;
+}
+
 function touch(): void {
+  lastUsedAt = Date.now();
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => stop("idle"), config.tts.idleMs);
 }
@@ -69,6 +82,7 @@ function start(): Promise<void> {
       stdio: ["pipe", "pipe", "pipe"],
     });
     proc = p;
+    lastUsedAt = Date.now();
     const startTimer = setTimeout(() => reject(new Error("voice worker took too long to start")), 60_000);
     p.stderr.on("data", (d: Buffer) => {
       const s = d.toString().trim();

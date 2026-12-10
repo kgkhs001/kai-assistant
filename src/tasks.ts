@@ -23,6 +23,7 @@ import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResul
 import { recallFor, recallText } from "./recall.js";
 import { companyEnv, companyOfProject, type Company } from "./companies.js";
 import { config, log, paths } from "./config.js";
+import { coreAdmit, coreTasks, onCoreChange, room } from "./core.js";
 import { notify } from "./mac.js";
 import { detail as toolDetail, summarize } from "./permissions.js";
 import { majorChange, type DiffStat } from "./policy.js";
@@ -400,23 +401,58 @@ export async function startTask(input: StartInput): Promise<Task> {
   return task;
 }
 
-/** Start queued tasks while there's room. */
+/** When a task was last started: the core asks for a pause between starts while it's governing (core.ts). */
+let lastStartAt = 0;
+let pumpTimer: NodeJS.Timeout | null = null;
+
+/**
+ * Start queued tasks while there's room. How much room is the core's call when it's running (core.ts): fewer at once
+ * when memory is tight, one start at a time with a pause between, and Kai's own work held back for a better moment.
+ * Without the core it's config.tasksMax at once, as before.
+ */
 function pump(): void {
   const s = load();
-  const busy = s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
-  let free = config.tasksMax - busy.length;
+  const live = () => s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
+  const busy = live();
+  const admit = coreAdmit();
+  const gov = room({ max: config.tasksMax, busy: busy.length, admit, sinceStartMs: Date.now() - lastStartAt });
+  let free = gov.free;
   // What he asked for goes first. Kai's own work takes one slot at a time, and only with nothing of his waiting.
   const ready = (t: Task) => !t.after || !s.tasks.some((x) => x.id === t.after && ACTIVE.includes(x.status));
   const queued = [...s.tasks].reverse().filter((t) => t.status === "queued" && ready(t));
+  let started = 0;
   for (const t of queued.filter((x) => !x.origin)) {
-    if (free <= 0) return;
+    if (free <= 0) break;
     free--;
+    started++;
+    lastStartAt = Date.now();
     void execute(t);
   }
   const autoBusy = busy.filter((t) => t.origin).length;
   const nextAuto = queued.find((x) => x.origin);
-  if (free > 0 && autoBusy === 0 && nextAuto) void execute(nextAuto);
+  if (free > 0 && autoBusy === 0 && nextAuto && gov.auto) {
+    started++;
+    lastStartAt = Date.now();
+    void execute(nextAuto);
+  }
+  // The core counts each task's processes to it, and knows anything else carrying a task's number is left over.
+  coreTasks(live().map((t) => t.id));
+  // More is waiting and only the pause between starts is in the way: look again when it's over. (Held back by the
+  // cap instead, the next thing to happen is a task ending or the core's word changing, and both come back here.)
+  if (pumpTimer) clearTimeout(pumpTimer);
+  pumpTimer = null;
+  const left = queued.length - started;
+  const wait = admit && left > 0 ? (started ? admit.rampMs : gov.waitMs) : 0;
+  if (wait > 0) {
+    pumpTimer = setTimeout(pump, wait + 50);
+    pumpTimer.unref();
+  }
 }
+
+// The core's word on what may run changed (memory eased, he stepped away, or the core went quiet): start what was waiting.
+onCoreChange(() => {
+  if (store?.tasks.some((t) => t.status === "queued")) pump();
+});
 
 const taskEndListeners: ((t: Task) => void)[] = [];
 /** Called when a task finishes or fails. */

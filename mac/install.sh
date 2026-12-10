@@ -62,6 +62,32 @@ fi
 bold "Building the engine"
 "$NPM" run build --silent 2>&1 | tee -a "$JHOME/logs/npm-install.log"
 
+# ---------- 2b. The native core (Rust) ----------
+# A small program the engine keeps beside it: it watches memory and Kai's own processes and says how much may run
+# (src/core.ts, core/). Never fatal: without it the engine runs by the old rules. Rebuilt only when its source changes.
+if [ -f core/Cargo.toml ]; then
+  CARGO="$(command -v cargo || true)"
+  if [ -z "$CARGO" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then CARGO="$HOME/.cargo/bin/cargo"; fi
+  CORE_HASH="$( (cat core/Cargo.toml core/Cargo.lock core/src/*.rs 2>/dev/null || true) | shasum -a 256 | cut -c1-16)"
+  if [ -x "$JHOME/bin/kai-core" ] && [ "$(cat "$JHOME/bin/.kai-core.hash" 2>/dev/null)" = "$CORE_HASH" ]; then
+    note "The native core is up to date."
+  elif [ -n "$CARGO" ]; then
+    bold "Building the native core (Rust; the first build takes about half a minute)"
+    if (cd core && PATH="$(dirname "$CARGO"):$PATH" "$CARGO" build --release --locked) > "$JHOME/logs/core-build.log" 2>&1; then
+      mkdir -p "$JHOME/bin"
+      # A fresh file, then moved into place: the engine may be running the old one right now.
+      cp core/target/release/kai-core "$JHOME/bin/kai-core.new" && mv -f "$JHOME/bin/kai-core.new" "$JHOME/bin/kai-core"
+      echo "$CORE_HASH" > "$JHOME/bin/.kai-core.hash"
+      note "Built $("$JHOME/bin/kai-core" --version 2>/dev/null || echo kai-core)."
+    else
+      note "The native core didn't build (see ~/.jarvis/logs/core-build.log), so Kai runs by the old rules: nothing else is affected."
+      note "If the log says the Rust toolchain is too old (it needs 1.75 or newer): rustup update stable, then run this again."
+    fi
+  else
+    note "Rust isn't installed, so the native core was skipped (the engine runs by the old rules). To add it: https://rustup.rs, then run this again."
+  fi
+fi
+
 # ---------- 3. Home folder + templates ----------
 bold "Setting up $JHOME"
 JARVIS_HOME="$JHOME" "$NODE" dist/index.js setup
