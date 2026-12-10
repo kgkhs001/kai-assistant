@@ -413,6 +413,44 @@ test("tidy-up deletes only what can be made again, trashes what might be a copy,
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test("tidy-up never sweeps a workspace folder a routine lives in, however old", async () => {
+  const { tidy, heldByRoutine } = await import("../housekeeping.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-tidy-routine-"));
+  const ws = path.join(root, "workspace");
+  const put = (p: string, body = "x") => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, body);
+  };
+  // The options routine's home: its engine, its journal, a venv it runs in. Untouched for a month (a long holiday).
+  put(path.join(ws, "trading", "run.sh"), "#!/bin/sh");
+  put(path.join(ws, "trading", "journal.jsonl"), "the only copy of his stop-honored history");
+  put(path.join(ws, "trading", ".venv", "pyvenv.cfg"), "home = /usr/bin");
+  oldTree(path.join(ws, "trading"), 40);
+  // Its name is the start of another, old scratch folder's: that one is still scratch.
+  put(path.join(ws, "trading-old", "notes.md"), "scratch");
+  oldTree(path.join(ws, "trading-old"), 40);
+  // Marked by hand to keep.
+  put(path.join(ws, "kept", ".keep"), "");
+  put(path.join(ws, "kept", "deck.md"), "keep me");
+  oldTree(path.join(ws, "kept"), 40);
+  const skillBody = "1. Run: `~/.jarvis/workspace/trading/run.sh morning`. Journal: journal.jsonl there.";
+  const opts = { home: path.join(root, "home"), workspace: ws, archiveDir: path.join(root, "archive"), trashDir: path.join(root, "Trash"), busyDirs: [], routineText: skillBody, only: ["workspace"] };
+
+  const r = await tidy(opts);
+  assert.ok(r.parts.every((p) => !p.error), JSON.stringify(r.parts));
+  assert.equal(fs.readFileSync(path.join(ws, "trading", "journal.jsonl"), "utf8"), "the only copy of his stop-honored history");
+  assert.ok(fs.existsSync(path.join(ws, "trading", ".venv", "pyvenv.cfg")), "not even its dependencies are stripped");
+  assert.ok(fs.existsSync(path.join(ws, "kept", "deck.md")));
+  assert.ok(!fs.existsSync(path.join(ws, "trading-old")), "a folder no routine names is still put away");
+
+  assert.equal(heldByRoutine(ws, "trading", "Code lives in ~/.jarvis/workspace/trading."), true);
+  assert.equal(heldByRoutine(ws, "trading", '"/Users/k/.jarvis/workspace/trading"'), true);
+  assert.equal(heldByRoutine(ws, "trading", "~/.jarvis/workspace/trading-old/x"), false);
+  assert.equal(heldByRoutine(ws, "trading", "~/.jarvis/workspace/trading.bak"), false);
+  assert.equal(heldByRoutine(ws, "trading", ""), false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 // ---------------------------------------------------------------- how it talks, and its own browser
 
 test("talking with him is told apart from an order, and an order is never mistaken for small talk", async () => {
