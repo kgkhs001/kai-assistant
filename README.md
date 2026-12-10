@@ -17,6 +17,23 @@ A native core, in Rust (`core/`, `src/core.ts`, `kai core`). The first piece of 
 - Switches in `~/.jarvis/jarvis.env`: `JARVIS_CORE=off`, `KAI_CORE_QOS=auto|off|always`, `KAI_CORE_WARN_SLOTS=2`, `KAI_CORE_WARN_SLOTS_AWAY=3`, `KAI_CORE_RAMP_MS=10000`, `KAI_CORE_WARN_PCT=88`.
 - Tests: `cargo test` in `core/` (the rules, with made-up readings, and the real process table), and `src/test/core.test.ts` (the engine's side, and the real binary driving the real task runner when it's built).
 
+### What changed on Dec 9, 2026, second pass: memory's embedding model, and a review of the first pass
+
+Memory's vectors now come from the native core (`core/src/embed.rs`, `src/embedder.ts`, `src/vectors.ts`), not from Ollama.
+
+- **Recall no longer costs a gigabyte.** The model that turns a note or something you said into a vector was `qwen3-embedding:0.6b` in Ollama: about 1 GB while loaded, two seconds to load when it had been let go. It's now `all-MiniLM-L6-v2` (Apache-2.0, 91 MB on disk), read by `kai-core` straight from its file: the core holds about 7 MB of its own, and the model's pages belong to the file, so macOS takes them back whenever it wants and nothing has to be unloaded. Measured on this Mac's processor: 8 ms for something you said (it was about 40 ms warm), 19 ms for an ordinary note, and no cold start. The forward pass is written out in Rust (no ML framework): the same numbers as the reference implementation (ONNX Runtime) to six decimals, and the same tokens as the reference tokenizer on 72,000 tokens of notes, asks and deliberately awkward text.
+- **It was measured before it was trusted.** Nine small models were ranked against the old one on a hundred made-up assistant notes and 128 things you might say, and the best five were run through the real recall. The old model found the right note for 99 of 106 asks; this one for 97, firing on fewer wrong notes (52 against 67) and less often on asks about nothing you've noted (5 of 22 against 7). It also folds a restated fact into the old note a little more reliably (25 of 30 against 21), and neither folded two different facts in the same words. Once what all notes have in common is taken out, the two models put pairs of notes at the same similarities to within 0.03, so every line `recall.ts` draws is read unchanged. (A fitted calibration was built and thrown away: it made things worse.)
+- **Memory moves itself over.** When the engine starts and finds the core's model installed, it embeds every note again (about a second per fifty notes), sets the two models side by side on your own notes, writes what it found to the log (does each note keep its neighbours, and do the closest pairs sit at the same similarities), and rewrites the file in one go. The file as it was goes to `~/.jarvis/archive/jarvis.memory.before-switch.<time>.jsonl`. A model that doesn't see your notes the way the last one did (fewer than one neighbour in five kept) is not switched to. Which model the notes are embedded with is on record in `jarvis.memory.jsonl.meta.json`, and nothing from one model is ever compared with another's. `JARVIS_EMBED=ollama` in `~/.jarvis/jarvis.env` goes back the same way.
+- **Ollama is started when something needs it** (reading a receipt, the small local model), not kept up for memory.
+- **Found in the review of the first pass, and fixed:**
+  - The installer said "Rust isn't installed" on this Mac, which has it, so the core had never been built and Kai was still running by the old rules. It only looked on `PATH` and in `~/.cargo/bin`. `mac/find-cargo.sh` now also looks in Homebrew and in rustup's own toolchains, and checks that what it finds runs. The install report (`.install-report`) now says which cargo was used, what `kai-core once` sees, and how the memory move went.
+  - A core that was running but had stopped answering was ignored after 45 seconds, as intended, but nothing told the task runner, so a queued task could sit until something else happened. It's now told once, and a core that's quiet for two minutes is restarted.
+  - The core said task processes had been "moved behind his work (0)" when there was nothing to move yet, and could fail to say they'd been put back. It now says so whenever the decision changes.
+  - Ten of the recall tests had never been finishing (a timer that didn't keep the test alive while it waited); they run now, and pass.
+- `kai mind` and `kai status` show which model memory is using. Switches: `JARVIS_EMBED=ollama|core` (unset: the core's when it's installed), `JARVIS_EMBED_DIR`.
+- Tests: `cargo test` in `core/` now also checks the tokenizer and the forward pass against a tiny model whose answers were worked out by a separate implementation (`core/tests/fixtures/`), and `src/test/embed.test.ts` covers the move between models (a note saved or forgotten meanwhile, a model that fails part-way, one that reads noise, a move cut off half-way) and the real core embedding for the engine.
+- Not yet seen running on macOS itself: the core was built and tested on this Mac's processor under Linux (the same Rust, the same vectors), and type-checked for macOS. The first `mac/update.command` builds it natively; `.install-report` and the log say how it went.
+
 ### What changed on Nov 22, 2026
 
 Memory that comes to mind instead of being looked up (`src/recall.ts`, `src/filing.ts`, `src/mind.ts`, `kai mind`).
@@ -257,9 +274,12 @@ src/brain.ts        Claude Agent SDK: one live session per surface, auto mode, a
 src/permissions.ts  what runs freely, what's refused (rm -rf, sudo, curl|sh…), "always" rules, speakable summaries
 src/tools.ts        Kairo's tools (an in-process MCP server): memory, Mac control, local models, Canvas
 src/control.ts      client for the hands server inside the app (127.0.0.1:4142, secret token)
-src/core.ts         the engine's side of the native core: how much may run, giving memory back, `kai core`
+src/core.ts         the engine's side of the native core: how much may run, giving memory back, text to vectors, `kai core`
 core/               the native core itself (Rust): policy.rs (the rules), tree.rs (whose process is whose),
-                    sample.rs (reading the machine), qos.rs (background priority), main.rs (the JSON-lines protocol)
+                    sample.rs (reading the machine), qos.rs (background priority), embed.rs (the embedding model:
+                    tokenizer and forward pass), main.rs (the JSON-lines protocol)
+src/embedder.ts     which model makes memory's vectors (the core's, or Ollama's)
+src/vectors.ts      how notes' vectors are compared, and two models set side by side on the same notes
 src/devices.ts      external devices from devices.json (MCP servers) + the physical-action safety gate
 src/personal.ts     ME.md / WORK.md / projects.json templates, the personal part of the system prompt, speech vocabulary
 src/projects.ts     his repos: scan, git status, open, dev servers, tests, deploys (in Terminal), Claude Code hand-off
@@ -267,7 +287,7 @@ src/lifeTools.ts    the tools for his world (projects, work list, jobs, fitness,
 src/worklist.ts · jobs.ts · fitness.ts · study.ts   the small local stores behind them
 src/routines.ts     morning brief, evening wrap-up, weekly review (launchd)
 src/devices/sim-arm.ts   the simulated arm (a stdio MCP server, like a real arm driver); ui/arm.html draws it
-src/memory.ts       JSONL memory + local embeddings (Ollama qwen3-embedding), keyword fallback
+src/memory.ts       JSONL memory + local embeddings (which model they're from, and the move between models), keyword fallback
 src/mac.ts          Calendar/Reminders (EventKit helper or AppleScript), Notes, notify, say, clipboard, screenshot
 src/ocr.ts          glm-ocr for receipts/invoices/PDFs, qwen3.5 2B for private text
 src/canvas.ts       Canvas REST (read-only)

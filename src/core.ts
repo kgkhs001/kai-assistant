@@ -12,11 +12,15 @@
 //   - and, by itself, it moves task processes behind his work (background priority) while he's at the Mac and the
 //     processor is saturated or memory has run out, and puts them back when it eases or he steps away.
 //
+// It also turns text into vectors for memory (core/src/embed.rs): a small model read straight from its file, in place
+// of the 1 GB one Ollama kept loaded. coreEmbed() below; embedder.ts decides when it's the one in use.
+//
 // Without the binary (not built yet, JARVIS_CORE=off, or it keeps failing) nothing here does anything and Kai runs
-// exactly as it did before: tasksMax at once, timers for everything else.
+// exactly as it did before: tasksMax at once, timers for everything else, Ollama for the vectors.
 
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 import { config, log, paths } from "./config.js";
 
@@ -93,7 +97,12 @@ let gaveUp = false;
 let restartTimer: NodeJS.Timeout | null = null;
 let liveTasks: number[] = [];
 let sentTasks = "";
-const waiting = new Map<string, (t: CoreTick | null) => void>();
+/** Answers being waited for, by request id. Null: the core went away before it answered. */
+const waiting = new Map<string, (msg: Record<string, unknown> | null) => void>();
+/** What the running core said about its embedding model when it started. */
+let embedUp: { id: string; dims: number } | null = null;
+let quietTimer: NodeJS.Timeout | null = null;
+let quietTold = false;
 const listeners: (() => void)[] = [];
 
 /** Where the binary is, if it's been built. */
@@ -149,14 +158,18 @@ function handle(line: string): void {
   if (typeof msg.re === "string") {
     const done = waiting.get(msg.re);
     waiting.delete(msg.re);
-    done?.((msg.snapshot as CoreTick | undefined) ?? null);
+    done?.(msg);
     return;
   }
   switch (msg.ev) {
     case "ready":
       version = String(msg.version ?? "");
       fails = 0;
-      log("core: ready", `v${version}`, `pid ${String(msg.pid ?? "")}`);
+      {
+        const e = msg.embed as { ready?: boolean; id?: string; dims?: number; why?: string } | undefined;
+        embedUp = e?.ready && e.id ? { id: e.id, dims: Number(e.dims) || 0 } : null;
+        log("core: ready", `v${version}`, `pid ${String(msg.pid ?? "")}`, embedUp ? `embedding with ${embedUp.id}` : `no embedding model (${String(e?.why ?? "an older core")})`);
+      }
       sentTasks = liveTasks.join(",");
       send({ op: "state", enginePid: process.pid, tasksMax: config.tasksMax, tasks: liveTasks.map((id) => ({ id })) });
       return;
@@ -167,6 +180,7 @@ function handle(line: string): void {
       const wasFresh = Boolean(coreAdmit());
       latest = t;
       latestAt = Date.now();
+      quietTold = false;
       if (!wasFresh || !before || before.admit.cap !== t.admit.cap || before.admit.auto !== t.admit.auto || before.level !== t.level) for (const fn of listeners) safely(fn);
       if (t.level !== "normal") void shed(t);
       return;
@@ -196,7 +210,7 @@ function launch(): void {
   if (!bin || proc || !wanted) return;
   let p: ChildProcessWithoutNullStreams;
   try {
-    p = spawn(bin, ["serve"], { stdio: ["pipe", "pipe", "pipe"], cwd: paths.home, env: process.env });
+    p = spawn(bin, ["serve"], { stdio: ["pipe", "pipe", "pipe"], cwd: paths.home, env: { ...process.env, KAI_EMBED_DIR: config.core.embedDir } });
   } catch (e) {
     log("core: couldn't start", e instanceof Error ? e.message : String(e));
     return;
@@ -215,6 +229,7 @@ function launch(): void {
     if (proc !== p && proc !== null) return;
     proc = null;
     latest = null;
+    embedUp = null;
     sentTasks = "";
     for (const [id, done] of waiting) {
       waiting.delete(id);
@@ -247,7 +262,30 @@ export function startCore(): boolean {
     return false;
   }
   launch();
+  if (!quietTimer) {
+    quietTimer = setInterval(watchQuiet, 15_000);
+    quietTimer.unref();
+  }
   return Boolean(proc);
+}
+
+/**
+ * The core is running but has stopped saying anything. Its last word is already ignored after STALE_MS (coreAdmit);
+ * this is what tells the task runner so, once, so nothing sits waiting on a reading that isn't coming. Quiet for two
+ * minutes: it's stopped and started again (the exit handler does the starting).
+ */
+function watchQuiet(now = Date.now()): void {
+  if (!proc || !latest) return;
+  const quiet = now - latestAt;
+  if (quiet >= STALE_MS && !quietTold) {
+    quietTold = true;
+    log("core: has gone quiet, so the old rules apply until it answers again");
+    for (const fn of listeners) safely(fn);
+  }
+  if (quiet >= 120_000) {
+    log("core: quiet for two minutes, restarting it");
+    proc.kill("SIGKILL");
+  }
 }
 
 /** Stop it (tests, shutdown). It also stops by itself when the engine exits. */
@@ -255,9 +293,16 @@ export function stopCore(): void {
   wanted = false;
   if (restartTimer) clearTimeout(restartTimer);
   restartTimer = null;
+  if (quietTimer) clearInterval(quietTimer);
+  quietTimer = null;
   const p = proc;
   proc = null;
   latest = null;
+  embedUp = null;
+  for (const [id, done] of waiting) {
+    waiting.delete(id);
+    done(null);
+  }
   if (!p) return;
   try {
     p.stdin.end(JSON.stringify({ op: "bye" }) + "\n");
@@ -279,12 +324,104 @@ export function coreSnapshot(timeoutMs = 2500): Promise<CoreTick | null> {
       resolve(null);
     }, timeoutMs);
     timer.unref();
-    waiting.set(id, (t) => {
+    waiting.set(id, (msg) => {
       clearTimeout(timer);
-      resolve(t);
+      resolve((msg?.snapshot as CoreTick | undefined) ?? null);
     });
     send({ op: "snapshot", id });
   });
+}
+
+// ---------------------------------------------------------------- text to vectors
+
+export type CoreEmbedInfo = { id: string; dir: string };
+let infoAt = 0;
+let info: CoreEmbedInfo | null = null;
+
+/**
+ * The embedding model the core has, if it has one: the binary is built and the model's folder holds its manifest and
+ * weights (mac/install.sh puts them there). Looked at again every half minute, so a model that arrives is noticed.
+ */
+export function coreEmbedInfo(now = Date.now()): CoreEmbedInfo | null {
+  if (now - infoAt < 30_000) return info;
+  infoAt = now;
+  info = null;
+  if (!coreBinary()) return null;
+  try {
+    const dir = config.core.embedDir;
+    const m = JSON.parse(fs.readFileSync(path.join(dir, "kai-embed.json"), "utf8")) as { id?: unknown };
+    if (typeof m.id === "string" && m.id && fs.existsSync(path.join(dir, "model.safetensors")) && fs.existsSync(path.join(dir, "tokenizer.json"))) info = { id: m.id, dir };
+  } catch {
+    /* no model there */
+  }
+  return info;
+}
+
+/** Tests: forget what was found (the folder has just been filled or emptied). */
+export function coreEmbedForget(): void {
+  infoAt = 0;
+}
+
+function embedOnce(bin: string, texts: string[], kind: "ask" | "note", timeoutMs: number): Promise<number[][]> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(bin, ["embed"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, KAI_EMBED_DIR: config.core.embedDir } });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+    p.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    p.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    p.stdin.on("error", () => {});
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(err.trim().slice(0, 300) || `kai-core embed exited with ${code ?? "a signal"}`));
+      try {
+        resolve((JSON.parse(out) as { vectors: number[][] }).vectors);
+      } catch {
+        reject(new Error("kai-core embed: unreadable answer"));
+      }
+    });
+    p.stdin.end(JSON.stringify({ kind, texts }));
+  });
+}
+
+/**
+ * Text to vectors, by the core's model. Through the running core when the engine has one (a few milliseconds a text:
+ * the model is already open), otherwise by running the binary once (the command line; about 30 ms more). Throws when
+ * there's no core, no model, or no answer in time: the caller falls back to matching on words.
+ */
+export async function coreEmbed(texts: string[], kind: "ask" | "note" = "note", timeoutMs = 30_000): Promise<number[][]> {
+  if (!texts.length) return [];
+  const bin = coreBinary();
+  if (!bin) throw new Error("the core isn't built");
+  const out: number[][] = [];
+  // In small batches: one request is answered whole, and an ask shouldn't wait behind a hundred notes.
+  for (let i = 0; i < texts.length; i += 32) {
+    const batch = texts.slice(i, i + 32);
+    if (!proc || !embedUp) {
+      out.push(...(await embedOnce(bin, batch, kind, timeoutMs)));
+      continue;
+    }
+    const id = `e${Math.random().toString(36).slice(2, 10)}`;
+    const msg = await new Promise<Record<string, unknown> | null>((resolve) => {
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        resolve(null);
+      }, timeoutMs);
+      waiting.set(id, (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      });
+      send({ op: "embed", id, kind, texts: batch });
+    });
+    const vectors = (msg?.embed as { vectors?: number[][] } | undefined)?.vectors;
+    if (!vectors || vectors.length !== batch.length) throw new Error(typeof msg?.error === "string" ? msg.error : "the core didn't answer");
+    out.push(...vectors);
+  }
+  return out;
 }
 
 /** One look without the engine (the engine isn't running, or the caller is the CLI): the binary's own report. */
@@ -305,6 +442,7 @@ export function coreStatus(): Record<string, unknown> {
   return {
     running: true,
     version,
+    embed: embedUp?.id ?? null,
     level: t.level,
     why: t.why,
     memPct: t.mem.usedPct,
@@ -331,8 +469,10 @@ let shedding = false;
  *   - tight (most of the day on an 8 GB Mac): only the voice model, and only once it has been quiet for five minutes
  *     (it otherwise sits on about 900 MB for half an hour after the last thing Kai said). Nothing that would slow
  *     the next answer: the embedding model stays loaded for recall.
- *   - out of memory: the voice model after 45 seconds of quiet, the embedding model (about 1 GB) after 30, and what
- *     finished tasks left behind, now. Both models load again by themselves the next time they're needed.
+ *   - out of memory: the voice model after 45 seconds of quiet, Ollama's embedding model (about 1 GB) after 30 if
+ *     it's the one in use and loaded (the core's own model has nothing to give back: it's read from its file as
+ *     needed, and the system drops those pages by itself), and what finished tasks left behind, now. Both models
+ *     load again by themselves the next time they're needed.
  */
 async function shed(t: CoreTick): Promise<void> {
   const now = Date.now();

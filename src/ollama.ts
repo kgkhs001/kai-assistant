@@ -117,6 +117,8 @@ export async function chat(opts: {
   maxTokens?: number;
   think?: boolean;
 }): Promise<string> {
+  // Nothing else keeps the server up any more once memory's vectors come from the native core: start it when asked.
+  await ensureOllama();
   const data = await post<{ message: { content: string } }>("/api/chat", {
     model: opts.model,
     messages: opts.messages,

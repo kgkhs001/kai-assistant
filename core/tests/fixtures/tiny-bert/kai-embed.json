@@ -1,0 +1,7 @@
+{
+ "id": "tiny-bert",
+ "pooling": "mean",
+ "askPrefix": "query: ",
+ "notePrefix": "",
+ "maxTokens": 32
+}

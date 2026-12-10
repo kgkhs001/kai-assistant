@@ -750,7 +750,11 @@ async function status(): Promise<void> {
   }
   if (config.brain === "local") line(has(config.localBrainModel), `local brain ${config.localBrainModel}`, has(config.localBrainModel) ? "" : `ollama create ${config.localBrainModel} -f mac/Modelfile.local`);
   line(Boolean(version), "Ollama", version ? `v${version}` : "not running");
-  for (const m of [config.ollama.embedModel, config.ollama.ocrModel, config.ollama.localModel]) {
+  // Memory's vectors come from the native core's own small model when it's installed; Ollama's is only needed otherwise.
+  const { activeEmbedder } = await import("./embedder.js");
+  const embedder = activeEmbedder();
+  if (embedder.where === "core") line(true, `memory's embedding model ${embedder.id.replace(/^core:/, "")}`, "read by the native core; nothing stays loaded");
+  for (const m of [...(embedder.where === "ollama" ? [config.ollama.embedModel] : []), config.ollama.ocrModel, config.ollama.localModel]) {
     line(has(m), `model ${m}`, has(m) ? "" : `ollama pull ${m}`);
   }
   line(ttsEnabled(), "Voice", ttsInstalled() ? (config.tts.engine === "kokoro" ? `${config.tts.voice} (Kokoro, on this Mac)` : "macOS system voice (jarvis voice bm_george for the natural one)") : "macOS system voice — re-run mac/install.sh for the natural voice");

@@ -19,6 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config, log, paths } from "./config.js";
+import { centered, commonDims, dot, unit } from "./vectors.js";
 import { memory, type MemoryItem, type MemoryStore } from "./memory.js";
 
 // ---------------------------------------------------------------- words
@@ -64,45 +65,17 @@ type Index = {
 
 const indexes = new WeakMap<MemoryStore, Index>();
 
-function unit(v: Float32Array): Float32Array {
-  let n = 0;
-  for (let i = 0; i < v.length; i++) n += v[i] * v[i];
-  n = Math.sqrt(n) || 1;
-  for (let i = 0; i < v.length; i++) v[i] /= n;
-  return v;
-}
-
-function dot(a: Float32Array, b: Float32Array): number {
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d += a[i] * b[i];
-  return d;
-}
-
 function indexFor(store: MemoryStore): Index {
   const items = store.load();
   const have = indexes.get(store);
   if (have && have.version === store.version && have.items === items) return have;
 
   // One length of vector only: the commonest (a note embedded by something else can't be compared with the rest).
-  const lengths = new Map<number, number>();
-  for (const m of items) if (m.embedding?.length) lengths.set(m.embedding.length, (lengths.get(m.embedding.length) ?? 0) + 1);
-  const dims = [...lengths.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-  const raw = items.map((m) => (dims && m.embedding?.length === dims ? unit(Float32Array.from(m.embedding)) : null));
-  const withVec = raw.filter(Boolean) as Float32Array[];
-  let mean: Float32Array | null = null;
-  if (withVec.length) {
-    mean = new Float32Array(dims);
-    for (const v of withVec) for (let i = 0; i < dims; i++) mean[i] += v[i];
-    // With only a handful of notes the average says little about notes in general, so less of it is taken out.
-    const share = 1 / (withVec.length + 2);
-    for (let i = 0; i < dims; i++) mean[i] *= share;
-  }
-  const vecs = raw.map((v) => {
-    if (!v || !mean) return null;
-    const c = new Float32Array(dims);
-    for (let i = 0; i < dims; i++) c[i] = v[i] - mean[i];
-    return unit(c);
-  });
+  // Each at unit length, then with what all the notes have in common taken out (vectors.ts has the arithmetic: that
+  // step is also what puts different embedding models on one scale, so the lines below hold for both in use).
+  const embeddings = items.map((m) => m.embedding);
+  const dims = commonDims(embeddings);
+  const { mean, vecs } = centered(embeddings, dims);
 
   const words = items.map((m) => new Set(keywords(`${m.text} ${m.tags.join(" ")}`)));
   const df = new Map<string, number>();

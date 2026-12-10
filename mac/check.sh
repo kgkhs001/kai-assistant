@@ -13,8 +13,9 @@ cd "$(dirname "$0")/.." || exit 1
     echo "SWIFT_EXIT=noswiftc"
   fi
   echo "== core (Rust)"
-  if [ -f core/Cargo.toml ] && { command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; }; then
-    (cd core && PATH="$HOME/.cargo/bin:$PATH" cargo test --locked > ../.core-test.log 2>&1)
+  CARGO="$(bash mac/find-cargo.sh 2>/dev/null || true)"
+  if [ -f core/Cargo.toml ] && [ -n "$CARGO" ]; then
+    (cd core && PATH="$(dirname "$CARGO"):$PATH" "$CARGO" test --locked > ../.core-test.log 2>&1)
     echo "CORE_EXIT=$?"
     grep -E "^test result|FAILED|panicked|^error" .core-test.log | head -20
   else

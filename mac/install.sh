@@ -63,17 +63,20 @@ bold "Building the engine"
 "$NPM" run build --silent 2>&1 | tee -a "$JHOME/logs/npm-install.log"
 
 # ---------- 2b. The native core (Rust) ----------
-# A small program the engine keeps beside it: it watches memory and Kai's own processes and says how much may run
-# (src/core.ts, core/). Never fatal: without it the engine runs by the old rules. Rebuilt only when its source changes.
+# A small program the engine keeps beside it: it watches memory and Kai's own processes and says how much may run,
+# and makes memory's vectors (src/core.ts, core/). Never fatal: without it the engine runs by the old rules.
+# Rebuilt only when its source changes.
+CARGO=""
 if [ -f core/Cargo.toml ]; then
-  CARGO="$(command -v cargo || true)"
-  if [ -z "$CARGO" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then CARGO="$HOME/.cargo/bin/cargo"; fi
+  # Not just PATH: mac/find-cargo.sh looks where Rust really ends up (Homebrew, ~/.cargo, rustup's own toolchains).
+  CARGO="$(bash mac/find-cargo.sh 2>/dev/null || true)"
   CORE_HASH="$( (cat core/Cargo.toml core/Cargo.lock core/src/*.rs 2>/dev/null || true) | shasum -a 256 | cut -c1-16)"
   if [ -x "$JHOME/bin/kai-core" ] && [ "$(cat "$JHOME/bin/.kai-core.hash" 2>/dev/null)" = "$CORE_HASH" ]; then
     note "The native core is up to date."
   elif [ -n "$CARGO" ]; then
-    bold "Building the native core (Rust; the first build takes about half a minute)"
-    if (cd core && PATH="$(dirname "$CARGO"):$PATH" "$CARGO" build --release --locked) > "$JHOME/logs/core-build.log" 2>&1; then
+    bold "Building the native core (Rust; the first build takes about a minute)"
+    mkdir -p "$JHOME/logs"
+    if (cd core && echo "cargo: $CARGO ($("$CARGO" --version 2>&1))" && PATH="$(dirname "$CARGO"):$PATH" "$CARGO" build --release --locked) > "$JHOME/logs/core-build.log" 2>&1; then
       mkdir -p "$JHOME/bin"
       # A fresh file, then moved into place: the engine may be running the old one right now.
       cp core/target/release/kai-core "$JHOME/bin/kai-core.new" && mv -f "$JHOME/bin/kai-core.new" "$JHOME/bin/kai-core"
@@ -84,7 +87,56 @@ if [ -f core/Cargo.toml ]; then
       note "If the log says the Rust toolchain is too old (it needs 1.75 or newer): rustup update stable, then run this again."
     fi
   else
-    note "Rust isn't installed, so the native core was skipped (the engine runs by the old rules). To add it: https://rustup.rs, then run this again."
+    note "No working Rust toolchain was found (looked on PATH, in ~/.cargo, Homebrew and ~/.rustup), so the native core was skipped and the engine runs by the old rules. To add it: https://rustup.rs, then run this again."
+  fi
+fi
+
+# ---------- 2c. The embedding model the core reads ----------
+# all-MiniLM-L6-v2 (Apache-2.0, 91 MB): what turns a note or something he said into a vector for memory, in place of
+# the 1 GB model Ollama kept loaded. Fetched once from Hugging Face at a pinned revision, each file checked against
+# its SHA-256, then tried: the core must give the known vectors for known text before the engine is pointed at it
+# (kai-embed.json is what points it; without that file memory goes on using Ollama). Never fatal.
+EMBED_DIR="$JHOME/models/embed"
+EMBED_REV="1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+EMBED_URL="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/$EMBED_REV"
+embed_ok() { [ -f "$EMBED_DIR/$1" ] && [ "$(shasum -a 256 "$EMBED_DIR/$1" | cut -d' ' -f1)" = "$2" ]; }
+embed_get() {
+  embed_ok "$1" "$2" && return 0
+  curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -o "$EMBED_DIR/$1.part" "$EMBED_URL/$1" || { rm -f "$EMBED_DIR/$1.part"; return 1; }
+  mv -f "$EMBED_DIR/$1.part" "$EMBED_DIR/$1"
+  embed_ok "$1" "$2"
+}
+if [ -x "$JHOME/bin/kai-core" ]; then
+  mkdir -p "$EMBED_DIR"
+  if ! embed_ok model.safetensors 53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db; then
+    bold "Fetching memory's embedding model (91 MB, once)"
+  fi
+  if embed_get config.json 953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41 \
+    && embed_get tokenizer.json be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037 \
+    && embed_get model.safetensors 53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db; then
+    # Tried in a scratch folder first, so the running engine never sees a model that hasn't passed. (Whatever goes
+    # wrong in the trial, the install carries on: hence the "|| true" under this script's "set -e".)
+    EMBED_SCRATCH="$(mktemp -d)"
+    for f in config.json tokenizer.json model.safetensors; do ln -s "$EMBED_DIR/$f" "$EMBED_SCRATCH/$f"; done
+    printf '%s\n' '{ "id": "all-MiniLM-L6-v2", "pooling": "mean", "askPrefix": "", "notePrefix": "", "maxTokens": 256 }' > "$EMBED_SCRATCH/kai-embed.json"
+    # Known text, known answer (from the reference implementation, ONNX Runtime): 384 numbers a text, the first two
+    # texts 0.74568 alike, the first and third 0.04889.
+    EMBED_TRY="$(printf '%s' '{"kind":"note","texts":["The cabins are cleaned between stays.","Cabin cleaning happens after each guest leaves.","Fuel is delivered to the station on Thursdays."]}' \
+      | KAI_EMBED_DIR="$EMBED_SCRATCH" "$JHOME/bin/kai-core" embed 2>&1 \
+      | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const r=JSON.parse(s),v=r.vectors,dot=(a,b)=>a.reduce((t,x,i)=>t+x*b[i],0);const ok=r.dims===384&&v.length===3&&Math.abs(dot(v[0],v[1])-0.74568)<1e-3&&Math.abs(dot(v[0],v[2])-0.04889)<1e-3&&Math.abs(v[0][3]-0.07186)<1e-3;console.log(ok?`ok ${r.ms} ms`:`wrong answer (${r.dims} numbers, ${dot(v[0],v[1]).toFixed(4)}, ${dot(v[0],v[2]).toFixed(4)})`)}catch(e){console.log("no answer: "+s.slice(0,200).replace(/\n/g," "))}})' 2>&1 || true)"
+    case "$EMBED_TRY" in
+      ok*)
+        cp "$EMBED_SCRATCH/kai-embed.json" "$EMBED_DIR/kai-embed.json.new" && mv -f "$EMBED_DIR/kai-embed.json.new" "$EMBED_DIR/kai-embed.json"
+        note "Memory's embedding model is in place and gives the right answers (three texts in ${EMBED_TRY#ok }). The engine moves the notes over to it when it starts; JARVIS_EMBED=ollama in jarvis.env goes back."
+        ;;
+      *)
+        rm -f "$EMBED_DIR/kai-embed.json"
+        note "The embedding model didn't pass its check ($EMBED_TRY), so memory goes on using Ollama's. Nothing else is affected."
+        ;;
+    esac
+    rm -rf "$EMBED_SCRATCH"
+  else
+    note "Couldn't fetch the embedding model (no connection to huggingface.co?), so memory goes on using Ollama's for now. Run this again to retry."
   fi
 fi
 
@@ -424,6 +476,16 @@ sleep 3
   echo "voice app: $( [ "$(cat "$APP/Contents/Resources/source.hash" 2>/dev/null)" = "$VOICE_HASH" ] && echo "current" || echo "NOT current (see mac/.last-voice-build.log)")"
   codesign -dv "$APP" 2>&1 | grep -E "^(Authority|Signature|Identifier)=" || true
   echo "engine: $(curl -s -m 5 "http://localhost:$PORT/api/status" || echo down)"
+  echo "cargo: ${CARGO:-not found}"
+  if [ -x "$JHOME/bin/kai-core" ]; then
+    echo "core ($("$JHOME/bin/kai-core" --version 2>&1)):"
+    "$JHOME/bin/kai-core" once 2>&1 | head -16 | sed 's/^/  /'
+  else
+    echo "core: not built$( [ -s "$JHOME/logs/core-build.log" ] && echo " (last lines of the build log follow)" )"
+    tail -8 "$JHOME/logs/core-build.log" 2>/dev/null | sed 's/^/  /'
+  fi
+  echo "memory: $(cat "$JHOME/jarvis.memory.jsonl.meta.json" 2>/dev/null | head -c 600 || echo "no record yet of which model embedded the notes")"
+  grep -E "core: ready|memory .*(moved from|staying with|couldn't move)" "$JHOME/logs/jarvis.log" 2>/dev/null | tail -4 | sed 's/^/  /'
 } > "$ROOT/.install-report" 2>/dev/null || true
 
 bold "Done."

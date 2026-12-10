@@ -218,10 +218,15 @@ export const config = {
    * The native core (core/, Rust; core.ts): watches memory and Kai's own processes, and says how much may run.
    * JARVIS_CORE=off: never started, and Kai runs by the old rules (tasksMax at once, timers for the rest).
    * Its own knobs are read by the core itself: KAI_CORE_QOS=auto|off|always, KAI_CORE_WARN_SLOTS, KAI_CORE_RAMP_MS.
+   *
+   * It also makes memory's vectors when its model is installed (embedder.ts). JARVIS_EMBED=ollama goes back to the
+   * Ollama model (memory re-embeds itself at the next start); JARVIS_EMBED=core or unset uses the core's.
    */
   core: {
     enabled: env("JARVIS_CORE", "on").toLowerCase() !== "off",
     bin: env("JARVIS_CORE_BIN") || path.join(HOME, "bin", "kai-core"),
+    /** The embedding model the core reads (model.safetensors, tokenizer.json, config.json, kai-embed.json): mac/install.sh fetches it. */
+    embedDir: env("JARVIS_EMBED_DIR") || path.join(HOME, "models", "embed"),
   },
   telegram: {
     token: env("TELEGRAM_BOT_TOKEN"),

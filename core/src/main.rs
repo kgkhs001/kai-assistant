@@ -6,6 +6,10 @@
 //!     {"op":"state","enginePid":123,"tasksMax":4,"tasks":[{"id":41}],"qos":"auto"}
 //!         what's running now (sent whenever it changes; every field is optional)
 //!     {"op":"snapshot","id":"x"}     -> {"re":"x","snapshot":{...}}   the same as a tick, plus Kai's biggest processes
+//!     {"op":"embed","id":"y","kind":"ask","texts":["..."]}
+//!                                    -> {"re":"y","embed":{"vectors":[[...]],"ms":4}}   or {"re":"y","error":"..."}
+//!                                    text to vectors with the model in ~/.jarvis/models/embed (embed.rs); "kind" is
+//!                                    "ask" for something he said, "note" for a note
 //!     {"op":"bye"}                   give every process its priority back and exit
 //!
 //!   core -> engine
@@ -19,8 +23,10 @@
 //!
 //! It exits when the engine does (stdin closes), so it can never be left running alone.
 //! `kai-core once` prints one look at the machine and exits (`--json` for JSON, `--engine PID` to count everything
-//! under the engine as Kai's).
+//! under the engine as Kai's). `kai-core embed` reads one {"kind":…,"texts":[…]} on stdin and prints the vectors, for
+//! when the engine isn't running (the command line).
 
+mod embed;
 mod policy;
 mod qos;
 mod sample;
@@ -68,7 +74,60 @@ enum In {
         #[serde(default)]
         id: Option<String>,
     },
+    Embed(EmbedIn),
     Bye,
+}
+
+#[derive(Deserialize)]
+struct EmbedIn {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    texts: Vec<String>,
+    /// For checking the tokenizer: also say which token numbers each text became.
+    #[serde(default)]
+    tokens: bool,
+}
+
+/// The most texts taken in one request, and the most of one text that's looked at (the model reads far less).
+const EMBED_MAX_TEXTS: usize = 256;
+const EMBED_MAX_CHARS: usize = 20_000;
+
+fn embed_all(e: &embed::Embedder, req: &EmbedIn) -> Result<Vec<Vec<f32>>, String> {
+    if req.texts.len() > EMBED_MAX_TEXTS {
+        return Err(format!("{} texts in one request; the most is {EMBED_MAX_TEXTS}", req.texts.len()));
+    }
+    let kind = if req.kind.as_deref() == Some("ask") { embed::Kind::Ask } else { embed::Kind::Note };
+    Ok(req
+        .texts
+        .iter()
+        .map(|t| {
+            let end = t.char_indices().nth(EMBED_MAX_CHARS).map_or(t.len(), |(i, _)| i);
+            e.embed(&t[..end], kind)
+        })
+        .collect())
+}
+
+/// The thread that turns text into vectors, so a long batch never holds up the watching. None: no model here.
+fn start_embedder() -> (Option<mpsc::Sender<EmbedIn>>, serde_json::Value) {
+    let dir = embed::model_dir();
+    let model = match embed::Embedder::load(&dir) {
+        Ok(m) => m,
+        Err(why) => return (None, serde_json::json!({ "ready": false, "why": why, "dir": dir })),
+    };
+    let info = serde_json::json!({ "ready": true, "id": model.manifest.id, "dims": model.dims(), "maxTokens": model.manifest.max_tokens });
+    let (tx, rx) = mpsc::channel::<EmbedIn>();
+    std::thread::spawn(move || {
+        for req in rx {
+            let started = Instant::now();
+            match embed_all(&model, &req) {
+                Ok(vectors) => say(&serde_json::json!({ "re": req.id, "embed": { "vectors": vectors, "ms": started.elapsed().as_millis() as u64 } })),
+                Err(e) => say(&serde_json::json!({ "re": req.id, "error": e })),
+            }
+        }
+    });
+    (Some(tx), info)
 }
 
 enum Msg {
@@ -280,17 +339,21 @@ impl Core {
         if serve {
             let changed = self.yielding.update(&YieldInput { mode: self.qos, active, level: self.gauge.level(), cpu, task_cpu, now_ms: now }, &self.tuning);
             // Only once the engine has said what's running: nothing is moved on a guess.
+            let mut restored = 0;
             if self.live.is_some() && (self.yielding.on() || self.applier.held() > 0) {
                 let starts: HashMap<u32, u64> = s.procs.iter().map(|p| (p.pid, p.start)).collect();
                 let procs: Vec<(u32, u64)> = a.tasks.iter().flat_map(|t| t.pids.iter()).filter_map(|pid| starts.get(pid).map(|st| (*pid, *st))).collect();
                 let r = self.applier.apply(self.yielding.on(), &procs, &starts, &qos::set_background);
+                restored = r.changed;
                 if let Some(e) = r.refused {
                     event("note", serde_json::json!({ "text": format!("This system won't let task priorities be changed ({e}). Leaving them alone.") }));
                     self.qos = QosMode::Off;
                 }
-                if let Some((on, why)) = changed {
-                    event("qos", serde_json::json!({ "background": on, "why": why, "procs": if on { self.applier.held() as u32 } else { r.changed } }));
-                }
+            }
+            // Said whenever the decision changes, whether or not there was anything to move just then (a task that
+            // starts while it's on is moved on the next look), so the engine never shows a stale "stepping aside".
+            if let Some((on, why)) = changed {
+                event("qos", serde_json::json!({ "background": on, "why": why, "procs": if on { self.applier.held() as u32 } else { restored } }));
             }
         }
 
@@ -406,7 +469,8 @@ fn serve() {
         let _ = tx.send(Msg::Closed);
     });
 
-    event("ready", serde_json::json!({ "version": VERSION, "os": std::env::consts::OS, "pid": std::process::id(), "qos": core.qos }));
+    let (embedder, embed_info) = start_embedder();
+    event("ready", serde_json::json!({ "version": VERSION, "os": std::env::consts::OS, "pid": std::process::id(), "qos": core.qos, "embed": embed_info }));
     core.tick(true);
     let mut next = Instant::now() + Duration::from_secs(2);
     loop {
@@ -427,6 +491,12 @@ fn serve() {
                         let snap = core.snapshot();
                         say(&serde_json::json!({ "re": id, "snapshot": snap }));
                     }
+                    Ok(In::Embed(req)) => match &embedder {
+                        Some(tx) => {
+                            let _ = tx.send(req);
+                        }
+                        None => say(&serde_json::json!({ "re": req.id, "error": "no embedding model is installed here" })),
+                    },
                     Ok(In::Bye) => break,
                     Err(e) => event("note", serde_json::json!({ "text": format!("Didn't understand a line from the engine ({e}).") })),
                 }
@@ -475,6 +545,10 @@ fn once(json: bool, engine: Option<u32>) {
         None => println!("Him      unknown here"),
     }
     println!("May run  {} at once{}", p.admit.cap, if p.admit.auto { "" } else { ", Kai's own chores waiting" });
+    match embed::Embedder::load(&embed::model_dir()) {
+        Ok(m) => println!("Embedder {} ({} numbers a text, up to {} tokens read)", m.manifest.id, m.dims(), m.manifest.max_tokens),
+        Err(why) => println!("Embedder none here ({why})"),
+    }
     println!("Kai      {} in {} processes", gb(p.kai_rss_mb), p.kai_procs);
     for t in &p.tasks {
         println!("  task {:<5} {:>8}  {} processes, {:.0}% of a core", t.id, gb(t.rss_mb), t.procs, t.cpu);
@@ -492,17 +566,44 @@ fn once(json: bool, engine: Option<u32>) {
     }
 }
 
+/// One request on stdin, the vectors on stdout. Exit code 1 (and why, on stderr) if it can't be done.
+fn embed_once() {
+    let mut input = String::new();
+    let asked: Result<EmbedIn, String> =
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).map_err(|e| e.to_string()).and_then(|_| serde_json::from_str(&input).map_err(|e| e.to_string()));
+    let done = asked.and_then(|req| {
+        let model = embed::Embedder::load(&embed::model_dir())?;
+        let started = Instant::now();
+        let vectors = embed_all(&model, &req)?;
+        let ms = started.elapsed().as_millis() as u64;
+        let mut out = serde_json::json!({ "id": model.manifest.id, "dims": model.dims(), "vectors": vectors, "ms": ms });
+        if req.tokens {
+            let kind = if req.kind.as_deref() == Some("ask") { embed::Kind::Ask } else { embed::Kind::Note };
+            out["tokens"] = serde_json::json!(req.texts.iter().map(|t| model.tokens(t, kind)).collect::<Vec<_>>());
+        }
+        Ok(out)
+    });
+    match done {
+        Ok(v) => println!("{v}"),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => serve(),
+        Some("embed") => embed_once(),
         Some("once") => {
             let engine = args.iter().position(|a| a == "--engine").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok());
             once(args.iter().any(|a| a == "--json"), engine)
         }
         Some("--version") | Some("-V") | Some("version") => println!("kai-core {VERSION}"),
         _ => {
-            eprintln!("kai-core {VERSION}\n  kai-core serve          run beside the engine (JSON lines on stdin/stdout)\n  kai-core once [--json] [--engine PID]  one look at the machine");
+            eprintln!("kai-core {VERSION}\n  kai-core serve          run beside the engine (JSON lines on stdin/stdout)\n  kai-core once [--json] [--engine PID]  one look at the machine\n  kai-core embed          {{\"kind\":\"ask\"|\"note\",\"texts\":[…]}} on stdin, vectors on stdout");
             std::process::exit(2);
         }
     }
