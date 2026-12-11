@@ -247,10 +247,19 @@ const STUDY_END = /\b(?:(?:take a |a )?break from (?:studying|the studying|study
  * a study session, where every turn that isn't plainly something else is a teaching turn anyway.
  */
 const TEACH =
-  /\b(?:show me (?:a |the |some )?(?:full )?visuals?|(?:show|draw) me (?:the |a )?(?:answer )?diagram|explain (?:it|this|that|them|each|to me)|teach (?:it to )?me|walk me through|go (?:over|through) (?:it|this|that|the (?:question|answer|next one))|i (?:don'?t|do not) (?:know|understand|get) the spec|i (?:don'?t|do not) understand (?:it|this|that|the (?:question|answer|diagram))|(?:the )?next (?:one|question)|repeat (?:that|it|from|the)|(?:ask|give) me (?:the|a|another) question|q ?\d\b|question (?:\d+|one|two|three|four|five|six|seven|eight)|use case|(?:class|sequence|state|activity) diagram|model answer)\b/i;
+  /\b(?:show me (?:a |the |some )?(?:full )?visuals?|(?:show|draw) me (?:the |a )?(?:answer )?diagram|teach (?:it to )?me|i (?:don'?t|do not) (?:know|understand|get) the spec|i (?:don'?t|do not) understand the (?:question|answer|diagram)|(?:ask|give) me (?:the|a|another) question|question (?:\d+|one|two|three|four|five|six|seven|eight)|model answer)\b/i;
+/**
+ * Lesson words that are just as much work words: "go over it with me" before a commit, "walk me through" a dashboard,
+ * "explain this" about a file, "the next one", "use case", "Q4". They mean a lesson only in a study session or next to
+ * school words. On 2026-12-10 "don't commit and push anything until you go over it with me" (RASER review fixes) was
+ * held as a study turn and sent back to draw a question that didn't exist: the 4th "show first skipped" report, and
+ * like the 3rd, a misread turn, not a skipped board.
+ */
+const TEACH_IN_SESSION =
+  /\b(?:explain (?:it|this|that|them|each|to me)|walk me through|go (?:over|through) (?:it|this|that|the (?:question|answer|next one))|i (?:don'?t|do not) understand (?:it|this|that)|(?:the )?next (?:one|question)|repeat (?:that|it|from|the)|q ?\d\b|use case|(?:class|sequence|state|activity) diagram)\b/i;
 /** Plainly something else, even mid-session: the work going on alongside, or stepping away for a minute. */
 const NOT_TEACHING =
-  /\b(?:deploy\w*|merg\w*|pull requests?|PRs?|push(?:ed)? it|analytics|search console|reddit|retell|twilio|background task|thread \d+|hold on|be right back|brb|bathroom|one (?:sec|second|minute))\b/i;
+  /\b(?:deploy\w*|merg\w*|pull requests?|PRs?|push(?:ed)? it|commit (?:and|or|&) push|(?:don'?t|do not|before you|until you) (?:commit|push)|commit message|(?:open|switch|check ?out|on) (?:up )?(?:the |this |that )?branch|vs ?code|visual studio|analytics|search console|reddit|retell|twilio|background task|thread \d+|hold on|be right back|brb|bathroom|one (?:sec|second|minute))\b/i;
 
 /**
  * Talking about the studying, not doing it: what we did earlier, his own handed-in work, grades, whether it reads as
@@ -275,7 +284,9 @@ export function isTeaching(prompt: string, inSession = false): boolean {
   // A work question that happens to say "I don't know how" or "walk me through" (2026-12-04: how Retell should set up
   // each hotel, thread 402) isn't a lesson unless it's about the studying too.
   if (TEACH.test(said)) return STUDY_START.test(said) || !NOT_TEACHING.test(said);
-  if (!inSession && !STUDY_START.test(said)) return false;
+  const school = STUDY_START.test(said);
+  if (TEACH_IN_SESSION.test(said) && (inSession || school)) return school || !NOT_TEACHING.test(said);
+  if (!inSession && !school) return false;
   return !NOT_TEACHING.test(said) && !ABOUT_STUDYING.test(said);
 }
 
