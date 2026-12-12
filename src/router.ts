@@ -113,6 +113,8 @@ export function route(prompt: string, opts: { voice?: boolean } = {}): Route {
   return make("standard", lookup && DEEP.test(text) ? "a lookup, not a decision" : "default");
 }
 
+const SHIP_STEP = /\b(?:push(?:ing)?|merg(?:e|ing)|open(?:ing)? (?:the |a )?(?:pr|pull request)|go(?:ing)?[- ]live|re-?run(?:ning)?|rebas(?:e|ing))\b/i;
+
 /** Code work big enough to want Opus from the start: a new system, a redesign, money or security. */
 const BIG_CODE = new RegExp(
   String.raw`\b(?:architect(?:ure)?|refactor|redesign|rewrite|from scratch|migrat\w*|schema|security|audit|billing|payments?|payouts?|stripe connect|auth(?:entication)?|permissions?|rls|onboarding (?:flow|wizard)|wizard|multi-?tenant|race condition|memory leak|new (?:feature|app|service|system|product)|build(?:ing)? (?:the|a|an|out)\b.{0,50}\b(?:system|engine|integration|add-on|platform|pipeline|dashboard|app))`,
@@ -139,7 +141,9 @@ export function routeTask(
   if (t.repair) return make("deep", "a self-repair");
   if (t.project) {
     if (learned.redone(t.thread)) return make("deep", "code; the last try in this thread didn't hold");
-    if (BIG_CODE.test(text) || t.instructions.length > 1500) return make("deep", "big code work in one of his projects");
+    // One step on work that's already written (push it, merge it, open the PR, go live): small, whatever it's about.
+    const step = SHIP_STEP.test(t.title ?? t.instructions) && t.instructions.length < 300 && !/\b(?:build|implement|refactor|redesign|wizard|write)\b/i.test(text);
+    if (!step && (BIG_CODE.test(text) || t.instructions.length > 1500)) return make("deep", "big code work in one of his projects");
     const kind = taskKind(t);
     if (learned.deepKind(kind)) return make("deep", `code; ${kind} keeps getting redone on Sonnet`);
     return { lane: "standard", model: modelFor("standard"), effort: "high", why: "code in one of his projects" };

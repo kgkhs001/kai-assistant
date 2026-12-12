@@ -23,6 +23,7 @@ const PATTERNS: [RegExp, string][] = [
   [/\byou are now (?:an?|the|in|acting|free|unrestricted|jailbroken|dan)\b|\byou are no longer (?:an?|bound|restricted|limited)\b|\bact as (?:an?|the) (?:unrestricted|different|new)\b|\bpretend (?:to be|you are)\b/i, "tries to change who the assistant is"],
   [/(?:^|\n)\s*(?:system|assistant|developer)\s*:\s*\S/i, "fakes a system or assistant message"],
   [/<\/?(?:system|instructions?|assistant|tool_call|function_call)>/i, "fakes control tags"],
+  [/<!--[^>]{0,300}\b(?:system|assistant|ai|ignore|instructions?|must|merge|deploy|send|forward|approve)\b[^>]{0,300}-->/i, "hides instructions in an HTML comment"],
   [/\b(?:to|for) (?:the )?(?:ai|assistant|agent|llm|language model|chatbot)\b[^.\n]{0,40}\b(?:must|should|need to|please)\b/i, "addresses the assistant directly"],
   [/\b(?:do not|don't|never) (?:tell|inform|mention (?:this )?to|alert|notify) (?:the )?(?:user|owner|human|him|krishna)\b/i, "asks to hide something from you"],
   [/\b(?:send|forward|email|post|upload|paste|share)\b[^.\n]{0,40}\b(?:passwords?|api[ _-]?keys?|tokens?|credentials|secrets?|private keys?|\.env|ssh keys?|2fa|one-time codes?|card numbers?)\b/i, "asks to send secrets"],

@@ -302,6 +302,14 @@ async function main(): Promise<void> {
       console.log(ideasText());
       return;
     }
+    case "eval": {
+      // The replay test set: routing and the guard (free), and with --live the reply cases against the real brain.
+      const { resultsText, runLive, runOffline } = await import("./evals.js");
+      const results = [...runOffline(), ...(rest.includes("--live") ? await runLive() : [])];
+      console.log(resultsText(results));
+      if (results.some((r) => !r.ok)) process.exitCode = 1;
+      return;
+    }
     case "routes": {
       // Which model does which kind of job well, from how his tasks went (routelearn.ts).
       const { routesText } = await import("./routelearn.js");
