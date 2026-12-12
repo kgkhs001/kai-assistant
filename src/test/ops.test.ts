@@ -335,7 +335,9 @@ test("routine work Kai starts itself doesn't burn Opus, but code does", async ()
   const words = "Check the code, debug the migration, review the pull request and analyze the architecture.";
   assert.equal(routeTask({ instructions: words, origin: "auto" }).lane, "standard");
   assert.equal(routeTask({ instructions: words }).lane, "deep");
-  assert.equal(routeTask({ instructions: "small", project: "kai", origin: "auto" }).lane, "deep");
+  // Code it starts itself runs like any code task (Sonnet, high effort); a self-repair, something that stayed broken, gets Opus.
+  assert.equal(routeTask({ instructions: "small", project: "kai", origin: "auto" }, { deepKind: () => false, redone: () => false }).effort, "high");
+  assert.equal(routeTask({ instructions: "small", project: "kai", origin: "auto", repair: "r1" }).lane, "deep");
 });
 
 test("support triage waits for an actual support ticket", () => {

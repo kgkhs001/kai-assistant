@@ -128,13 +128,15 @@ const BIG_CODE = new RegExp(
  * job is: the rest is context, and a long brief nearly always mentions Supabase, CI or "fix the" somewhere.
  */
 export function routeTask(
-  t: { instructions: string; title?: string; project?: string; origin?: "auto"; thread?: number },
+  t: { instructions: string; title?: string; project?: string; origin?: "auto"; thread?: number; repair?: string },
   learned: { deepKind: (kind: string) => boolean; redone: (thread: number | undefined) => boolean } = { deepKind: learnedDeep, redone: threadNeedsDeep },
 ): Route {
   const text = `${t.title ?? ""}\n${t.instructions.slice(0, 400)}`;
   const make = (lane: Lane, why: string): Route => ({ lane, model: modelFor(lane), effort: lane === "deep" ? "high" : "medium", why });
   if (!config.routing) return { lane: "standard", model: config.model, effort: config.effort, why: "routing off" };
   if (DEEP_ASK.test(text)) return make("deep", "he asked for it");
+  // A self-repair is something that stayed broken: it gets the strongest model (README: "an Opus task on its own branch").
+  if (t.repair) return make("deep", "a self-repair");
   if (t.project) {
     if (learned.redone(t.thread)) return make("deep", "code; the last try in this thread didn't hold");
     if (BIG_CODE.test(text) || t.instructions.length > 1500) return make("deep", "big code work in one of his projects");
@@ -148,7 +150,7 @@ export function routeTask(
   if (DEEP.test(text)) {
     // A short brief that's a lookup or one step only mentions engineering ("check whether the migration ran").
     const head = (t.title ?? t.instructions).trim();
-    if (words(head) <= 14 && LOOKUP.test(head) && !JUDGMENT.test(head)) return make("standard", "a lookup, not a decision");
+    if (words(head) <= 10 && !/,|;|\band\b/.test(head) && LOOKUP.test(head) && !JUDGMENT.test(head)) return make("standard", "a lookup, not a decision");
     return make("deep", "engineering or a real decision");
   }
   return make("standard", "research or drafting");

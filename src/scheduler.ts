@@ -88,7 +88,8 @@ export function sweepFixes(report: string): SweepFix[] {
 const sameFix = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() === b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 function startSweepFixes(t: Task): void {
-  if (t.status !== "done" || !t.summary || t.title !== "the company sweep run") return;
+  // The morning sweep and the scouts (scout-inbox, scout-code, scout-growth) end their reports with FIX lines.
+  if (t.status !== "done" || !t.summary || !/^the (?:company sweep|scout (?:inbox|code|growth)) run$/.test(t.title)) return;
   const fixes = sweepFixes(t.summary);
   if (!fixes.length) return;
   const recent = allTasks().filter((x) => Date.now() - Date.parse(x.createdAt) < 3 * 24 * 3600_000);
@@ -98,7 +99,7 @@ function startSweepFixes(t: Task): void {
     void startTask({
       title: f.title,
       project: f.project,
-      instructions: `The morning company sweep (task ${t.id}) found this and the fix is clear:\n${f.instructions}\n\nMake the fix on this branch, run the project's checks, open a PR, and once CI is green merge it the way his level allows. Check it worked (the failing job passes now). If the cause turns out to be different from what the sweep thought, fix the real cause and say so.`,
+      instructions: `${t.title.includes("scout") ? "Kai's scouting" : "The morning company sweep"} (task ${t.id}) found this and the fix is clear:\n${f.instructions}\n\nMake the fix on this branch, run the project's checks, open a PR, and once CI is green merge it the way his level allows. Check it worked (the failing job passes now). If the cause turns out to be different from what the sweep thought, fix the real cause and say so.`,
     })
       .then((n) => log("sweep fix started", f.project, f.title, `#${n.id}`))
       .catch((e) => log("sweep fix not started", f.project, f.title, String(e)));

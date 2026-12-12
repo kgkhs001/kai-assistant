@@ -3071,6 +3071,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.start()
         DashboardPanel.shared.start(base: serverBase)
         AskPanel.shared.start(base: serverBase)
+        IslandPanel.shared.start(base: serverBase) { [weak self] in self?.controller.visible ?? false }
         KaiHands.shared.start()
         KaiSpace.shared.start(base: serverBase)
         TakeoverPanel.shared.start(base: serverBase) { [weak self] up in

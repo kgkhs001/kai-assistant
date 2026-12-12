@@ -1,6 +1,7 @@
 // Jarvis's own tools, exposed to the brain as an in-process MCP server named "jarvis".
 // Tool names become mcp__jarvis__<name>; the approval policy in permissions.ts keys on those.
 
+import { ideaTools } from "./ideas.js";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -460,7 +461,7 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background }), ...planTools({ background: ctx.background, taskId: ctx.taskId })]);
+  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...ideaTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background }), ...planTools({ background: ctx.background, taskId: ctx.taskId })]);
 }
 
 /**

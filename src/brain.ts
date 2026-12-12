@@ -11,6 +11,7 @@
 // (policy.ts), and only what his level says needs him reaches the approver: at "money", moving money
 // and deleting data. The local brain uses smartDecide().
 
+import { appServers, appsPrompt } from "./apps.js";
 import { Fails, nextRoutes } from "./fallback.js";
 import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint } from "./taint.js";
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -547,7 +548,8 @@ ${skillsPrompt()}
 ${ownToolsPrompt()}
 
 ${personalPrompt()}
-${devicesPrompt()}`;
+${devicesPrompt()}
+${appsPrompt()}`;
 }
 
 /** What still waits for his yes, by level (policy.ts). */
@@ -1079,7 +1081,7 @@ function buildOptions(o: {
     // What the safety classifier is told about his systems, and the standing approvals for his level (policy.ts).
     ...(auto ? { settings: engineSettingsFile() } : {}),
     strictMcpConfig: true,
-    mcpServers: { jarvis: createJarvisServer(o.background ? BACKGROUND_OFF : [], { taskId: o.taskId, background: Boolean(o.background) }), ...(o.background ? {} : deviceServers()) },
+    mcpServers: { jarvis: createJarvisServer(o.background ? BACKGROUND_OFF : [], { taskId: o.taskId, background: Boolean(o.background) }), ...(o.background ? {} : deviceServers()), ...(local ? {} : appServers()) },
     includePartialMessages: true,
     resume: o.resume || undefined,
     title: o.resume ? undefined : o.title,

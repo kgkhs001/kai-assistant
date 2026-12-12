@@ -1,6 +1,9 @@
 // Local web server: the chat app, a streaming API, the approval endpoint,
 // and a simple /api/ask for Quick Actions, Shortcuts and Siri. Binds to localhost only.
 
+import { clearRow, island } from "./island.js";
+import { doIdea } from "./ideas.js";
+import { appList, connectApp } from "./apps.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -392,6 +395,27 @@ export function startServer(port = config.port): http.Server {
         const n = markFinishedSeen(ids);
         changed();
         return json(res, 200, { ok: true, cleared: n });
+      }
+      if (req.method === "GET" && p === "/api/island") return json(res, 200, island());
+      if (req.method === "POST" && p === "/api/island/clear") {
+        const body = await readBody(req);
+        const ok = clearRow(String(body.id ?? ""));
+        changed();
+        return json(res, ok ? 200 : 404, { ok });
+      }
+      if (req.method === "POST" && p === "/api/island/do") {
+        // An idea's Do it: start the work.
+        const body = await readBody(req);
+        const text = await doIdea(String(body.id ?? "").replace(/^idea:/, ""));
+        changed();
+        return json(res, 200, { ok: true, text });
+      }
+      if (req.method === "GET" && p === "/api/apps") return json(res, 200, appList().map((a) => ({ name: a.name, title: a.spec.title, does: a.spec.does, ready: a.ready, enabled: a.enabled, missing: a.missing ?? null, page: a.spec.token?.page ?? null, how: a.spec.token?.how ?? a.spec.signIn?.how ?? null })));
+      if (req.method === "POST" && p === "/api/apps/connect") {
+        const body = await readBody(req);
+        const r = await connectApp(String(body.app ?? ""), body.token ? String(body.token) : undefined);
+        changed();
+        return json(res, r.ok ? 200 : 400, r);
       }
       if (req.method === "POST" && p === "/api/notices/ack") {
         const body = await readBody(req);

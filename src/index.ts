@@ -35,7 +35,7 @@
 //   jarvis update          rebuild and restart everything from the source folder (after editing it)
 //   jarvis restart | logs  restart the engine / follow its log
 
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -255,6 +255,51 @@ async function main(): Promise<void> {
         fs.closeSync(fd);
       }
       console.log(speedText(buf.toString("utf8").split("\n"), { days: Number(rest[0]) || 7 }));
+      return;
+    }
+    case "apps": {
+      const { appsText } = await import("./apps.js");
+      console.log(appsText());
+      return;
+    }
+    case "connect": {
+      // kai connect notion [token]: opens the page where he gets the token, asks for it, checks it, switches the app on.
+      const { CATALOG, connectApp } = await import("./apps.js");
+      const name = (rest[0] ?? "").toLowerCase();
+      if (!name) {
+        console.log(`Which app? ${Object.keys(CATALOG).join(", ")} (kai apps shows them all).`);
+        return;
+      }
+      let token = rest[1];
+      const spec = CATALOG[name];
+      if (spec?.token && !token) {
+        console.log(`${spec.title}: ${spec.token.how}`);
+        spawn("open", [spec.token.page], { stdio: "ignore", detached: true }).unref();
+        const rl = (await import("node:readline/promises")).createInterface({ input: process.stdin, output: process.stdout });
+        token = (await rl.question("Paste the token here: ")).trim();
+        rl.close();
+      }
+      if (spec?.signIn && !token) {
+        console.log(`${spec.title}: ${spec.signIn.how}`);
+        const r = spawnSync("npx", spec.signIn.args, { stdio: "inherit" });
+        if (r.status !== 0) {
+          console.log(`${spec.title}'s sign-in didn't finish. Run kai connect ${name} again when it's set up.`);
+          return;
+        }
+      }
+      const r = await connectApp(name, token);
+      console.log(r.text);
+      if (r.ok) console.log("It's in every conversation and task from the next one on.");
+      return;
+    }
+    case "disconnect": {
+      const { disconnectApp } = await import("./apps.js");
+      console.log(disconnectApp(rest[0] ?? ""));
+      return;
+    }
+    case "ideas": {
+      const { ideasText } = await import("./ideas.js");
+      console.log(ideasText());
       return;
     }
     case "routes": {
