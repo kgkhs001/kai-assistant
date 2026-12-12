@@ -11,6 +11,7 @@
 // (policy.ts), and only what his level says needs him reaches the approver: at "money", moving money
 // and deleting data. The local brain uses smartDecide().
 
+import { Fails, nextRoutes } from "./fallback.js";
 import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint } from "./taint.js";
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import crypto from "node:crypto";
@@ -1046,6 +1047,8 @@ function buildOptions(o: {
 }): Options {
   // What this conversation or task has read from outside (taint.ts): sends and deploys wait if any of it looked planted.
   const taint = new Taint();
+  // What has failed so far, so a failed step comes back with the next way to try (fallback.ts).
+  const fails = new Fails();
   const local = config.brain === "local";
   const server = config.brain === "server";
   // Auto mode's safety classifier runs on Anthropic's side; other brains use the local rules (smartDecide).
@@ -1096,6 +1099,19 @@ function buildOptions(o: {
               const tool = String(i.tool_name ?? "");
               const found = taint.note(tool, i.tool_response);
               return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: afterRead(tool, found) } };
+            },
+          ],
+        },
+      ],
+      PostToolUseFailure: [
+        {
+          hooks: [
+            async (input: unknown) => {
+              const i = input as { tool_name?: string; tool_input?: unknown; error?: string; is_interrupt?: boolean };
+              if (i.is_interrupt) return {};
+              const advice = nextRoutes(String(i.tool_name ?? ""), i.tool_input, String(i.error ?? ""), fails, config.user);
+              if (!advice) return {};
+              return { hookSpecificOutput: { hookEventName: "PostToolUseFailure" as const, additionalContext: advice } };
             },
           ],
         },
