@@ -29,6 +29,7 @@ import { detail as toolDetail, summarize } from "./permissions.js";
 import { majorChange, type DiffStat } from "./policy.js";
 import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
+import { noteFollowUp, noteTaskEnd } from "./routelearn.js";
 import { recentShows } from "./shows.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 import { allThreads, backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask, workOverlap } from "./threads.js";
@@ -392,6 +393,8 @@ export async function startTask(input: StartInput): Promise<Task> {
   try {
     const th = fileTask({ id: task.id, title: task.title, instructions: task.instructions, createdAt: task.createdAt, project: task.project, branch: task.branch, cwd: task.cwd, auto: Boolean(task.origin), parent: task.parent, thread: input.thread });
     task.thread = th.id;
+    // A follow-up that says the thread's last work didn't hold: that work is scored as redone, and this try runs on Opus.
+    if (!task.origin && !task.parkedId) noteFollowUp(task.thread, `${task.title}\n${task.instructions.slice(0, 600)}`);
   } catch (e) {
     log("thread filing failed", `#${task.id}`, String(e));
   }
@@ -619,6 +622,7 @@ async function execute(task: Task): Promise<void> {
   record(task.id, task.status === "done" ? "done" : "failed", outcome || task.status, { detail: task.status === "done" ? task.summary : task.error });
   if (task.summary) notePrs(task.id, task.summary);
   log(`task ${task.status}`, `#${task.id}`, task.title, `$${result.costUsd.toFixed(3)}`);
+  noteTaskEnd(task, r.model);
   // It worked, so the sign-in is good again: whatever stopped when it expired carries on.
   if (task.status === "done" && load().authWait.length) resumeSignedOut("a task worked again");
   if (!task.origin) tellHim(task);
@@ -736,8 +740,13 @@ function bigPicture(t: Task): string {
 
 /** What a background task is told on top of what he asked. */
 /** Big enough to plan first: work he asked for that touches code, needs real judgment, or comes with a long brief. */
-export function isLarge(t: Pick<Task, "origin" | "project" | "instructions">, lane: string): boolean {
-  return !t.origin && (Boolean(t.project) || lane === "deep" || t.instructions.length > 500);
+/** One small step in a project (push, merge, open the PR, rerun, go live): no plan needed first. */
+const SMALL_STEP = /^(?:[^\n]{0,40}\b)?(?:push(?:ing)?|merg(?:e|ing)|open(?:ing)? (?:the |a )?(?:pr|pull request)|re-?run(?:ning)?|deploy(?:ing)?|go(?:ing)?[- ]live|bump(?:ing)?|rebas(?:e|ing)|tag(?:ging)?|clos(?:e|ing) (?:the )?(?:pr|issue))\b/i;
+
+export function isLarge(t: Pick<Task, "origin" | "project" | "instructions"> & { title?: string }, lane: string): boolean {
+  if (t.origin) return false;
+  if (lane === "deep" || t.instructions.length > 500) return true;
+  return Boolean(t.project) && !(SMALL_STEP.test(`${t.title ?? ""} ${t.instructions}`.trim()) && t.instructions.length < 300);
 }
 
 function taskPrompt(t: Task, resumed = false, large = false): string {

@@ -257,6 +257,12 @@ async function main(): Promise<void> {
       console.log(speedText(buf.toString("utf8").split("\n"), { days: Number(rest[0]) || 7 }));
       return;
     }
+    case "routes": {
+      // Which model does which kind of job well, from how his tasks went (routelearn.ts).
+      const { routesText } = await import("./routelearn.js");
+      console.log(routesText());
+      return;
+    }
     case "mind": {
       const { mindText } = await import("./mind.js");
       console.log(await mindText(rest.join(" ").trim() || undefined));

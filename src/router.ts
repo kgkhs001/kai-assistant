@@ -9,6 +9,7 @@
 // Lanes are only used with the Claude brain; the local and server brains have one model each.
 
 import { config, type Effort } from "./config.js";
+import { learnedDeep, taskKind, threadNeedsDeep } from "./routelearn.js";
 
 export type Lane = "quick" | "standard" | "deep";
 export type Route = { lane: Lane; model: string; effort: Effort; why: string };
@@ -112,19 +113,43 @@ export function route(prompt: string, opts: { voice?: boolean } = {}): Route {
   return make("standard", lookup && DEEP.test(text) ? "a lookup, not a decision" : "default");
 }
 
+/** Code work big enough to want Opus from the start: a new system, a redesign, money or security. */
+const BIG_CODE = new RegExp(
+  String.raw`\b(?:architect(?:ure)?|refactor|redesign|rewrite|from scratch|migrat\w*|schema|security|audit|billing|payments?|payouts?|stripe connect|auth(?:entication)?|permissions?|rls|onboarding (?:flow|wizard)|wizard|multi-?tenant|race condition|memory leak|new (?:feature|app|service|system|product)|build(?:ing)? (?:the|a|an|out)\b.{0,50}\b(?:system|engine|integration|add-on|platform|pipeline|dashboard|app))`,
+  "i",
+);
+
 /**
- * Background tasks: code work and anything that needs judgment gets Opus; research and drafts get Sonnet. Judged by the
- * title and the opening of the brief, which say what the job is: the rest is context, and a long brief nearly always
- * mentions Supabase, CI or "fix the" somewhere. Judged on the whole brief, a disk cleanup, a crawl status check and
- * a run of outreach emails all went to Opus (39 of 90 such tasks, Nov 20 to Dec 4).
+ * Background tasks. Code in his projects runs on Sonnet at high effort: most of it is pushes, merges, PR fixes and
+ * one-file changes (297 of the 412 Opus code tasks to Dec 11 finished for under $3), and Sonnet is within a few
+ * points of Opus on coding at half the price. Opus takes code work that's big from the start (BIG_CODE, a long
+ * brief), a follow-up to work that didn't hold (threadNeedsDeep), and any kind of job where Sonnet's work keeps
+ * getting redone (learnedDeep, routelearn.ts). Judged by the title and the opening of the brief, which say what the
+ * job is: the rest is context, and a long brief nearly always mentions Supabase, CI or "fix the" somewhere.
  */
-export function routeTask(t: { instructions: string; title?: string; project?: string; origin?: "auto" }): Route {
+export function routeTask(
+  t: { instructions: string; title?: string; project?: string; origin?: "auto"; thread?: number },
+  learned: { deepKind: (kind: string) => boolean; redone: (thread: number | undefined) => boolean } = { deepKind: learnedDeep, redone: threadNeedsDeep },
+): Route {
   const text = `${t.title ?? ""}\n${t.instructions.slice(0, 400)}`;
   const make = (lane: Lane, why: string): Route => ({ lane, model: modelFor(lane), effort: lane === "deep" ? "high" : "medium", why });
   if (!config.routing) return { lane: "standard", model: config.model, effort: config.effort, why: "routing off" };
-  if (t.project) return make("deep", "code in one of his projects");
+  if (DEEP_ASK.test(text)) return make("deep", "he asked for it");
+  if (t.project) {
+    if (learned.redone(t.thread)) return make("deep", "code; the last try in this thread didn't hold");
+    if (BIG_CODE.test(text) || t.instructions.length > 1500) return make("deep", "big code work in one of his projects");
+    const kind = taskKind(t);
+    if (learned.deepKind(kind)) return make("deep", `code; ${kind} keeps getting redone on Sonnet`);
+    return { lane: "standard", model: modelFor("standard"), effort: "high", why: "code in one of his projects" };
+  }
   // Routine work Kai started by itself: skill text is full of words that look like engineering, and his plan pays for it.
   if (t.origin) return make("standard", "routine work it started itself");
-  if (DEEP_ASK.test(text) || DEEP.test(text)) return make("deep", "engineering or a real decision");
+  if (learned.redone(t.thread)) return make("deep", "the last try in this thread didn't hold");
+  if (DEEP.test(text)) {
+    // A short brief that's a lookup or one step only mentions engineering ("check whether the migration ran").
+    const head = (t.title ?? t.instructions).trim();
+    if (words(head) <= 14 && LOOKUP.test(head) && !JUDGMENT.test(head)) return make("standard", "a lookup, not a decision");
+    return make("deep", "engineering or a real decision");
+  }
   return make("standard", "research or drafting");
 }

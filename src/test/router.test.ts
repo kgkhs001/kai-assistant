@@ -85,7 +85,36 @@ test("markers the voice app adds don't change the lane", () => {
   assert.equal(route("[Cut in while you were talking] actually fix the promos bug first").lane, "deep");
 });
 
-test("background code tasks always get Opus; research gets Sonnet", () => {
-  assert.equal(routeTask({ instructions: "add a column", project: "kanha" }).model, "opus");
-  assert.equal(routeTask({ instructions: "find what cottages near Conway charge on fall weekends" }).model, "sonnet");
+const none = { deepKind: () => false, redone: () => false };
+
+test("everyday code tasks in his projects run on Sonnet at high effort; research gets Sonnet", () => {
+  for (const [title, instructions] of [
+    ["pushing the CORS fix and opening the PR for Sawyer", "Push the CORS fix branch and open a PR."],
+    ["fixing PR 34 — display changes on the wrong page", "The display change landed on the wrong page; move it."],
+    ["the WM Cottages link go-live and check", "Point the WM Cottages link at the new page and check it."],
+    ["add a column", "add a column"],
+  ]) {
+    const r = routeTask({ title, instructions, project: "kanha" }, none);
+    assert.equal(r.model, "sonnet", title);
+    assert.equal(r.effort, "high", title);
+  }
+  assert.equal(routeTask({ instructions: "find what cottages near Conway charge on fall weekends" }, none).model, "sonnet");
+});
+
+test("big code work, a follow-up to work that didn't hold, and kinds Sonnet keeps getting wrong go to Opus", () => {
+  for (const title of ["the guided tenant onboarding wizard", "the voice cost-plus billing build", "refactor the booking engine", "security audit of the Kanha API"]) {
+    assert.equal(routeTask({ title, instructions: title, project: "kanha" }, none).model, "opus", title);
+  }
+  assert.equal(routeTask({ instructions: "x ".repeat(800), project: "kanha" }, none).model, "opus");
+  const redone = routeTask({ title: "the price rule, again", instructions: "Still wrong on Booking.com", project: "kanha", thread: 7 }, { deepKind: () => false, redone: (t) => t === 7 });
+  assert.equal(redone.model, "opus");
+  assert.match(redone.why, /didn't hold/);
+  const learned = routeTask({ title: "fix the OTA sync", instructions: "fix the OTA sync", project: "kanha" }, { deepKind: (k) => k === "kanha:fix", redone: () => false });
+  assert.equal(learned.model, "opus");
+  assert.equal(routeTask({ title: "use opus: add a column", instructions: "think hard about it", project: "kanha" }, none).model, "opus");
+});
+
+test("a background brief that's a lookup stays on Sonnet even with engineering words", () => {
+  assert.equal(routeTask({ title: "check whether the migration ran", instructions: "check whether the migration ran on prod" }, none).model, "sonnet");
+  assert.equal(routeTask({ title: "compare Channex and Cloudbeds", instructions: "compare Channex and Cloudbeds for OTA sync" }, none).model, "opus");
 });
