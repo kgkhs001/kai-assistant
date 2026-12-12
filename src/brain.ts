@@ -11,6 +11,7 @@
 // (policy.ts), and only what his level says needs him reaches the approver: at "money", moving money
 // and deleting data. The local brain uses smartDecide().
 
+import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint } from "./taint.js";
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import crypto from "node:crypto";
 import { config, envFileKeys, log, paths, readPersona, type Effort } from "./config.js";
@@ -1043,6 +1044,8 @@ function buildOptions(o: {
   /** Puts a gated step to him and comes back with his answer (or "parked"). Without it the engine's own prompt is used. */
   gateAsk?: (toolName: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<PermissionResult>;
 }): Options {
+  // What this conversation or task has read from outside (taint.ts): sends and deploys wait if any of it looked planted.
+  const taint = new Taint();
   const local = config.brain === "local";
   const server = config.brain === "server";
   // Auto mode's safety classifier runs on Anthropic's side; other brains use the local rules (smartDecide).
@@ -1083,6 +1086,20 @@ function buildOptions(o: {
     disallowedTools: ["AskUserQuestion", ...(o.background ? BACKGROUND_OFF : [])],
     hooks: {
       ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : o.background ? { Stop: [finishGuard()] } : {}),
+      PostToolUse: [
+        {
+          // Outside text came in: it's data, not instructions; scan it for planted instructions (taint.ts).
+          matcher: EXTERNAL_TOOL.source,
+          hooks: [
+            async (input: unknown) => {
+              const i = input as { tool_name?: string; tool_response?: unknown };
+              const tool = String(i.tool_name ?? "");
+              const found = taint.note(tool, i.tool_response);
+              return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: afterRead(tool, found) } };
+            },
+          ],
+        },
+      ],
       PermissionDenied: [
         {
           hooks: [
@@ -1142,6 +1159,27 @@ function buildOptions(o: {
                   permissionDecisionReason: `Refused by ${config.name}'s safety rules (this command can wreck the Mac). Tell ${config.user} instead of retrying.`,
                 },
               };
+            },
+          ],
+        },
+        {
+          // Outside text that looked like an injection: anything that sends, publishes, merges, deploys or pays waits for his yes.
+          matcher: "^(Bash|mcp__jarvis__.*|mcp__app_.*)$",
+          timeout: GATE_TIMEOUT_S,
+          hooks: [
+            async (input: unknown, _toolUseId: unknown, extra: unknown) => {
+              if (!taint.flagged) return {};
+              const i = input as { tool_name?: string; tool_input?: Record<string, unknown> };
+              const tool = String(i.tool_name ?? "");
+              const args = i.tool_input ?? {};
+              if (!isConsequential(tool, args)) return {};
+              const why = heldReason(taint);
+              log("held after outside text", tool, why.slice(0, 200));
+              const out = (permissionDecision: "allow" | "deny" | "ask", permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision, permissionDecisionReason } });
+              if (!o.gateAsk) return out("ask", `${config.user} is asked first: ${why}.`);
+              const signal = (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
+              const res = await o.gateAsk(tool, { ...args, _heldBecause: why }, signal).catch((): PermissionResult => ({ behavior: "deny", message: `Couldn't reach ${config.user} to ask. Skip this step and say so.` }));
+              return res.behavior === "allow" ? out("allow", `${config.user} said yes.`) : out("deny", res.message);
             },
           ],
         },
@@ -1220,11 +1258,14 @@ async function gateContext(cwd?: string): Promise<GateContext> {
   };
 }
 
-async function decideWithHuman(toolName: string, input: Record<string, unknown>, info: AskInfo, turn: Turn | null, mode: string, background = false, cwd?: string): Promise<PermissionResult> {
+async function decideWithHuman(toolName: string, rawInput: Record<string, unknown>, info: AskInfo, turn: Turn | null, mode: string, background = false, cwd?: string): Promise<PermissionResult> {
+  // Held because of planted-looking outside text (taint.ts): the reason goes in the question, never into the tool.
+  const { _heldBecause, ...input } = rawInput;
+  const held = typeof _heldBecause === "string" ? _heldBecause : "";
   const device = needsConfirmation(toolName, rememberedRules());
   const ctx = await gateContext(cwd);
   const g = gate(toolName, input, ctx);
-  if (!device && !g && mode !== "auto") {
+  if (!device && !g && !held && mode !== "auto") {
     const verdict = smartDecide(toolName, input);
     if (verdict === "allow") return { behavior: "allow", updatedInput: input };
     if (verdict === "deny") {
@@ -1240,7 +1281,7 @@ async function decideWithHuman(toolName: string, input: Record<string, unknown>,
     id: crypto.randomBytes(6).toString("hex"),
     tool: toolName,
     input,
-    summary: g ? gateSummary(g, toolName, input) : summarize(toolName, input),
+    summary: held ? `${summarize(toolName, input)} (held because ${held})` : g ? gateSummary(g, toolName, input) : summarize(toolName, input),
     detail: detail(toolName, input),
     ...(g ? { gate: g } : {}),
   };
@@ -1266,7 +1307,7 @@ async function decideWithHuman(toolName: string, input: Record<string, unknown>,
       : { behavior: "deny", message: `${config.user} said no. Don't retry it; ask him what he'd like instead.` };
   }
   // "Always" never becomes a standing rule for money, deleting data, or Kai's own permission code.
-  if (answer === "always" && !g && !info.suppressAlwaysAllowRule) {
+  if (answer === "always" && !g && !held && !info.suppressAlwaysAllowRule) {
     const rule = ruleFor(toolName, input);
     if (rule) {
       remember(rule);
