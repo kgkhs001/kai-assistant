@@ -167,7 +167,7 @@ export function opsTools() {
         name: z.string().min(2).describe("lowercase-hyphenated"),
         description: z.string().min(1).describe("One line: what it does"),
         when: z.string().describe("What Krishna would say, or what has to be true"),
-        body: z.string().min(1).describe("The procedure: numbered steps, what done looks like, what never to do"),
+        body: z.string().min(1).describe("The procedure: numbered steps, what done looks like, what never to do. Files it keeps between runs (its code, a journal): name their folder by full path here (~/.jarvis/workspace/<name>), which is what keeps tidy-up off them"),
         schedule: z.string().optional().describe('"daily 08:30", "weekdays 08:30", "sun 14:00", "every 6h"'),
         only_if: z.string().optional().describe("Only run while a check whose id starts with this is red: money., company.kanha, system."),
         project: z.string().optional().describe("Run in a copy of this project"),

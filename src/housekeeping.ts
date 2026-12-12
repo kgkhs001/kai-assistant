@@ -7,8 +7,9 @@
 //     old logs and digests, engine transcripts past their use): deleted.
 //   - It might be the only copy of something (a scratch folder's own files, an old backup, a note in memory, a tool Kai
 //     built): never deleted. It goes to the Trash or to ~/.jarvis/archive, where he can get it back.
-// And three things are never touched at all: anything a running task is using, a git copy with work that isn't on a
-// remote, and a conversation that something may still pick up (a parked step, the thread he's in).
+// And four things are never touched at all: anything a running task is using, a git copy with work that isn't on a
+// remote, a conversation that something may still pick up (a parked step, the thread he's in), and a workspace folder
+// a routine lives in (a skill, a saved tool or the agenda names it by path, or it holds a .keep file).
 //
 // Every path is checked to be inside the folder it's supposed to be in before anything is removed.
 
@@ -50,6 +51,8 @@ export type TidyOptions = {
   /** Conversations something may still resume, and folders something is working in right now. */
   keepSessions?: Set<string>;
   busyDirs?: string[];
+  /** Text of what runs on its own (skills, saved tools, the agenda). A workspace entry named in it by path is never touched. */
+  routineText?: string;
   // How long things are kept.
   transcriptDays?: number;
   stripAfterDays?: number;
@@ -153,6 +156,41 @@ function regenerables(dir: string, depth = 3): string[] {
   };
   walk(dir, depth);
   return out;
+}
+
+/**
+ * What runs on its own and may name a workspace folder as its home: every skill (a schedule's procedure), the tools Kai
+ * built, and the agenda's follow-ups. December 2026: the options routine kept its engine, journal and profile in
+ * ~/.jarvis/workspace/trading, and a sweep of "old scratch" took all of it while the schedule kept firing.
+ */
+async function routineText(): Promise<string> {
+  const parts: string[] = [];
+  try {
+    const { skills } = await import("./skills.js");
+    for (const s of skills()) parts.push(s.body, s.description, s.when);
+  } catch {
+    /* no skills */
+  }
+  try {
+    for (const f of fs.readdirSync(paths.tools).filter((n) => n.endsWith(".json"))) parts.push(fs.readFileSync(path.join(paths.tools, f), "utf8"));
+  } catch {
+    /* no tools */
+  }
+  try {
+    parts.push(fs.readFileSync(paths.agenda, "utf8"));
+  } catch {
+    /* no agenda */
+  }
+  return parts.join("\n");
+}
+
+/** Is this workspace entry somewhere a routine lives (named by path in `text`), or marked to keep (a .keep file in it)? */
+export function heldByRoutine(root: string, name: string, text: string): boolean {
+  if (fs.existsSync(path.join(root, name, ".keep"))) return true;
+  if (!text) return false;
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // "workspace/trading" where the name ends: trading/run.sh, "trading", trading) or a full stop, but not trading-old.
+  return new RegExp(`${esc(path.basename(root))}/${esc(name)}(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9_-])`).test(text);
 }
 
 const isVenv = (dir: string) => fs.existsSync(path.join(dir, "pyvenv.cfg"));
@@ -261,6 +299,7 @@ async function tidyWorkspace(o: TidyOptions & { dryRun: boolean; now: number }):
   const stripAfter = (o.stripAfterDays ?? 3) * DAY;
   const trashAfter = (o.trashAfterDays ?? 21) * DAY;
   const busy = o.busyDirs ?? allTasks().filter((t) => ["queued", "running", "waiting"].includes(t.status) && t.cwd).map((t) => t.cwd as string);
+  const routines = o.routineText ?? (o.home ? "" : await routineText());
   const did: string[] = [];
   let freed = 0;
   let stripped = 0;
@@ -283,6 +322,8 @@ async function tidyWorkspace(o: TidyOptions & { dryRun: boolean; now: number }):
     const st = fs.lstatSync(full, { throwIfNoEntry: false });
     if (!st || st.isSymbolicLink()) continue;
     if (busy.some((b) => b === full || b.startsWith(full + path.sep))) continue;
+    // A routine's home (its code, its journal): not scratch, however old, and not even its dependencies.
+    if (heldByRoutine(root, name, routines)) continue;
     const age = o.now - touchedAt(full);
 
     if (!st.isDirectory()) {
