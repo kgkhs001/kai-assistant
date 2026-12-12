@@ -364,6 +364,11 @@ setup_voice() {
       curl -fL --progress-bar -o "$TTS/$f.part" "$BASE/$f" && mv "$TTS/$f.part" "$TTS/$f" || return 1
     fi
   done
+  # The half-precision model is what the voice uses by default (lighter); the full one stays as the fallback.
+  if [ ! -s "$TTS/kokoro-v1.0.fp16.onnx" ]; then
+    note "Downloading the lighter voice model…"
+    curl -fL --progress-bar -o "$TTS/kokoro-v1.0.fp16.onnx.part" "$BASE/kokoro-v1.0.fp16.onnx" && mv "$TTS/kokoro-v1.0.fp16.onnx.part" "$TTS/kokoro-v1.0.fp16.onnx" || note "Couldn't download it; the voice keeps the full model."
+  fi
   [ -s "$TTS/kokoro-v1.0.onnx" ] && [ -s "$TTS/voices-v1.0.bin" ]
 }
 
