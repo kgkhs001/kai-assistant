@@ -690,6 +690,8 @@ class LiveSession {
   private lastAside = 0;
   /** What he asked last time, so asking for the same thing again is noticed (isPushback). */
   private lastAsk = "";
+  /** Turns run in this process so far: the first one pays for the process starting. */
+  private runs = 0;
   /** A study session is on until then (studySession): its follow-ups ("ok, the next one") are teaching turns too. */
   private studyUntil = 0;
 
@@ -835,6 +837,7 @@ class LiveSession {
     };
     opts.abort?.signal.addEventListener("abort", onAbort, { once: true });
 
+    const t0 = performance.now();
     const r = routeFor(prompt, opts);
     if (r) await this.applyRoute(r).catch((e) => log("route failed", String(e)));
     // What he's looking at, and what Kai already knows about what he just said: both fetched while the other is.
@@ -844,6 +847,7 @@ class LiveSession {
     ]);
 
     const acc = newAccumulator();
+    const prepMs = performance.now() - t0;
     const replied = new Promise<void>((done) => {
       this.pending = { filter: new TurnFilter(mine), acc, done, staleText: "" };
     });
@@ -864,6 +868,23 @@ class LiveSession {
       this.lastUsed = Date.now();
     }
     if (acc.sessionId) this.sessionId = acc.sessionId;
+    // One line a turn, numbers only (speed.ts reads them back for `kai speed`): which lane and why, how long before the
+    // ask reached the model (route + recall + presence), how long until the first words, and until it was done.
+    log(
+      "turn",
+      this.key,
+      r?.lane ?? "single",
+      this.model,
+      this.effortNow,
+      `prep=${Math.round(prepMs)}`,
+      `first=${acc.firstTextAt ? Math.round(acc.firstTextAt - t0) : -1}`,
+      `total=${Math.round(performance.now() - t0)}`,
+      `tools=${acc.tools}`,
+      `cold=${this.runs++ === 0 ? 1 : 0}`,
+      `words=${whatHeSaid(prompt).split(/\s+/).filter(Boolean).length}`,
+      `end=${opts.abort?.signal.aborted ? "stopped" : acc.error ? "error" : "ok"}`,
+      `why=${(r?.why ?? "one model").replace(/\s+/g, "_")}`,
+    );
     return finish(acc, this.sessionId, Boolean(opts.abort?.signal.aborted), status);
   }
 
@@ -1281,10 +1302,13 @@ type Acc = {
   headsUp: boolean;
   headsUpTimer?: NodeJS.Timeout;
   ended: boolean;
+  /** For the turn's timing line: when the first words of the answer arrived (0: none yet), and how many tools it used. */
+  firstTextAt: number;
+  tools: number;
   /** A teaching turn's words from before show was called: dropped once it is, said at the end if it never is. */
   held: string;
 };
-export const newAccumulator = (): Acc => ({ streamed: "", finalText: "", costUsd: 0, turns: 0, sessionId: "", msgText: "", msgHasTool: false, draftFrom: 0, drafts: 0, headsUp: false, ended: false, held: "" });
+export const newAccumulator = (): Acc => ({ streamed: "", finalText: "", costUsd: 0, turns: 0, sessionId: "", msgText: "", msgHasTool: false, draftFrom: 0, drafts: 0, headsUp: false, ended: false, firstTextAt: 0, tools: 0, held: "" });
 
 /** The board tools: once one is called, a teaching turn may talk. */
 const DRAWS = /^mcp__jarvis__(?:show|hud_present)$/;
@@ -1354,8 +1378,10 @@ export function consume(msg: SDKMessage, acc: Acc, turn: Turn | null): boolean {
         acc.drafts = 0;
       } else if (ev.type === "content_block_start" && /tool_use$/.test(ev.content_block?.type ?? "")) {
         acc.msgHasTool = true;
+        acc.tools++;
         if (DRAWS.test((ev.content_block as { name?: string } | undefined)?.name ?? "")) drew(acc, turn);
       } else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
+        if (!acc.firstTextAt) acc.firstTextAt = performance.now();
         if (turn?.voice) {
           acc.msgText += ev.delta.text;
           draft(acc, turn);

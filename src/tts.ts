@@ -83,6 +83,7 @@ function start(): Promise<void> {
     });
     proc = p;
     lastUsedAt = Date.now();
+    const startedAt = Date.now();
     const startTimer = setTimeout(() => reject(new Error("voice worker took too long to start")), 60_000);
     p.stderr.on("data", (d: Buffer) => {
       const s = d.toString().trim();
@@ -112,7 +113,7 @@ function start(): Promise<void> {
       if (msg.ready !== undefined) {
         clearTimeout(startTimer);
         if (msg.ready) {
-          log("tts: worker ready");
+          log("tts: worker ready", `load=${Date.now() - startedAt}ms`);
           resolve();
         } else {
           reject(new Error(msg.error ?? "voice worker failed to load"));

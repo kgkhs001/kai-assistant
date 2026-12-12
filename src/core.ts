@@ -466,8 +466,9 @@ let shedding = false;
  * Memory is tight: give back what Kai is holding but not using. At most once a minute.
  *
  * Speed comes first, so how much is let go depends on how bad it is:
- *   - tight (most of the day on an 8 GB Mac): only the voice model, and only once it has been quiet for five minutes
- *     (it otherwise sits on about 900 MB for half an hour after the last thing Kai said). Nothing that would slow
+ *   - tight (most of the day on an 8 GB Mac): only the voice model, and only once it has been quiet for twenty
+ *     minutes while he's at the Mac, five once he's stepped away (it otherwise sits on about 900 MB for half an
+ *     hour after the last thing Kai said, but bringing it back takes ten seconds or more when the Mac is full). Nothing that would slow
  *     the next answer: the embedding model stays loaded for recall.
  *   - out of memory: the voice model after 45 seconds of quiet, Ollama's embedding model (about 1 GB) after 30 if
  *     it's the one in use and loaded (the core's own model has nothing to give back: it's read from its file as
@@ -483,7 +484,9 @@ async function shed(t: CoreTick): Promise<void> {
   try {
     const freed: string[] = [];
     const { shedTts } = await import("./tts.js");
-    if (shedTts(out ? 45_000 : 5 * 60_000)) freed.push("the voice model");
+    // A reload costs ten seconds or more on a full Mac (measured Dec 10: 10 s and 14 s), so while he's sitting there
+    // it's only let go after twenty quiet minutes; five when he's stepped away (the wake word starts it loading again).
+    if (shedTts(out ? 45_000 : t.active ? 20 * 60_000 : 5 * 60_000)) freed.push("the voice model");
     if (out) {
       const { unloadEmbed } = await import("./ollama.js");
       if (await unloadEmbed()) freed.push("the embedding model");

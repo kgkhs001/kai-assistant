@@ -243,6 +243,20 @@ async function main(): Promise<void> {
       console.log(tidyText(await tidy({ dryRun: rest.includes("--dry-run"), only: only.length ? only : undefined })));
       return;
     }
+    case "speed": {
+      // How fast it's been answering, from its own log: by lane, cold against warm, and where the time went.
+      const { speedText } = await import("./speed.js");
+      const file = path.join(paths.logs, "jarvis.log");
+      const size = fs.existsSync(file) ? fs.statSync(file).size : 0;
+      const fd = size ? fs.openSync(file, "r") : -1;
+      const buf = Buffer.alloc(Math.min(size, 8_000_000));
+      if (fd >= 0) {
+        fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+        fs.closeSync(fd);
+      }
+      console.log(speedText(buf.toString("utf8").split("\n"), { days: Number(rest[0]) || 7 }));
+      return;
+    }
     case "mind": {
       const { mindText } = await import("./mind.js");
       console.log(await mindText(rest.join(" ").trim() || undefined));

@@ -10,12 +10,21 @@ A native core, in Rust (`core/`, `src/core.ts`, `kai core`). The first piece of 
 
 - **Kai no longer uses the Mac up.** It used to start up to four background tasks at once however full memory was. A small program (`kai-core`, under 1 MB, built by `mac/install.sh` when Rust is installed) now runs beside the engine, reads memory pressure straight from macOS (the same signal as Activity Monitor's graph, plus swap and how fast it's growing), and says how many may run: four when there's room, two while memory is tight and you're at the Mac (three when you're away), one when it has run out. Tasks start one at a time with a pause between, so the next reading shows what the last one costs. Something you asked for always gets a slot; Kai's own chores (routines, self-repair) wait for a better moment while it's tight.
 - **It knows whose process is whose.** Every background task's Claude process is started with `KAI_TASK=<number>`, and everything it starts inherits that. So `kai core` shows what each task is holding, and what a finished task left running, even after its parent died.
-- **It gives memory back, speed first.** While memory is tight, the voice model is let go after five quiet minutes (it used to hold about 900 MB for half an hour). When memory runs out: the voice model after 45 seconds, the embedding model (about 1 GB), and finished tasks' leftovers, at once. Both models load again by themselves. Nothing that would slow the next answer is dropped while there's still room.
+- **It gives memory back, speed first.** While memory is tight, the voice model is let go after twenty quiet minutes while you're at the Mac and five once you've stepped away (it used to hold about 900 MB for half an hour whatever else was going on). When memory runs out: the voice model after 45 seconds, the embedding model (about 1 GB), and finished tasks' leftovers, at once. Both models load again by themselves. Nothing that would slow the next answer is dropped while there's still room.
 - **It steps aside.** While you're at the Mac and the processor is saturated (or memory has run out), task processes run at background priority: the efficiency cores, behind everything you're doing. When it eases or you step away, they get their priority back.
 - **It can't get in the way.** If the binary isn't built, `JARVIS_CORE=off` is set, or it keeps failing, the engine runs by the old rules. It exits when the engine does.
 - `kai core` shows memory, the level and why, how much may run, what Kai and each task hold, and the biggest processes. Also in `/api/status` (`core`) and `/api/core`.
 - Switches in `~/.jarvis/jarvis.env`: `JARVIS_CORE=off`, `KAI_CORE_QOS=auto|off|always`, `KAI_CORE_WARN_SLOTS=2`, `KAI_CORE_WARN_SLOTS_AWAY=3`, `KAI_CORE_RAMP_MS=10000`, `KAI_CORE_WARN_PCT=88`.
 - Tests: `cargo test` in `core/` (the rules, with made-up readings, and the real process table), and `src/test/core.test.ts` (the engine's side, and the real binary driving the real task runner when it's built).
+
+### What changed on Dec 10, 2026: answering faster, and knowing how fast
+
+What the first day with the native core showed, in Kai's own log, and what was done about it.
+
+- **Every turn is timed** (`kai speed`, `src/speed.ts`). There was no record of how long an answer took, so "make it faster" had nothing to go on. Each turn in a live conversation now leaves one line of numbers: the lane and why, how long before the ask reached the model, how long until the first words, until it was done, how many tools it used, and whether the conversation's process had to start first. `kai speed` (or `kai speed 30` for thirty days) reads them back by lane, cold against warm, with recall and the voice model beside them. The asks themselves aren't in those lines.
+- **A deep-lane word is no longer a deep job.** "Did the migration run", "open the pull request" and "what's the plan for today" went to Opus at high effort because of one word each. A short ask that starts like a lookup or a command and asks for no judgment now stays on Sonnet; "is it safe to run the migration", "what's the best pricing model", "why is the deploy failing" and "how does the billing webhook work" still go deep. "What's wrong with…", "root cause", "figure out why" and "help me decide" now go deep where they didn't. This is from reading the rules, not from your asks (they aren't kept anywhere this could read): `kai speed` shows why each turn went where it did, and flags short asks that went deep.
+- **The voice model isn't dropped while you're sitting there.** Bringing it back takes ten seconds or more when the Mac is full (10 s and 14 s on Dec 10), and the first pass let it go after five quiet minutes whenever memory was tight, which on this Mac is most of the day. Now: twenty quiet minutes while you're at the Mac, five once you've stepped away, 45 seconds when memory has actually run out. Each load is timed in the log.
+- **What the log says is still slow, and isn't fixed here:** the voice model itself. It holds about 900 MB, and in the week to Dec 10 it was stopped 27 times for hanging on a sentence and a spoken reply timed out 19 times, probably because macOS had swapped it out (that part is a guess: nothing measures it yet). A lighter voice engine is the next thing worth doing, the way the embedding model was. Recall after the move to the core's model: 94 to 156 ms on this Mac under load (it was 238 ms usually, 663 ms for the slow one in ten).
 
 ### What changed on Dec 9, 2026, second pass: memory's embedding model, and a review of the first pass
 
@@ -92,6 +101,7 @@ kai learn                 run the learning pass now
 kai cleanup [--dry-run]   clear finished task copies
 kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, leftover dev servers, logs)
 kai core                  how tight memory is, how much may run, and what Kai and each task are holding
+kai speed                 how fast it's been answering: by lane, cold against warm, recall, the voice model
 kai initiative            what it's holding to follow up on, and what it did on its own
 kai tools                 the tools it has built for itself
 kai mind [something]      how memory stands, or what would come to mind for something you'd say
@@ -278,6 +288,7 @@ src/core.ts         the engine's side of the native core: how much may run, givi
 core/               the native core itself (Rust): policy.rs (the rules), tree.rs (whose process is whose),
                     sample.rs (reading the machine), qos.rs (background priority), embed.rs (the embedding model:
                     tokenizer and forward pass), main.rs (the JSON-lines protocol)
+src/speed.ts        `kai speed`: the timing line each turn leaves in the log, read back
 src/embedder.ts     which model makes memory's vectors (the core's, or Ollama's)
 src/vectors.ts      how notes' vectors are compared, and two models set side by side on the same notes
 src/devices.ts      external devices from devices.json (MCP servers) + the physical-action safety gate

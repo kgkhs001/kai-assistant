@@ -2,6 +2,8 @@
 //   quick     Sonnet, low effort: lookups and one-step Mac actions ("what time is it", "pause the music", "add a reminder")
 //   standard  Sonnet, medium effort: most things
 //   deep      Opus, high effort: code, debugging, architecture, plans, decisions, analysis, writing that matters
+// A deep-lane word isn't a deep job: "did the migration run" and "open the pull request" are a lookup and one step,
+// so a short ask that starts like a lookup or a command and asks for no judgment stays out of the deep lane.
 // He can always steer it: "think hard about…" / "use Opus" → deep; "quick," → quick.
 // The live conversation switches model and effort per request without restarting (setModel / effortLevel).
 // Lanes are only used with the Claude brain; the local and server brains have one model each.
@@ -22,6 +24,8 @@ const DEEP = new RegExp(
     String.raw`\b(?:bug|debug|fix(?:es|ing)? (?:the|a|this|that|my)|refactor|implement|architect(?:ure)?|schema|migration|endpoint|api route|stack ?trace|exception|segfault|race condition|memory leak|type ?error|compile|build (?:is )?(?:failing|broken)|tests? (?:are |is )?(?:failing|broken|red)|pull request|code review|review (?:the|my|this) (?:code|pr|diff)|write (?:a |the )?(?:function|script|test|class|component|query|migration)|sql|regex|typescript|python|next\.?js|supabase|prisma|stripe connect|rls|deploy pipeline|ci\b|docker|kubernetes|webhooks?|security (?:review|audit)|billing|metered|call limits|production ship|ship (?:it )?to production|playwright)\b`,
     // planning, strategy, decisions, analysis
     String.raw`\b(?:plan (?:out|for|the|my)|strategy|roadmap|trade-?offs?|pros and cons|should (?:i|we)\b.{0,60}\b(?:or|vs\.?|versus)\b|compare|analy[sz]e|analysis|comparison|evaluate|audit|break ?even|pricing (?:model|strategy|tiers?)|business (?:plan|model)|forecast|projection|due diligence|system design|design (?:the|a) system|prd|spec(?:ification)?\b)`,
+    // working something out
+    String.raw`\b(?:root cause|figure out why|help me (?:decide|think (?:this|it) through)|what(?:'s| is) the best way to|what(?:'s| is) wrong with)\b`,
     // writing that matters
     String.raw`\b(?:contract|proposal|pitch(?: deck)?|cover letter|legal|terms of service|privacy policy|patent|negotiat\w*|investor|grant application)\b`,
   ].join("|"),
@@ -56,6 +60,24 @@ const QUICK = new RegExp(
   "i",
 );
 
+/** Starts like a lookup or a one-step command (after "hey", "can you", "please"). */
+const LOOKUP = new RegExp(
+  String.raw`^(?:(?:hey|ok(?:ay)?|so|um+|uh+|yo|and|also|kai|can you|could you|would you|please)\b[\s,]*)*(?:` +
+    [
+      String.raw`what(?:'s| is| are| was| were)?\b`,
+      String.raw`(?:did|is|are|was|were|has|have|does|do|when|where|who|which)\b`,
+      String.raw`how (?:many|much|long|far|old|often)\b`,
+      String.raw`(?:open|show|pull up|bring up|list|check|read|find|search|look up|go to|send|text|email|call|run|start|stop|restart|re-?run|merge|approve|close)\b`,
+      String.raw`tell me (?:the|when|where|who|how (?:many|much))\b`,
+    ].join("|") +
+    `)`,
+  "i",
+);
+
+/** A lookup in form that still asks for judgment: "is this schema right", "what's the best pricing model", "how does the webhook work". */
+const JUDGMENT =
+  /\b(?:best|better|worse|worth|safe|risk\w*|right(?! (?:now|away|here|there|after|before))|wrong|correct|make sense|should|would you|do you think|what do you think|recommend\w*|trade-?offs?|pros and cons|options|difference between|compar\w+|versus|vs\.?|why|root cause|explain|how (?:does|do|did|would|should|could|can))\b/i;
+
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
 /** Strip what the engine adds around a spoken request ("[Voice. …]") before judging it. */
@@ -82,11 +104,12 @@ export function route(prompt: string, opts: { voice?: boolean } = {}): Route {
   if (DEEP_ASK.test(text)) return make("deep", "he asked for it");
   if (STANDARD_ASK.test(text)) return make("standard", "he asked for it");
   if (/\buse haiku\b/i.test(text)) return make("quick", "he asked for it");
-  if (DEEP.test(text)) return make("deep", "engineering or a real decision");
   const n = words(text);
+  const lookup = n <= 14 && LOOKUP.test(text) && !JUDGMENT.test(text);
+  if (DEEP.test(text) && !lookup) return make("deep", "engineering or a real decision");
   if (n <= 14 && (QUICK.test(text) || QUICK_ASK.test(text))) return make("quick", "one quick step");
   if (n <= 4) return make("quick", "short");
-  return make("standard", "default");
+  return make("standard", lookup && DEEP.test(text) ? "a lookup, not a decision" : "default");
 }
 
 /**
