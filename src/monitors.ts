@@ -315,6 +315,11 @@ export const MONITORS: Monitor[] = [
     id: "connections",
     everyMin: 360,
     run: async () => [
+      // His mail: the inbox scout drafts his replies once one mailbox is connected.
+      await import("./scheduler.js").then((m) => m.hasConnected("mail")).then(
+        (on) => ({ id: "connect.mail", group: "connect", title: "Email", level: (on ? "ok" : "info") as Level, summary: on ? "Connected" : "Not connected", needs: on ? undefined : "kai mail connect kanha (the Kanha inbox), or kai connect gmail. Then Kai drafts your replies." }),
+        () => ({ id: "connect.mail", group: "connect", title: "Email", level: "info" as Level, summary: "Couldn't check" }),
+      ),
       { id: "connect.phone", group: "connect", title: "Phone", level: config.telegram.token && config.telegram.chatId ? "ok" : "info", summary: config.telegram.token && config.telegram.chatId ? "Telegram on" : "Not connected", needs: config.telegram.token ? undefined : `Message @BotFather, /newbot, then: ${config.name.toLowerCase()} phone <token>` },
       { id: "connect.stripe", group: "connect", title: "Stripe live data", level: config.stripeReadKey ? "ok" : "info", summary: config.stripeReadKey ? "Connected" : "Not connected", needs: config.stripeReadKey ? undefined : "Stripe → Developers → API keys → Create restricted key, read-only. Put it in jarvis.env as STRIPE_READ_KEY" },
       { id: "connect.canvas", group: "connect", title: "Canvas", level: config.canvas.token ? "ok" : "info", summary: config.canvas.token ? "Connected" : "Not connected", needs: config.canvas.token ? undefined : "Canvas → Account → Settings → New Access Token. Put it in jarvis.env as CANVAS_TOKEN" },

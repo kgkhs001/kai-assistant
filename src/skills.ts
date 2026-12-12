@@ -21,6 +21,8 @@ export type Skill = {
   when: string;
   schedule?: string;
   only_if?: string;
+  /** Runs only once this is connected ("mail": a mailbox or the Gmail app), so a scout doesn't spend usage on nothing. */
+  requires?: string;
   /** Run in this project's copy of the code. */
   project?: string;
   /** Scheduled runs are told to him like work he asked for (a review he wants to hear), not run quietly. */
@@ -47,6 +49,7 @@ export function parseSkill(raw: string, file: string, learned: boolean): Skill |
     when: meta.when ?? "",
     schedule: meta.schedule || undefined,
     only_if: meta.only_if || undefined,
+    requires: meta.requires || undefined,
     project: meta.project || undefined,
     tell: /^(yes|true|on)$/i.test(meta.tell ?? "") || undefined,
     body: m[2].trim(),

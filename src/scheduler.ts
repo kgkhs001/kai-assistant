@@ -48,6 +48,15 @@ export async function runSkill(s: Skill, origin: "auto" | null = "auto"): Promis
   return task.id;
 }
 
+/** Is what a skill needs connected? "mail": one of his mailboxes, or the Gmail app. */
+export async function hasConnected(what: string): Promise<boolean> {
+  if (what !== "mail") return true;
+  const { MAIL_ACCOUNTS, isConnected } = await import("./mail.js");
+  for (const a of MAIL_ACCOUNTS) if (await isConnected(a).catch(() => false)) return true;
+  const { appList } = await import("./apps.js");
+  return appList().some((a) => a.ready && /gmail|outlook|mail/.test(a.name));
+}
+
 async function runDueSkills(now = new Date()): Promise<void> {
   const state = readState();
   const checks = readChecks().checks;
@@ -58,6 +67,7 @@ async function runDueSkills(now = new Date()): Promise<void> {
     state[s.name] = now.getTime();
     changed = true;
     if (!conditionMet(s, checks)) continue;
+    if (s.requires && !(await hasConnected(s.requires))) continue;
     await runSkill(s, s.tell ? null : "auto").catch((e) => log("skill failed to start", s.name, String(e)));
   }
   if (changed) fs.writeFileSync(paths.skillsState, JSON.stringify(state, null, 2), { mode: 0o600 });
