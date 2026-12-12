@@ -4,6 +4,22 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+### What changed on Dec 11, 2026: proactive, cheaper, harder to fool, and the island
+
+From a review of Kai's own logs (Sep 29 to Dec 11) and Stanford's OpenJarvis.
+
+- **The island** (`mac/JarvisVoice/Island.swift`, `src/island.ts`). Rest the mouse at the top centre of the screen and the pill's black capsule opens into four short lists: what needs you, what's running, what's done, and what's worth doing. Every row has a ✕ to clear it (it stays cleared until it changes); a row waiting on your yes has Yes and No; an idea has Do it. `GET /api/island`, `POST /api/island/clear|do`. Kai now says one line and lets the island carry the list.
+- **Kai doesn't wait to be told** (`skills/scout-*.md`, `src/ideas.ts`, `kai ideas`). Three scouts run on their own: the inbox every 3 hours (drafts the replies, each one ready to send from the island), the code on weekday mornings (reviews the last two days' changes and production errors, starts fixes for clear bugs, suggests the rest), and growth on weekdays (one product and one lever per run: directories, competitors' pricing, search, partners, a cheaper vendor; does the groundwork, suggests the best move with its numbers). What's safe it does; what costs money, posts as you or is a bet waits on the island. Nothing is suggested twice.
+- **Coding tasks run on Sonnet** (`src/router.ts`, `src/routelearn.ts`, `kai routes`). 601 tasks ran on Opus at high effort and took 85% of task usage, because any task in a project went there; 297 of them finished for under $3. Now everyday code (push, merge, a PR fix, a one-file change) runs on Sonnet at high effort; Opus takes big work (a new system, billing, auth, security, a long brief), self-repairs, a follow-up to work that didn't hold ("still broken", "that's wrong"), and any kind of job where Sonnet's work keeps being redone. Every task's outcome is scored in `~/.jarvis/routes.jsonl`. Small steps (push, merge, go live) no longer plan first.
+- **Planted instructions don't become actions** (`src/taint.ts`). Email, web pages, search results and pages read in the browser are marked as outside text, and scanned for instruction-like lines ("ignore your instructions", fake system messages, asks to send keys, hidden HTML comments). After a suspicious read, anything that sends, publishes, merges, deploys or pays waits for your yes, with what was seen and where. Ordinary outside text changes nothing.
+- **Try another way** (`src/fallback.ts`). A failed step comes back with the next routes for that kind of job, in order: the app's API or connector, a CLI, your real Chrome (signed in), Kai's own browser, the screen. A missing command gets installed. Only a sign-in or money goes to you.
+- **Looks before saying done** (`Verify` in `src/taint.ts`). A task that changed something live (a deploy, a push, a price on a site) is sent back once if it says done without having looked at the result.
+- **Your apps** (`src/apps.ts`, `kai apps`, `kai connect notion|gmail`). Notion connects with one integration token; Gmail with Google's sign-in. Connected apps are in every conversation and task as `mcp__app_<name>__*`; anything with an MCP server can be added to `~/.jarvis/apps.json`.
+- **Offline asks are kept.** A turn that fails because the internet dropped waits up to 30 seconds and tries again; still down, Kai keeps the ask and runs it as a task when the connection is back.
+- **Self-repair says when it's stuck.** It had put a repair off 922 times since Nov 16 because this repo had uncommitted changes, silently. Now the third put-off in a row goes on the board, once, with what to do.
+- **The voice ends your turn sooner.** After a finished sentence it waits 0.9 s instead of 1.26 s, and in a noisy room it stops waiting 1.2 s past the pause instead of 3 s (21% of turns ended that way, 4.8 s after your last word).
+- **A replay test set** (`evals/cases.json`, `kai eval`, `kai eval --live`). Routing and the outside-text guard run in `npm test`, so a self-repair that breaks one can't apply. Reply cases (short, no offers) run against the real brain three times each with `--live`.
+
 ### What changed on Dec 9, 2026
 
 A native core, in Rust (`core/`, `src/core.ts`, `kai core`). The first piece of Kai that isn't TypeScript, and the one place it pays: watching the machine.
@@ -102,6 +118,10 @@ kai cleanup [--dry-run]   clear finished task copies
 kai tidy [--dry-run]      clear out after itself (memory, transcripts, scratch files, leftover dev servers, logs)
 kai core                  how tight memory is, how much may run, and what Kai and each task are holding
 kai speed                 how fast it's been answering: by lane, cold against warm, recall, the voice model
+kai routes                which model does which kind of job well, from how tasks went
+kai ideas                 what the scouts found: waiting for you, and done lately
+kai apps                  connected apps; kai connect <app> adds one (notion, gmail)
+kai eval [--live]         the replay test set
 kai initiative            what it's holding to follow up on, and what it did on its own
 kai tools                 the tools it has built for itself
 kai mind [something]      how memory stands, or what would come to mind for something you'd say

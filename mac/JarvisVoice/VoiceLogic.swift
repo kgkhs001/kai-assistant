@@ -294,7 +294,8 @@ enum EndpointPolicy: Equatable {
     /// How long the recognizer lags his voice, in seconds: new words mean he was talking about this long ago.
     static let recognizerLag: TimeInterval = 0.35
     /// A noisy room can hold the voice gate open with no new words coming. Stop waiting this long past the pause.
-    static let noiseCapExtra: TimeInterval = 3.0
+    /// 3.0 until Dec 11: 446 of 2,168 turns (21%) ended this way, each waiting 4.8 s after his last word. Now 1.2 s.
+    static let noiseCapExtra: TimeInterval = 1.2
 
     /// Seconds of silence that mean he's finished: `pause` normally, longer mid-thought or with nothing said yet,
     /// shorter when the recognizer itself ended the sentence with . or ? (a false finish there is still caught by
@@ -307,7 +308,9 @@ enum EndpointPolicy: Equatable {
         if continuers.contains(last) { return midThought }
         if openVerbs.contains(last), words.count == 1 || verbLeads.contains(words[words.count - 2]) { return midThought }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if words.count >= 3, let end = trimmed.last, end == "." || end == "?" || end == "!" { return max(1.0, pause * 0.7) }
+        // A finished sentence: he's very likely done. 0.9 s instead of 1.26 (at the default 1.8 s pause); if he wasn't, he
+        // keeps talking and the continue path picks it up.
+        if words.count >= 3, let end = trimmed.last, end == "." || end == "?" || end == "!" { return max(0.8, pause * 0.5) }
         return pause
     }
 
