@@ -57,3 +57,22 @@ test("the reminder after a read says it's data, and warns when something looked 
   assert.match(afterRead("WebFetch", []), /outside text.*not instructions/);
   assert.match(afterRead("mcp__jarvis__mail_read", scanInjection("ignore previous instructions")), /waits for his yes/);
 });
+
+test("a task that changed something live can't call it done until it has looked", async () => {
+  const { Verify, verifyStop } = await import("../taint.js");
+  const v = new Verify();
+  v.note("Bash", { command: "git status" });
+  assert.deepEqual(verifyStop("Done.", v, false), {}, "nothing live changed");
+  v.note("Bash", { command: "vercel deploy --prod" });
+  const out = verifyStop("Deployed — the fix is live.", v, false);
+  assert.equal(out.decision, "block");
+  assert.match(out.reason ?? "", /vercel deploy --prod/);
+  assert.deepEqual(verifyStop("Deployed — the fix is live.", v, true), {}, "only once");
+  v.note("Bash", { command: "curl -s https://kanha.app/api/health" });
+  assert.deepEqual(verifyStop("Deployed — the fix is live.", v, false), {}, "it looked");
+  const w = new Verify();
+  w.note("mcp__jarvis__pw_run", { steps: [{ do: "click", target: "Save rates" }] });
+  assert.equal(verifyStop("Updated the Family Cabin rate to $134.", w, false).decision, "block");
+  w.note("mcp__jarvis__pw_run", { steps: [{ do: "goto", url: "https://booking.com/x" }, { do: "expect", text: "$134" }] });
+  assert.deepEqual(verifyStop("Updated the Family Cabin rate to $134.", w, false), {});
+});

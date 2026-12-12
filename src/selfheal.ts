@@ -218,11 +218,39 @@ async function idleEnough(): Promise<boolean> {
   return !p.inCall && p.idleSec >= 600;
 }
 
+/** Put-offs in a row for the same reason. From Nov 16 to Dec 11 a repair was put off 922 times because the main copy
+ * had uncommitted changes, logged each time and never said to him. Now: logged when the reason changes, and after
+ * three in a row it goes on the board, once, with what to do. */
+let putOff = { reason: "", count: 0, told: false };
+
+export function notePutOff(reason: string): { log: boolean; tell: boolean } {
+  const key = /uncommitted/.test(reason) ? "uncommitted" : /tasks are running/.test(reason) ? "busy" : reason.slice(0, 60);
+  if (putOff.reason !== key) putOff = { reason: key, count: 0, told: false };
+  putOff.count++;
+  const tell = key !== "busy" && putOff.count >= 3 && !putOff.told;
+  if (tell) putOff.told = true;
+  return { log: putOff.count === 1 || putOff.count % 50 === 0, tell };
+}
+
 /** One ready repair at a time, only when he's away from the keyboard and nothing is running. */
 export async function applyReadyRepairs(): Promise<void> {
   const next = load().repairs.find((r) => r.status === "ready");
   if (!next || !(await idleEnough())) return;
-  await applyRepair(next.id).catch((e) => log("self-repair apply deferred", String(e)));
+  try {
+    await applyRepair(next.id);
+    putOff = { reason: "", count: 0, told: false };
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    const n = notePutOff(reason);
+    if (n.log) log("self-repair apply deferred", reason, putOff.count > 1 ? `(${putOff.count} times)` : "");
+    if (n.tell) {
+      const waiting = load().repairs.filter((r) => r.status === "ready").length;
+      const text = /uncommitted/.test(reason)
+        ? `${waiting} self-repair${waiting === 1 ? " is" : "s are"} waiting because ~/Developer/jarvis has uncommitted changes. Run mac/update.command (it saves them first), or tell ${config.name} to save its changes.`
+        : `A self-repair keeps getting put off: ${reason}`;
+      await alert("warn", text).catch(() => {});
+    }
+  }
 }
 
 /** How did the self-update go? Nothing happens until self-update.sh has written its result. */

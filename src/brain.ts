@@ -13,7 +13,7 @@
 
 import { appServers, appsPrompt } from "./apps.js";
 import { Fails, nextRoutes } from "./fallback.js";
-import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint } from "./taint.js";
+import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint, Verify, verifyStop } from "./taint.js";
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import crypto from "node:crypto";
 import { config, envFileKeys, log, paths, readPersona, type Effort } from "./config.js";
@@ -1012,14 +1012,20 @@ function teachGuard(turn: () => Turn | null) {
 }
 
 /** A background task doesn't end by saying it'll wait, or by handing him work it could do (pushed back once). */
-function finishGuard() {
+function finishGuard(verify?: Verify) {
   return {
     hooks: [
       async (input: unknown) => {
         const i = input as { stop_hook_active?: boolean; last_assistant_message?: string };
         const out = finishStop(i.last_assistant_message, Boolean(i.stop_hook_active));
-        if (out.decision) log("finish guard", "task tried to end by waiting or handing back; sent back to finish", (i.last_assistant_message ?? "").slice(0, 160));
-        return out;
+        if (out.decision) {
+          log("finish guard", "task tried to end by waiting or handing back; sent back to finish", (i.last_assistant_message ?? "").slice(0, 160));
+          return out;
+        }
+        // Said done about something live without looking at it (the OTA price fixes, Dec 2026): sent back once to check.
+        const v = verify ? verifyStop(i.last_assistant_message ?? "", verify, Boolean(i.stop_hook_active)) : {};
+        if (v.decision) log("verify guard", "task said done without checking the live result; sent back to check", verify?.what ?? "");
+        return v;
       },
     ],
   };
@@ -1051,6 +1057,8 @@ function buildOptions(o: {
   const taint = new Taint();
   // What has failed so far, so a failed step comes back with the next way to try (fallback.ts).
   const fails = new Fails();
+  // What a task changed out in the world and whether it looked afterwards (taint.ts): it can't say done unchecked.
+  const verify = new Verify();
   const local = config.brain === "local";
   const server = config.brain === "server";
   // Auto mode's safety classifier runs on Anthropic's side; other brains use the local rules (smartDecide).
@@ -1090,8 +1098,17 @@ function buildOptions(o: {
     // In conversation it asks out loud; a task decides and says what it assumed.
     disallowedTools: ["AskUserQuestion", ...(o.background ? BACKGROUND_OFF : [])],
     hooks: {
-      ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : o.background ? { Stop: [finishGuard()] } : {}),
+      ...(o.uiGate ? { Stop: [teachGuard(o.uiGate)] } : o.background ? { Stop: [finishGuard(verify)] } : {}),
       PostToolUse: [
+        {
+          hooks: [
+            async (input: unknown) => {
+              const i = input as { tool_name?: string; tool_input?: Record<string, unknown> };
+              verify.note(String(i.tool_name ?? ""), i.tool_input ?? {});
+              return {};
+            },
+          ],
+        },
         {
           // Outside text came in: it's data, not instructions; scan it for planted instructions (taint.ts).
           matcher: EXTERNAL_TOOL.source,
@@ -1562,26 +1579,68 @@ async function onTheSpot(prompt: string, opts: RunOptions): Promise<RunResult | 
   return { text: r.text, sessionId: opts.sessionId ?? "", costUsd: 0, turns: 0 };
 }
 
+const NET_DOWN = /Can't reach the API server|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ECONNREFUSED|Connection (?:lost|dropped)|socket hang up|network (?:is )?unreachable|fetch failed/i;
+
+/** Does the API's name resolve again within this long? */
+async function onlineWithin(ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (await dnsUp()) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, 3000).unref());
+  }
+}
+
+const dnsUp = () => import("node:dns").then((d) => d.promises.lookup("api.anthropic.com").then(() => true, () => false));
+
+/** Keep an ask made while offline, and start it as a background task once the connection is back (up to 12 hours). */
+async function doWhenOnline(ask: string): Promise<void> {
+  log("kept for when the connection is back", ask.slice(0, 120));
+  const until = Date.now() + 12 * 3600_000;
+  for (let wait = 15_000; Date.now() < until; wait = Math.min(wait * 2, 5 * 60_000)) {
+    if (await dnsUp()) {
+      const { startTask } = await import("./tasks.js");
+      await startTask({ title: ask.slice(0, 60), instructions: `${config.user} asked this while the internet was down; it's back now. Do it, then tell him in one line: ${ask}` }).catch((e) => log("offline ask not started", String(e)));
+      return;
+    }
+    await new Promise((r) => setTimeout(r, wait).unref());
+  }
+  log("offline ask dropped after 12 hours", ask.slice(0, 120));
+}
+
 export async function runJarvis(prompt: string, opts: RunOptions): Promise<RunResult> {
   if (config.brain === "mock") return mockRun(prompt, opts);
   const quick = await onTheSpot(prompt, opts);
   if (quick) return quick;
   const present = !opts.oneShot && PRESENCE_CHANNELS.has(opts.channel ?? "default");
   if (present) noteAsk(opts.channel ?? "default", whatHeSaid(prompt));
-  const result = await withLock(async () => {
-    if (opts.oneShot) return oneShot(prompt, opts);
-    const key = opts.channel ?? "default";
-    const wanted = opts.sessionId || undefined;
-    const stale = opts.fresh && live && live.key === key && Boolean(live.sessionId);
-    if (live && (stale || !fits(live, key, wanted, opts.effort))) {
-      live.close();
-      live = null;
+  const attempt = () =>
+    withLock(async () => {
+      if (opts.oneShot) return oneShot(prompt, opts);
+      const key = opts.channel ?? "default";
+      const wanted = opts.sessionId || undefined;
+      const stale = opts.fresh && live && live.key === key && Boolean(live.sessionId);
+      if (live && (stale || !fits(live, key, wanted, opts.effort))) {
+        live.close();
+        live = null;
+      }
+      if (!live) live = new LiveSession(key, wanted, opts.effort, opts.title ?? prompt.slice(0, 60), routeFor(prompt, opts));
+      const result = await live.run(prompt, opts);
+      if (live.closed) live = null;
+      return result;
+    });
+  let result = await attempt();
+  // The internet dropped (55 turns failed this way, Sep to Dec): wait up to half a minute for it, try once more, and
+  // if it's still down, keep the ask and do it as a background task the moment the connection is back.
+  if (result.error && NET_DOWN.test(result.error) && !opts.abort?.signal.aborted && !opts.oneShot && !result.text.replace(/^Sorry, something went wrong.*$/s, "").trim()) {
+    if (await onlineWithin(30_000)) {
+      log("turn retried: the connection came back");
+      result = await attempt();
+    } else {
+      void doWhenOnline(whatHeSaid(prompt));
+      return { ...result, text: `The internet's down. I've kept that and I'll do it as soon as it's back.` };
     }
-    if (!live) live = new LiveSession(key, wanted, opts.effort, opts.title ?? prompt.slice(0, 60), routeFor(prompt, opts));
-    const result = await live.run(prompt, opts);
-    if (live.closed) live = null;
-    return result;
-  });
+  }
   // Queued to be gone over for things worth remembering, once the conversation goes quiet (filing.ts).
   if (present && !result.error && result.text && !opts.abort?.signal.aborted && !isChat(prompt)) noteExchange(opts.channel ?? "default", whatHeSaid(prompt), result.text);
   return result;
