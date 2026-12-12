@@ -933,6 +933,19 @@ test("a study turn puts the question and the picture on the board before a word 
   assert.ok(!isTeaching(notes + rate));
   for (const s of ["I'm studying for my final", "my finals are next week", "let's prep for the final exam", "quiz me before the final"])
     assert.equal(studySession(notes + s), "start", s);
+  // Lesson words that are work words too only count in a session or next to school words (2026-12-10: a RASER
+  // "go over it with me" before a commit, and "walk me through" the SEO and ranking work, were held as study turns).
+  for (const s of [
+    "Go ahead and reversion the scheme. I put those comments back and whatever else he asked for and then open up visual studio code don't commit and push anything until you go over it with me.",
+    "OK, and then the SCO research and update that you wanted to give me give me a give me a summary like show me walk me through it. I don't know what's up.",
+    "go to Google and walk me through where the rankings are",
+    "explain this file to me",
+    "walk me through the Q4 numbers",
+  ])
+    assert.ok(!isTeaching(notes + s), s);
+  assert.ok(!isTeaching(notes + "open up the branch in VS Code, don't commit and push until you go over it with me", true));
+  for (const s of ["OK, walk me through it", "explain it to me again", "what's the use case here?"]) assert.ok(isTeaching(notes + s, true), s);
+  assert.ok(isTeaching(notes + "walk me through the sequence diagram for the CS 509 practice exam"));
   // Inside a session, plain confusion still asks for the board.
   for (const s of ["I don't know how to do that", "I'm lost", "I have no idea"]) assert.ok(isTeaching(notes + s, true), s);
   assert.match(teachNote(), /first step is show/);
