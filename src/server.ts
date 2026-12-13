@@ -461,7 +461,7 @@ export function startServer(port = config.port): http.Server {
         const voice = typeof body.voice === "string" && body.voice ? body.voice : undefined;
         const speed = typeof body.speed === "number" ? body.speed : undefined;
         // A walkthrough waits until Kai has said this: from now while it's made, then for as long as it plays.
-        speechStarted();
+        speechStarted(text);
         let wav: Buffer;
         try {
           wav = await speech(text.slice(0, 2000), voice, speed);

@@ -32,7 +32,8 @@ import { routeTask } from "./router.js";
 import { noteFollowUp, noteTaskEnd } from "./routelearn.js";
 import { recentShows } from "./shows.js";
 import { taskPresented } from "./hud.js";
-import { findMode, modeFor } from "./modes.js";
+import { currentMode, findMode, modeFor } from "./modes.js";
+import { findSkill } from "./skills.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 import { allThreads, backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask, workOverlap } from "./threads.js";
 import { carryPlan, planOf, planText } from "./plans.js";
@@ -422,6 +423,14 @@ let pumpTimer: NodeJS.Timeout | null = null;
  * when memory is tight, one start at a time with a pause between, and Kai's own work held back for a better moment.
  * Without the core it's config.tasksMax at once, as before.
  */
+/** A scheduled run of a mode's scout, while he's in another mode. */
+export function offModeScout(t: Pick<Task, "title" | "origin">): boolean {
+  if (!t.origin) return false;
+  const name = /^the (.+) run$/.exec(t.title)?.[1]?.trim().replace(/\s+/g, "-");
+  const sk = name ? findSkill(name) : undefined;
+  return Boolean(sk?.mode && sk.mode !== currentMode().key);
+}
+
 function pump(): void {
   const s = load();
   const live = () => s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
@@ -441,7 +450,16 @@ function pump(): void {
     void execute(t);
   }
   const autoBusy = busy.filter((t) => t.origin).length;
-  const nextAuto = queued.find((x) => x.origin);
+  // A mode's scout still waiting when he isn't in that mode (or queued by an older build that didn't know about
+  // modes: Dec 12, the market, build and ops scouts all queued on a Saturday night) is dropped, not run.
+  for (const t of queued.filter((x) => x.origin && offModeScout(x))) {
+    t.status = "cancelled";
+    t.endedAt = nowIso();
+    save();
+    updateTask(t.id, { status: "cancelled", endedAt: t.endedAt, outcome: "Not in that mode." });
+    log("task dropped", `#${t.id}`, t.title, "(not in that mode)");
+  }
+  const nextAuto = queued.find((x) => x.origin && x.status === "queued");
   if (free > 0 && autoBusy === 0 && nextAuto && gov.auto) {
     started++;
     lastStartAt = Date.now();

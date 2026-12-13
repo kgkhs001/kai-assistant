@@ -137,7 +137,7 @@ export function threadTools(ctx: ToolContext = {}) {
     ),
     tool(
       "show",
-      `Put something up in the notch at the top of ${config.user}'s screen instead of saying it. He's a visual person: use this whenever the answer has a shape or a look. Kinds: steps (what happened or will happen, in order), timeline (when things happened), flow (how things connect: nodes and arrows), compare (before/after or option A/B, as columns of short lines), numbers (a few big figures), table (rows of facts), image (a picture: a screenshot, a product photo, a chart image, a page you captured), sketch (your own SVG drawing: a mock-up, a layout, anything the other kinds can't draw). Keep labels short; the picture is the detail, and you say one line out loud.`,
+      `Put something up in the notch at the top of ${config.user}'s screen instead of saying it. He's a visual person: use this whenever the answer has a shape or a look. Kinds: steps (what happened or will happen, in order), timeline (when things happened), flow (how things connect: nodes and arrows), compare (before/after or option A/B, as columns of short lines), numbers (a few big figures), table (rows of facts), image (a picture: a screenshot, a product photo, a chart image, a page you captured), sketch (your own SVG drawing: a mock-up, a layout, anything the other kinds can't draw). Keep labels short; the picture is the detail, and you say one line out loud. Only for something to look at: never for a status ("on it", "drafted, not posted yet"), a confirmation, or anything one sentence says. Say those.`,
       {
         title: z.string().min(2).max(80).describe("What this picture is, in a few words"),
         note: z.string().max(200).optional().describe("The takeaway, one line"),

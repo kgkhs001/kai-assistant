@@ -78,3 +78,27 @@ test("the walkthrough waits for Kai's own voice: how long a sentence plays, from
   assert.equal(voiceBusy(), true, "and while it plays");
   assert.equal(voiceBusy(Date.now() + 2500), false, "then quiet");
 });
+
+test("a one-line card comes up silently; a picture with parts is walked through, skipping what the reply just said", async () => {
+  const { worthWalking, alreadySaid, speechStarted, speechReady } = await import("../walk.js");
+  const card = { title: "AI-use disclosure — draft", say: "Here's the disclosure I'd post, holding it until you say go.", blocks: [{ title: "Draft", note: "Not posted yet", body: { kind: "text", text: "Drafted only." } }] };
+  assert.equal(worthWalking(card as never), false, "a status card isn't walked through");
+  const flow = { title: "How a booking flows", blocks: [{ title: "Flow", body: { kind: "steps", steps: [{ title: "Guest books" }, { title: "Stripe charges" }, { title: "Channex syncs" }] }, says: ["The guest books on the site.", "Stripe takes the card.", "Channex tells the OTAs."] }] };
+  assert.equal(worthWalking(flow as never), true);
+  speechStarted("Here's the Iteration 3 disclosure I'd post: your code, Kai only for research and outlines. Not posted yet.");
+  speechReady(0);
+  assert.ok(alreadySaid("Here's the Iteration 3 disclosure I'd post — your code, Kai only for research and outlines.") >= 0.6);
+  assert.ok(alreadySaid("Stripe takes the card and holds it until check-in.") < 0.3);
+});
+
+test("a mode's scout queued while he's in another mode is dropped", async () => {
+  const { offModeScout } = await import("../tasks.js");
+  const { setMode } = await import("../modes.js");
+  setMode("auto");
+  assert.equal(offModeScout({ title: "the scout market run", origin: "auto" }), true);
+  assert.equal(offModeScout({ title: "the scout inbox run", origin: "auto" }), false, "not a mode's scout");
+  assert.equal(offModeScout({ title: "the scout market run" }), false, "he asked for it");
+  setMode("trading");
+  assert.equal(offModeScout({ title: "the scout market run", origin: "auto" }), false);
+  setMode("auto");
+});

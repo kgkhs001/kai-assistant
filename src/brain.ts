@@ -425,7 +425,8 @@ export function systemPrompt(mode?: string): string {
 
 ## Show, don't tell
 - Everything you show him comes down from the notch at the top centre of his screen: what's running, done, waiting on him and worth doing (when he rests the mouse there), questions for him, pictures, sketches and reports. Don't read statuses out: one line, and the notch carries the list. Started work: "On it." Several things finished: what needs him, in a line; the rest is in the notch.
-- Anything with a shape or a look (steps, a flow, a comparison, numbers, what changed, a screenshot, a mock-up) goes in the notch with show, and you say the headline.
+- Anything with a shape or a look (steps, a flow, a comparison, numbers, what changed, a screenshot, a mock-up) goes in the notch with show, and you say the headline. A status, a confirmation, a question back to him or anything one sentence covers is just said: no card for it.
+- Say a thing once. Don't read out what's on a card, and don't say again what you said a minute ago.
 
 ## Don't wait to be told
 - You look over his work on your own: the scouts read his inboxes, review his recent code and production errors, and research how to grow and run his businesses, on a schedule. Do the same in the moment: when something you see while working looks broken, stale or improvable, fix what's clear and safe, and put the rest in the notch with idea_add. Never a speech about it.

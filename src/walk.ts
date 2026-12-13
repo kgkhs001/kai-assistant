@@ -67,8 +67,9 @@ export function walkState(): WalkState {
  * first line while the reply was still being made (it only guessed how long the reply would take, from its words),
  * and the two voices talked over each other.
  */
-export function speechStarted(): void {
+export function speechStarted(text = ""): void {
   making++;
+  if (text) heard(text);
   if (player && walk && !walk.done) {
     walk.jumped = true; // run() says the same line again
     stopPlayer();
@@ -81,8 +82,27 @@ export function speechReady(ms: number): void {
   if (ms > 0) speakingUntil = Math.max(speakingUntil, Date.now()) + ms + 400;
 }
 
+// What Kai said out loud lately (its replies), so the walkthrough doesn't say it again. Dec 12, still repeating: the
+// reply said "Here's the disclosure, holding it until you say go", then the walkthrough said the same line.
+const STOPWORDS = new Set("that this with from have your what just about there they them then than into here it's i'm you're we're i'll you'll your yours ours their it's been will would could should also only like said says going were what's".split(" "));
+let lately: { at: number; words: string[] }[] = [];
+const contentWords = (t: string) => (t.toLowerCase().match(/[a-z0-9']{4,}/g) ?? []).filter((w) => !STOPWORDS.has(w));
+
+function heard(text: string, now = Date.now()): void {
+  lately = [...lately.filter((x) => now - x.at < 90_000), { at: now, words: contentWords(text) }];
+}
+
+/** How much of this line Kai has just said in its reply (0 to 1, by its content words). */
+export function alreadySaid(line: string, now = Date.now()): number {
+  const mine = [...new Set(contentWords(line))];
+  if (!mine.length) return 0;
+  const said = new Set(lately.filter((x) => now - x.at < 90_000).flatMap((x) => x.words));
+  return mine.filter((w) => said.has(w)).length / mine.length;
+}
+
 /** Older callers: a sentence is said, its length guessed from its words. */
 export function noteSpoken(text: string): void {
+  heard(text);
   const words = text.split(/\s+/).filter(Boolean).length;
   speakingUntil = Math.max(speakingUntil, Date.now() + 1200 + (words / 2.6) * 1000);
 }
@@ -202,6 +222,13 @@ async function run(g: number): Promise<void> {
     walk.jumped = false;
     if (voiceBusy()) await quiet(g, false);
     if (!walk || walk.gen !== g) return;
+    if (alreadySaid(step.text) >= 0.6) {
+      // He just heard this in the reply: light it up for a moment without saying it again.
+      await sleep(900);
+      if (!walk || walk.gen !== g) return;
+      if (!walk.jumped && !walk.paused) walk.i++;
+      continue;
+    }
     await sayLine(step.text);
     if (!walk || walk.gen !== g) return;
     if (walk.jumped) {
@@ -223,10 +250,27 @@ async function run(g: number): Promise<void> {
 // ---------------------------------------------------------------- start, stop, steer
 
 /** Walk him through the report that just went up on the big screen. */
+/**
+ * Is there anything to walk through? A research report (several blocks), or a picture with parts to point at (steps,
+ * a flow, a comparison, a table, figures) and at least three lines. A card that's one sentence, a status, a quote, or
+ * a screenshot comes up silently: the reply already said it (Dec 12: every reply put up a card like "Drafted, not
+ * posted yet" and then read it out a second time).
+ */
+export function worthWalking(h: Pick<Hud, "blocks"> & { say?: string; title?: string; note?: string }): boolean {
+  if (h.blocks.length >= 2) return true;
+  const kind = (h.blocks[0]?.body as { kind?: string } | undefined)?.kind ?? "";
+  if (!["steps", "timeline", "flow", "compare", "table", "numbers", "bars"].includes(kind)) return false;
+  return walkSteps(h as Pick<Hud, "title" | "note" | "blocks"> & { say?: string }).length >= 3;
+}
+
 export function startWalk(id: string): boolean {
   if (!walkOn()) return false;
   const h = getHud(id);
   if (!h) return false;
+  if (!worthWalking(h)) {
+    log("walk: skipped", id, "nothing to walk through");
+    return false;
+  }
   const steps = walkSteps(h);
   if (!steps.length) return false;
   stopPlayer();

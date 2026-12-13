@@ -42,7 +42,7 @@ export type NotchState = {
  * I hover over the notch"). A report stays down while Kai walks him through it and a moment after; without a
  * walkthrough, a little while. A question, long enough to see. A picture, 15 s.
  */
-export const DROP = { ask: 45_000, picture: 15_000, hud: 20_000, afterWalk: 3_000, hudMax: 4 * 60_000 };
+export const DROP = { ask: 45_000, picture: 15_000, hud: 12_000, afterWalk: 3_000, hudMax: 4 * 60_000 };
 
 /** When each thing was first seen (in memory: after a restart, what's up comes down once more). */
 const firstSeen = new Map<string, number>();
