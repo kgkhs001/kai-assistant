@@ -197,6 +197,15 @@ export async function notify(title: string, body: string, subtitle?: string): Pr
   );
 }
 
+/** A real text, via Messages/iMessage (falls back to SMS itself if the recipient isn't on iMessage). Same pattern as the send_imessage tool, for callers (like phone_send) that need to reach an actual phone, not just this Mac. */
+export async function sendIMessage(to: string, body: string): Promise<void> {
+  if (!isMac) throw new Error("iMessage is only available on macOS.");
+  await osascript(`tell application "Messages"
+  set svc to 1st account whose service type = iMessage
+  send ${asq(body)} to participant ${asq(to)} of svc
+end tell`);
+}
+
 export async function say(text: string): Promise<void> {
   if (!isMac) return;
   await run("say", [text.slice(0, 2000)], { timeout: 120_000 });

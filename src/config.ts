@@ -234,6 +234,8 @@ export const config = {
     token: env("TELEGRAM_BOT_TOKEN"),
     chatId: env("TELEGRAM_CHAT_ID"),
   },
+  /** His own cell, for phone_send's iMessage fallback when Telegram isn't paired. KRISHNA_PHONE overrides it. */
+  phoneNumber: env("KRISHNA_PHONE", "+16036626174"),
   hasAnthropicKey: Boolean(env("ANTHROPIC_API_KEY")),
   /** A Stripe restricted key with read-only scopes (rk_live_…). Money checks use it; nothing here can move money. */
   stripeReadKey: env("STRIPE_READ_KEY"),

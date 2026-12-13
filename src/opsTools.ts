@@ -13,7 +13,7 @@ import { runMonitors } from "./monitors.js";
 import { sendTelegram } from "./telegram.js";
 import { alert } from "./alerts.js";
 import { config, log } from "./config.js";
-import { notify } from "./mac.js";
+import { notify, sendIMessage } from "./mac.js";
 import { applyRepair, repairs, requestRepair, selfText } from "./selfheal.js";
 import { takeGrant } from "./approvals.js";
 import { gate } from "./policy.js";
@@ -249,6 +249,17 @@ export function opsTools() {
           if (config.telegram.token && config.telegram.chatId) {
             await sendTelegram(text);
             return "Sent to the phone.";
+          }
+          // Telegram was never paired. Don't let that quietly mean "nothing happens while he's away" —
+          // text his own phone directly (same AppleScript path as send_imessage) before giving up to a
+          // Mac notification he won't see unless he's at the laptop.
+          if (config.phoneNumber) {
+            try {
+              await sendIMessage(config.phoneNumber, text);
+              return "Sent to the phone by text (Telegram isn't paired — message @BotFather and run `kai phone <token>` to switch to that instead).";
+            } catch (e) {
+              log("phone_send: iMessage fallback failed", e instanceof Error ? e.message : String(e));
+            }
           }
           await notify(config.name, text.slice(0, 220));
           return "The phone isn't connected, so it went to the Mac as a notification.";
