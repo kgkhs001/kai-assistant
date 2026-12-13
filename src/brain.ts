@@ -241,7 +241,16 @@ export function statusNote(): string {
  * turned the next half hour of voice billing and RevPAR work into "study turns" sent back to draw).
  */
 const STUDY_START =
-  /\b(?:stud(?:y|ying)|exams?|finals|final (?:exam|test)s?|(?:for|before|after) (?:my|the) final\b|midterm|quiz(?:zes)?|practice (?:exam|test|question|problem)s?|answer key|model answer|homework|lecture|heineman|cs ?509|interview prep|system design)\b/i;
+  /\b(?:stud(?:y|ying)|exams?|finals|final (?:exam|test)s?|(?:for|before|after) (?:my|the) final\b|midterm|quiz(?:zes)?|practice (?:exam|test|question|problem)s?|answer key|model answer|homework|lecture|interview prep|system design)\b/i;
+/**
+ * The course by name counts only next to a lesson word. On 2026-12-12 "the CS 509 individual report" (writing his
+ * report, not studying) started a study session, and for the next 45 minutes every turn, the MacBook question
+ * included, was sent back to draw a picture: the same report and the same research shown over and over.
+ */
+const COURSE = /\b(?:heineman|cs ?509)\b/i;
+const LESSON = /\b(?:explain|teach|learn|concept|question|practice|diagram|understand|what (?:is|are|does)|how (?:does|do)|quiz|exam)\b/i;
+/** Writing or doing school work (a report, a draft, a submission) or other errands: not a lesson. */
+const SCHOOLWORK = /\b(?:report|draft|paper|essay|write-?up|docx|word (?:doc|file)|template|submission|submit|deadline|due|format(?:ted|ting)?|research|macbook|laptop|buy|price|order|email)\b/i;
 const STUDY_END = /\b(?:(?:take a |a )?break from (?:studying|the studying|study)|done (?:studying|with (?:the )?studying)|stop studying|(?:enough|that'?s it) (?:studying|for (?:studying|now|today)))\b/i;
 /**
  * Asking to be taught, whatever else is going on. Only phrases that mean a lesson on their own: on 2026-12-04..06
@@ -277,7 +286,8 @@ const ABOUT_STUDYING =
 export function studySession(prompt: string): "start" | "end" | undefined {
   const said = whatHeSaid(prompt);
   if (STUDY_END.test(said)) return "end";
-  return STUDY_START.test(said) && !ABOUT_STUDYING.test(said) ? "start" : undefined;
+  const school = STUDY_START.test(said) || (COURSE.test(said) && LESSON.test(said) && !SCHOOLWORK.test(said));
+  return school && !ABOUT_STUDYING.test(said) ? "start" : undefined;
 }
 
 /** This turn teaches him something: the question and the picture go on the board before a word of explanation. */
@@ -286,11 +296,13 @@ export function isTeaching(prompt: string, inSession = false): boolean {
   if (!said || STUDY_END.test(said)) return false;
   // A work question that happens to say "I don't know how" or "walk me through" (2026-12-04: how Retell should set up
   // each hotel, thread 402) isn't a lesson unless it's about the studying too.
-  if (TEACH.test(said)) return STUDY_START.test(said) || !NOT_TEACHING.test(said);
-  const school = STUDY_START.test(said);
+  // School words, or the course by name when it isn't about a report or another errand.
+  const school = STUDY_START.test(said) || (COURSE.test(said) && !SCHOOLWORK.test(said));
+  if (TEACH.test(said)) return school || !NOT_TEACHING.test(said);
   if (TEACH_IN_SESSION.test(said) && (inSession || school)) return school || !NOT_TEACHING.test(said);
   if (!inSession && !school) return false;
-  return !NOT_TEACHING.test(said) && !ABOUT_STUDYING.test(said);
+  // Mid-session, a turn about a report, a draft, a purchase or the research going on alongside is that, not a lesson.
+  return !NOT_TEACHING.test(said) && !ABOUT_STUDYING.test(said) && !SCHOOLWORK.test(said);
 }
 
 /** Put ahead of a teaching turn. */

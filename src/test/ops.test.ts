@@ -1057,3 +1057,12 @@ test("a tell: yes skill is started as work he hears about, not a quiet routine",
   assert.match(src, /runSkill\(s, s\.tell \? null : "auto"\)/);
   assert.match(src, /origin: origin \?\? undefined/);
 });
+
+test("writing the CS 509 report isn't studying, and a session doesn't swallow the MacBook question (Dec 12)", async () => {
+  const { isTeaching, studySession } = await import("../brain.js");
+  assert.notEqual(studySession("Can you finish my CS 509 individual report? It's due tomorrow"), "start");
+  assert.equal(studySession("let's do CS 509 practice questions"), "start");
+  assert.ok(!isTeaching("What MacBook should I get between 1000 and 1500?", true));
+  assert.ok(!isTeaching("Can you format the report with headings?", true));
+  assert.ok(isTeaching("OK, let's do the next one", true));
+});

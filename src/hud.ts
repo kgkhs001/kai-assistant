@@ -213,13 +213,43 @@ export function tidyHud(input: { title: string; note?: string; say?: string; blo
   return { title: clean(input.title, 80), ...(input.note ? { note: clean(input.note, 240) } : {}), ...(input.say ? { say: clean(input.say, 500) } : {}), blocks, sources: kept };
 }
 
-export function addHud(input: { title: string; note?: string; say?: string; blocks: HudBlock[]; sources?: HudSource[]; thread?: number; task?: number }): Hud {
+const sameTitle = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() === b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Keep a report. The same report again (same task, or the same conversation, and the same title, lately) replaces the
+ * one that's there instead of making a second: again is true then, and it isn't walked through a second time.
+ * Dec 12: the MacBook research went up twice 20 s apart, the walkthrough started over, and then the done notice said
+ * it a third time.
+ */
+export function addHud(input: { title: string; note?: string; say?: string; blocks: HudBlock[]; sources?: HudSource[]; thread?: number; task?: number }): Hud & { again?: boolean } {
   const t = tidyHud(input);
   if (!t.blocks.length) throw new Error("A report needs at least one block with something in it.");
+  const all = loadAll();
+  const within = input.task !== undefined ? 30 * 60_000 : 10 * 60_000;
+  const twin = all.find((h) => h.task === input.task && Date.now() - Date.parse(h.at) < within && sameTitle(h.title, t.title));
+  if (twin) {
+    Object.assign(twin, t, { thread: input.thread ?? twin.thread });
+    cache = all;
+    write(listFile(), cache);
+    const st = loadState();
+    st.seq++;
+    saveState();
+    return { ...twin, again: true };
+  }
   const hud: Hud = { id: crypto.randomBytes(4).toString("hex"), ...t, thread: input.thread, task: input.task, at: new Date().toISOString() };
-  cache = [hud, ...loadAll()].slice(0, 40);
+  cache = [hud, ...all].slice(0, 40);
   write(listFile(), cache);
   return hud;
+}
+
+/** Has this report been walked through already (or is it being walked through now)? */
+export async function walkedThrough(id: string): Promise<boolean> {
+  return import("./walk.js").then((m) => m.walkState().id === id, () => false);
+}
+
+/** Did this task put a report up for him? Then he's had the walkthrough, and the done notice needn't say it again. */
+export function taskPresented(taskId: number): boolean {
+  return loadAll().some((h) => h.task === taskId);
 }
 
 export function getHud(id: string): Hud | undefined {
@@ -260,7 +290,7 @@ export const HUD_PAUSE_SEC = 8;
  * Put a report up. `now`: he asked to see it, so it goes up straight away unless he's on a call. Otherwise (a
  * background task just finished it) it waits while he's away, or until he lets go of the keyboard for a moment.
  */
-export async function presentHud(id: string, opts: { now?: boolean } = {}): Promise<"shown" | "waiting" | "call"> {
+export async function presentHud(id: string, opts: { now?: boolean; walk?: boolean } = {}): Promise<"shown" | "waiting" | "call"> {
   const s = loadState();
   const p = await presence().catch(() => null);
   if (p?.inCall) {
@@ -273,7 +303,7 @@ export async function presentHud(id: string, opts: { now?: boolean } = {}): Prom
     s.pending = null;
     s.seq++;
     saveState();
-    walkThrough(id);
+    if (opts.walk !== false) walkThrough(id);
     return "shown";
   }
   s.pending = id;

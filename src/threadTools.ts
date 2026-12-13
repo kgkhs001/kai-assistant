@@ -6,7 +6,7 @@ import { z } from "zod";
 import { takeGrant } from "./approvals.js";
 import { askToLook, awayState, findParked, openParked } from "./away.js";
 import { config } from "./config.js";
-import { addHud, closeHud, findHud, pendingHud, presentHud, recentHuds, type HudBlock, type HudBody } from "./hud.js";
+import { addHud, closeHud, findHud, pendingHud, presentHud, recentHuds, walkedThrough, type HudBlock, type HudBody } from "./hud.js";
 import { addShow, keepImage, type ShowSpec } from "./shows.js";
 import { digest, findThread, recordOnThread, renameThread, threadOfTask, threadsText } from "./threads.js";
 
@@ -204,6 +204,11 @@ export function threadTools(ctx: ToolContext = {}) {
           // and he's walked through it (walk.ts), item by item: he wants it shown and explained, not "it's on the board".
           if (ctx.background) return `Drawn and kept with ${th ? `thread ${th.id}` : "the task"}.`;
           const h = addHud({ title: a.title, note: a.note, say: a.say ?? `${a.title}.${a.note ? ` ${a.note}` : ""}`, blocks: [{ title: a.title, note: a.note, size: "xl", body: spec, says: a.says }], thread: th?.id });
+          if (h.again) {
+            // The same picture again (a fix or a reformat): it changes in place; he's already been walked through it.
+            await presentHud(h.id, { now: true, walk: false });
+            return `Updated the picture that's already up (same title), in place. It isn't walked through again, so don't repeat what it says: one short line at most, or nothing.`;
+          }
           const how = await presentHud(h.id, { now: true });
           if (how === "call") {
             await askToLook();
@@ -214,7 +219,7 @@ export function threadTools(ctx: ToolContext = {}) {
     ),
     tool(
       "hud_present",
-      `Put a finished piece of research up in the notch at the top of ${config.user}'s screen: blocks of figures, bars, comparisons, timelines, pictures and notes, with the sources behind a Full report button, walked through item by item. Use it at the end of research, comparisons, market or competitor looks, "what's the state of X", anything with several findings. 6 to 13 blocks: lead with the headline numbers (size l or xl), then the comparisons and trends, then what it means for him. Every figure is from a source you actually read: list the sources, and give each block its cites. Short labels; the screen is the detail. For one simple picture use show instead.`,
+      `Put a finished piece of research up in the notch at the top of ${config.user}'s screen: blocks of figures, bars, comparisons, timelines, pictures and notes, with the sources behind a Full report button, walked through item by item. Use it at the end of research, comparisons, market or competitor looks, "what's the state of X", anything with several findings. 6 to 13 blocks: lead with the headline numbers (size l or xl), then the comparisons and trends, then what it means for him. Every figure is from a source you actually read: list the sources, and give each block its cites. Short labels; the screen is the detail. For one simple picture use show instead. Present a report once: asked about work that already has a report (a task's research), hud_open it rather than drawing it again.`,
       {
         title: z.string().min(2).max(80).describe("What the report is, e.g. \"State of VR, late 2026\""),
         note: z.string().max(240).optional().describe("The whole report in one sentence"),
@@ -228,6 +233,12 @@ export function threadTools(ctx: ToolContext = {}) {
           const blocks: HudBlock[] = a.blocks.map((b) => ({ title: b.title, note: b.note, size: b.size, cites: b.cites, body: hudBody(b), say: b.say, says: b.says }));
           const th = (a.thread ? findThread(a.thread) : undefined) ?? (ctx.taskId !== undefined ? threadOfTask(ctx.taskId) : undefined);
           const h = addHud({ title: a.title, note: a.note, say: a.say, blocks, sources: a.sources, thread: th?.id, task: ctx.taskId });
+          if (h.again) {
+            // Already up once (or waiting to go up): it's updated in place, and it isn't walked through a second time.
+            if (await walkedThrough(h.id)) return `That report is already up and he's been walked through it; it's updated in place. Don't present it again. In your report, say the headline in one line.`;
+            const how = await presentHud(h.id, { now: !ctx.background });
+            return how === "shown" ? `It's up, updated in place. In your report, say the headline in one line.` : `Updated; it goes up when he's free. In your report, say the headline in one line.`;
+          }
           if (th) recordOnThread(th.id, "note", `Big-screen report: ${h.title}`, { ref: `hud:${h.id}`, detail: h.note });
           const how = await presentHud(h.id, { now: !ctx.background });
           const size = `${h.blocks.length} block${h.blocks.length === 1 ? "" : "s"}, ${h.sources.length} source${h.sources.length === 1 ? "" : "s"}`;

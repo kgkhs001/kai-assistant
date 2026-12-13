@@ -31,6 +31,7 @@ import { findProject, projectEnv, tildify } from "./projects.js";
 import { routeTask } from "./router.js";
 import { noteFollowUp, noteTaskEnd } from "./routelearn.js";
 import { recentShows } from "./shows.js";
+import { taskPresented } from "./hud.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 import { allThreads, backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask, workOverlap } from "./threads.js";
 import { carryPlan, planOf, planText } from "./plans.js";
@@ -1058,7 +1059,9 @@ function toldOf(t: Task): Told {
   const n = ok ? needsOf(t.summary ?? "") : undefined;
   if (n) needs.push(n);
   for (const p of openParked().filter((x) => x.taskId === t.id)) needs.push(`your yes to ${p.summary.replace(/[.]$/, "")}`);
-  return { title: t.title, ok, outcome: ok ? outcomeOf(t.summary ?? "") : firstSentence(t.error ?? "something went wrong", 140), needs };
+  // A task that put its report up has already been walked through out loud: "done" is enough, not the headline again.
+  const outcome = ok ? (taskPresented(t.id) ? "It's in the notch." : outcomeOf(t.summary ?? "")) : firstSentence(t.error ?? "something went wrong", 140);
+  return { title: t.title, ok, outcome, needs };
 }
 
 function tellHim(t: Task): void {

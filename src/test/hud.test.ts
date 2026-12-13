@@ -108,3 +108,16 @@ test("he can ask for any report back by name", async () => {
   assert.equal(findHud("vr")?.title, "State of VR");
   assert.equal((await presentHud(findHud("vr")!.id, { now: true })), "shown");
 });
+
+test("the same report again replaces the one that's up instead of a second walkthrough", async () => {
+  const { addHud, taskPresented } = await import("../hud.js");
+  const blocks = [{ title: "Pick", body: { kind: "numbers" as const, items: [{ label: "Price", value: "$1,499" }] } }];
+  const a = addHud({ title: "MacBook for dev work, Dec 2026", blocks, task: 961 } as never);
+  const b = addHud({ title: "MacBook for dev work — Dec 2026", blocks, task: 961 } as never);
+  assert.equal(b.id, a.id);
+  assert.equal(b.again, true);
+  const c = addHud({ title: "Something else", blocks, task: 961 } as never);
+  assert.notEqual(c.id, a.id);
+  assert.equal(taskPresented(961), true);
+  assert.equal(taskPresented(962), false);
+});
