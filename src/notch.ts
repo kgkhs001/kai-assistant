@@ -20,7 +20,7 @@ import { walkState, type WalkState } from "./walk.js";
 export type NotchState = {
   /** Changes whenever anything that should redraw the notch changes. */
   sig: string;
-  /** A sign-in or a yes Kai is waiting on: the notch opens for it and stays until it's answered. */
+  /** A sign-in or a yes Kai is waiting on: it comes down for a while, then waits in the notch until it's answered. */
   ask: Ask | null;
   /** A report up right now (what used to take over the whole screen), and where the walkthrough is. */
   hud: Pick<Hud, "id" | "title" | "note" | "blocks" | "at"> & { sources: number } | null;
@@ -28,7 +28,41 @@ export type NotchState = {
   /** A picture a background task drew lately (one from the conversation comes up as hud). */
   picture: Show | null;
   island: Island;
+  /** What comes down on its own right now. Each comes down once, then folds up and is there when he hovers. */
+  down: { ask: boolean; hud: boolean; picture: boolean };
+  /** Any of them: the notch opens without him asking. */
+  open: boolean;
 };
+
+/**
+ * How long things stay down on their own (Dec 12: "once it shows me the plan it should only show me the notch when
+ * I hover over the notch"). A report stays down while Kai walks him through it and a moment after; without a
+ * walkthrough, a little while. A question, long enough to see. A picture, 15 s.
+ */
+export const DROP = { ask: 45_000, picture: 15_000, hud: 20_000, afterWalk: 3_000, hudMax: 4 * 60_000 };
+
+/** When each thing was first seen (in memory: after a restart, what's up comes down once more). */
+const firstSeen = new Map<string, number>();
+function seenAt(key: string, now: number, madeAt?: string): number {
+  let t = firstSeen.get(key);
+  if (t === undefined) {
+    // Something made a while ago (before a restart) counts from when it was made, so it doesn't come down again.
+    const made = madeAt ? Date.parse(madeAt) : NaN;
+    t = Number.isFinite(made) && made <= now ? made : now;
+    firstSeen.set(key, t);
+    if (firstSeen.size > 300) firstSeen.delete(firstSeen.keys().next().value as string);
+  }
+  return t;
+}
+
+/** Is the report still coming down on its own? */
+export function hudDown(hudId: string, walk: WalkState | null, first: number, now: number): boolean {
+  if (now - first > DROP.hudMax) return false;
+  const mine = walk && walk.id === hudId;
+  if (mine && !walk.done) return true; // being walked through (or held on "hold on")
+  if (mine && walk.endedAt) return now - walk.endedAt < DROP.afterWalk;
+  return now - first < DROP.hud; // no walkthrough (the voice is off), or it hasn't started yet
+}
 
 const FILE = () => path.join(paths.home, "notch.json");
 
@@ -57,10 +91,16 @@ export async function notchState(): Promise<NotchState> {
   const picture = !hud && shown && !readDismissed().includes(shown.id) ? shown : null;
   const isl = island();
   const walk = hud ? walkState() : null;
+  const t = Date.now();
+  const down = {
+    ask: ask ? t - seenAt(`ask:${ask.id}`, t) < DROP.ask : false,
+    hud: hud ? hudDown(hud.id, walk, seenAt(`hud:${hud.id}`, t, hud.at), t) : false,
+    picture: picture ? t - seenAt(`pic:${picture.id}`, t, picture.at) < DROP.picture : false,
+  };
   const sig = crypto
     .createHash("sha1")
-    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, isl.rows.map((r) => [r.id, r.text, r.sub])]))
+    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub])]))
     .digest("hex")
     .slice(0, 12);
-  return { sig, ask, hud, walk, picture, island: isl };
+  return { sig, ask, hud, walk, picture, island: isl, down, open: down.ask || down.hud || down.picture };
 }

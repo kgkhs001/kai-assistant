@@ -118,7 +118,7 @@
   const api = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).catch(() => {});
   const TONE = { red: "var(--red)", violet: "var(--violet)", green: "var(--green)", blue: "var(--blue)", amber: "var(--amber)" };
 
-  let state = null, hover = false, sig = "", shownPicture = null, pictureUntil = 0, busy = new Set();
+  let state = null, hover = false, sig = "", busy = new Set();
 
   // ---------------------------------------------------------------- pictures
 
@@ -236,14 +236,13 @@
   function draw() {
     if (!state) return;
     const parts = [];
-    let open = false, sticky = false;
-    if (state.ask) { parts.push(askPart(state.ask)); open = sticky = true; }
-    if (state.hud) { parts.push(hudPart(state.hud, state.walk)); open = sticky = true; }
-    if (state.picture) {
-      // A picture comes down once for a while; after that it's there when he looks (hover), until he puts it away.
-      if (shownPicture !== state.picture.id) { shownPicture = state.picture.id; pictureUntil = Date.now() + 15000; }
-      if (hover || Date.now() < pictureUntil) { parts.push(picturePart(state.picture)); if (Date.now() < pictureUntil) open = true; }
-    }
+    // Each thing comes down on its own once (the engine says for how long: state.down), then folds up and is there
+    // when he rests the mouse on the notch.
+    const d = state.down || {};
+    if (state.ask && (hover || d.ask)) parts.push(askPart(state.ask));
+    if (state.hud && (hover || d.hud)) parts.push(hudPart(state.hud, state.walk));
+    if (state.picture && (hover || d.picture)) parts.push(picturePart(state.picture));
+    const open = Boolean(state.open), sticky = open;
     if (hover) parts.push(listsPart(state.island));
     root.innerHTML = parts.join("");
     if (state.walk && state.walk.step && state.walk.step.item != null) {
@@ -280,8 +279,6 @@
         if (changed) draw();
       }
     } catch { /* the engine is restarting */ }
-    // A picture's time ran out: fold it up.
-    if (shownPicture && pictureUntil && Date.now() > pictureUntil && !hover) { pictureUntil = 0; draw(); }
   }
 
   // The app says something changed (it checks /api/notch itself, Notch.swift): look now.
@@ -300,7 +297,7 @@
     if (d.noRow) return act(d.noRow, () => api("/api/approve", { id: d.ref || d.noRow, approve: false }));
     if (d.do) return act(d.do, () => api("/api/island/do", { id: d.do }));
     if (d.clear) return act(d.clear, () => api("/api/island/clear", { id: d.clear }));
-    if (d.dismiss) { pictureUntil = 0; return act(d.dismiss, () => api("/api/notch/dismiss", { id: d.dismiss })); }
+    if (d.dismiss) return act(d.dismiss, () => api("/api/notch/dismiss", { id: d.dismiss }));
     if (d.closehud !== undefined) return act("hud", () => api("/api/hud/close"));
     if (d.full) { e.preventDefault(); post({ action: "open", url: `${location.origin}/hud?id=${d.full}` }); return; }
     if (t.tagName === "A" && t.href && !t.href.endsWith("#")) { e.preventDefault(); post({ action: "open", url: t.href }); }

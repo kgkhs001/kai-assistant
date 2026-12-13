@@ -75,7 +75,9 @@ struct NotchView: View {
     let web: WKWebView
 
     var body: some View {
-        let strip = c.visible
+        // The voice strip is there while he's talking to Kai (and a moment after), not all the time: the menu's
+        // "keep it on screen" was for the old pill. Resting the mouse on the notch shows the rest.
+        let strip = c.summoned
         let page = m.pageSize.height > 0 && (m.hover || m.pageOpen)
         let shown = strip || page || m.hover
         VStack(spacing: 0) {
@@ -190,11 +192,12 @@ final class NotchPanel: NSObject {
     private var reload: Task<Void, Never>?
     private var poll: Task<Void, Never>?
     private var lastSig = ""
-    private var pictureSeen: String?
-    private var pictureUntil = Date.distantPast
 
     private let dwell: TimeInterval = 0.18
     private let linger: TimeInterval = 0.5
+
+    /// Say the notch is in charge before anything else is drawn (the old pill panel checks this when it's made).
+    func claim() { active = true }
 
     func start(base: String, controller: Controller) {
         guard panel == nil else { return }
@@ -275,7 +278,8 @@ final class NotchPanel: NSObject {
         }
     }
 
-    /// A question for him or a report comes down and stays until it's dealt with; a new picture comes down for 15 s.
+    /// A question, a report or a picture comes down once on its own; then it folds up and is there when he hovers
+    /// (Dec 12). The engine says what's down right now ("open"), so the page and this agree.
     private func check() async {
         guard let url = URL(string: bridge.base + "/api/notch") else { return }
         var req = URLRequest(url: url)
@@ -283,14 +287,7 @@ final class NotchPanel: NSObject {
         guard let (d, _) = try? await URLSession.shared.data(for: req),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
         let sig = o["sig"] as? String ?? ""
-        let ask = o["ask"] is [String: Any]
-        let hud = o["hud"] is [String: Any]
-        let pic = (o["picture"] as? [String: Any])?["id"] as? String
-        if let pic, pic != pictureSeen {
-            pictureSeen = pic
-            pictureUntil = Date().addingTimeInterval(15)
-        }
-        let open = ask || hud || (pic != nil && Date() < pictureUntil)
+        let open = o["open"] as? Bool ?? false
         if model.pageOpen != open {
             if open { place() }
             model.pageOpen = open

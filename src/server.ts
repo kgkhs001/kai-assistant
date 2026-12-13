@@ -17,7 +17,7 @@ import { allowBlocked, askThread, asksNow, board, recentShows, threadDetail } fr
 import { renameThread, threadOfTask } from "./threads.js";
 import { trailFor } from "./trail.js";
 import { closeHud, getHud, hudNow, presentHud, recentHuds } from "./hud.js";
-import { noteSpoken, pauseWalkForHim, steerWalk, walkState, type WalkAction } from "./walk.js";
+import { pauseWalkForHim, speechReady, speechStarted, steerWalk, walkState, wavMs, type WalkAction } from "./walk.js";
 import { closeLiveSession, isBusy, mcpServerStatus, permissionModeInEffect, runJarvis, voiceNote, warmUp, type ApprovalAnswer } from "./brain.js";
 import { controlStatus } from "./control.js";
 import { coreSnapshot, coreStatus, coreText } from "./core.js";
@@ -443,10 +443,18 @@ export function startServer(port = config.port): http.Server {
         const text = String(body.text ?? "").trim();
         if (!text) return json(res, 400, { error: "text is required" });
         if (!ttsEnabled()) return json(res, 503, { error: "neural voice not installed or disabled" });
-        noteSpoken(text); // a walkthrough waits until Kai has finished saying this
         const voice = typeof body.voice === "string" && body.voice ? body.voice : undefined;
         const speed = typeof body.speed === "number" ? body.speed : undefined;
-        const wav = await speech(text.slice(0, 2000), voice, speed);
+        // A walkthrough waits until Kai has said this: from now while it's made, then for as long as it plays.
+        speechStarted();
+        let wav: Buffer;
+        try {
+          wav = await speech(text.slice(0, 2000), voice, speed);
+        } catch (e) {
+          speechReady(0);
+          throw e;
+        }
+        speechReady(wavMs(wav));
         res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "no-store" });
         return res.end(wav);
       }

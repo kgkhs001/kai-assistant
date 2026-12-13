@@ -3052,6 +3052,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
         Board.registerFont()
+        // The notch draws everything now; claim it first, so the old pill panel never comes up (with "keep it on
+        // screen" on, it used to come up at launch, before the notch had started, and stay there: Dec 12).
+        NotchPanel.shared.claim()
         makePanel()
         makeMenu()
         registerHotKey()
@@ -3234,7 +3237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let pin = NSMenuItem(title: "Keep \(controller.name) on screen", action: #selector(togglePinned), keyEquivalent: "")
         pinItem = pin
-        menu.addItem(pin)
+        if !NotchPanel.shared.active { menu.addItem(pin) } // the notch shows when he talks or hovers; nothing to pin
         let flute = NSMenuItem(title: "Flute chimes", action: #selector(toggleFlute), keyEquivalent: "")
         fluteItem = flute
         menu.addItem(flute)

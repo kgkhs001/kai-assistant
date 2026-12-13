@@ -17,7 +17,7 @@ import { getHud, type Hud } from "./hud.js";
 import { synthesize, ttsEnabled } from "./tts.js";
 
 export type WalkStep = { block: number; item?: number; text: string };
-export type WalkState = { id: string | null; seq: number; step: WalkStep | null; index: number; total: number; paused: boolean; done: boolean };
+export type WalkState = { id: string | null; seq: number; step: WalkStep | null; index: number; total: number; paused: boolean; done: boolean; endedAt: number | null };
 
 const walkOn = () => !/^(off|false|0|no)$/i.test(process.env.JARVIS_HUD_WALK ?? "on");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
@@ -42,12 +42,14 @@ export function walkSteps(h: Pick<Hud, "title" | "note" | "blocks"> & { say?: st
 
 // ---------------------------------------------------------------- state
 
-type Walk = { id: string; steps: WalkStep[]; i: number; paused: boolean; done: boolean; jumped: boolean; gen: number };
+type Walk = { id: string; steps: WalkStep[]; i: number; paused: boolean; done: boolean; jumped: boolean; gen: number; endedAt: number | null };
 let walk: Walk | null = null;
 let gen = 0;
 let seq = 0;
 let player: ChildProcess | null = null;
 let speakingUntil = 0;
+/** Sentences the voice app has asked for that are still being made (POST /api/speak in flight). */
+let making = 0;
 
 /** Is a walkthrough talking right now? (Other announcements wait.) */
 export function walking(): boolean {
@@ -56,13 +58,59 @@ export function walking(): boolean {
 
 export function walkState(): WalkState {
   const w = walk;
-  return { id: w?.id ?? null, seq, step: w && !w.done ? w.steps[w.i] ?? null : null, index: w?.i ?? 0, total: w?.steps.length ?? 0, paused: Boolean(w?.paused), done: w ? w.done : true };
+  return { id: w?.id ?? null, seq, step: w && !w.done ? w.steps[w.i] ?? null : null, index: w?.i ?? 0, total: w?.steps.length ?? 0, paused: Boolean(w?.paused), done: w ? w.done : true, endedAt: w?.endedAt ?? null };
 }
 
-/** The voice app asked for a sentence to say (POST /api/speak): Kai is talking until about then. */
+/**
+ * The voice app is about to say a sentence (POST /api/speak came in; the audio is being made). Its voice comes first:
+ * a walkthrough line that's playing stops and is said again once Kai is quiet. Dec 12: the walkthrough started its
+ * first line while the reply was still being made (it only guessed how long the reply would take, from its words),
+ * and the two voices talked over each other.
+ */
+export function speechStarted(): void {
+  making++;
+  if (player && walk && !walk.done) {
+    walk.jumped = true; // run() says the same line again
+    stopPlayer();
+  }
+}
+
+/** The sentence's audio is made and goes to the speakers now, after whatever is already playing. */
+export function speechReady(ms: number): void {
+  making = Math.max(0, making - 1);
+  if (ms > 0) speakingUntil = Math.max(speakingUntil, Date.now()) + ms + 400;
+}
+
+/** Older callers: a sentence is said, its length guessed from its words. */
 export function noteSpoken(text: string): void {
   const words = text.split(/\s+/).filter(Boolean).length;
   speakingUntil = Math.max(speakingUntil, Date.now() + 1200 + (words / 2.6) * 1000);
+}
+
+/** Kai's own voice (the voice app) is talking, or about to. */
+export function voiceBusy(now = Date.now()): boolean {
+  return making > 0 || now < speakingUntil;
+}
+
+/** How long a WAV file plays, in ms (0 when it isn't one). */
+export function wavMs(wav: Buffer): number {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") return 0;
+  let rate = 0;
+  let block = 0;
+  let at = 12;
+  while (at + 8 <= wav.length) {
+    const id = wav.toString("ascii", at, at + 4);
+    const size = wav.readUInt32LE(at + 4);
+    if (id === "fmt ") {
+      rate = wav.readUInt32LE(at + 12);
+      block = wav.readUInt16LE(at + 20);
+    } else if (id === "data") {
+      const bytes = Math.min(size, wav.length - at - 8);
+      return rate && block ? Math.round((bytes / block / rate) * 1000) : 0;
+    }
+    at += 8 + size + (size % 2);
+  }
+  return 0;
 }
 
 function stopPlayer(): void {
@@ -121,19 +169,26 @@ async function sayLine(text: string): Promise<void> {
   });
 }
 
-/** Wait until Kai has finished its own reply (and isn't mid-turn), so the walkthrough doesn't talk over it. */
-async function quiet(g: number): Promise<void> {
-  const until = Date.now() + 25_000;
-  await sleep(1600); // the big screen comes up and lays itself out
+/**
+ * Wait until Kai has finished its own reply and has been quiet for a moment, so the walkthrough doesn't talk over
+ * it. First: the turn must be over too (the reply's last sentence is asked for right after it ends). Later lines:
+ * only the voice.
+ */
+async function quiet(g: number, first: boolean): Promise<void> {
+  const until = Date.now() + (first ? 25_000 : 30_000);
+  if (first) await sleep(1200); // the notch comes down and lays itself out
+  let calmSince = 0;
   while (Date.now() < until && gen === g) {
-    const busy = await import("./brain.js").then((m) => m.isBusy(), () => false);
-    if (!busy && Date.now() >= speakingUntil) return;
-    await sleep(300);
+    const busy = first ? await import("./brain.js").then((m) => m.isBusy(), () => false) : false;
+    if (busy || voiceBusy()) calmSince = 0;
+    else if (!calmSince) calmSince = Date.now();
+    else if (Date.now() - calmSince >= (first ? 1200 : 300)) return;
+    await sleep(200);
   }
 }
 
 async function run(g: number): Promise<void> {
-  await quiet(g);
+  await quiet(g, true);
   while (walk && walk.gen === g && walk.i < walk.steps.length) {
     if (walk.paused) {
       await sleep(250);
@@ -145,6 +200,8 @@ async function run(g: number): Promise<void> {
     const next = walk.steps[walk.i + 1];
     if (next) void audioFile(next.text);
     walk.jumped = false;
+    if (voiceBusy()) await quiet(g, false);
+    if (!walk || walk.gen !== g) return;
     await sayLine(step.text);
     if (!walk || walk.gen !== g) return;
     if (walk.jumped) {
@@ -157,6 +214,7 @@ async function run(g: number): Promise<void> {
   }
   if (walk && walk.gen === g) {
     walk.done = true;
+    walk.endedAt = Date.now();
     seq++;
     log("walk: done", walk.id);
   }
@@ -173,7 +231,7 @@ export function startWalk(id: string): boolean {
   if (!steps.length) return false;
   stopPlayer();
   gen++;
-  walk = { id, steps, i: 0, paused: false, done: false, jumped: false, gen };
+  walk = { id, steps, i: 0, paused: false, done: false, jumped: false, gen, endedAt: null };
   seq++;
   log("walk: start", id, `${steps.length} lines`);
   void run(gen).catch((e) => log("walk failed", String(e)));
@@ -185,6 +243,7 @@ export function stopWalk(): boolean {
   gen++;
   stopPlayer();
   walk.done = true;
+  walk.endedAt = Date.now();
   seq++;
   return true;
 }
