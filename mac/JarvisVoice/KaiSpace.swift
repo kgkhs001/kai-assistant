@@ -18,7 +18,7 @@ final class KaiSpace: NSObject, NSWindowDelegate {
 
     /// Menu bar → Kai's desktop. On by default.
     /// Off for good since Dec 12: he wants nothing of Kai's on a screen of its own (no desktop, no HUD there).
-    static var enabled: Bool { false }
+    nonisolated static var enabled: Bool { false }
 
     private var base = ""
     private var window: NSWindow?
