@@ -55,7 +55,13 @@ final class NotchModel: ObservableObject {
 /// The notch's size right now (measured by SwiftUI), so clicks land on it and pass through everywhere else.
 struct NotchSizeKey: PreferenceKey {
     static var defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
+    /// The notch is the one view that sets this; its siblings (the Spacer under it) report the default. Taking the last
+    /// value let the Spacer's zero win, so the notch always measured as nothing: clicks went straight through it and it
+    /// folded as soon as the pointer left the top edge (Dec 12-13). The biggest value is the notch's.
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let n = nextValue()
+        if n.width * n.height > value.width * value.height { value = n }
+    }
 }
 
 /// The voice strip: the state dot, the bars, and what's being said (the pill's own view, now inside the notch). Tap it
@@ -348,10 +354,13 @@ final class NotchPanel: NSObject {
         let f = p.frame
         var s = NotchMetrics.size
         // While the page is up, at least as big as the page says it is (plus the strip, the camera cutout and the
-        // padding): the measurement can lag a frame behind the page growing, and the notch must not fold under him.
-        if s != .zero, model.pageSize.height > 0, model.hover || model.pageOpen {
+        // padding), measured or not: the measurement can lag behind the page growing, and the notch must never fold
+        // or let clicks through under him.
+        if model.pageSize.height > 0, model.hover || model.pageOpen {
             s.width = max(s.width, model.pageSize.width + 28, model.minWidth)
             s.height = max(s.height, model.pageSize.height + model.topInset + 40)
+        } else if model.hover, s == .zero {
+            s = CGSize(width: max(model.minWidth, 340), height: model.topInset + 60)
         }
         return NSRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height)
     }
@@ -371,7 +380,7 @@ final class NotchPanel: NSObject {
         let mouse = NSEvent.mouseLocation
         let now = Date()
         let rect = notchRect()
-        let overNotch = (NotchMetrics.size != .zero && NSMouseInRect(mouse, rect.insetBy(dx: -16, dy: -16), false)) || (model.pagePointerAt.map { now.timeIntervalSince($0) < 1.2 } ?? false)
+        let overNotch = (!rect.isEmpty && NSMouseInRect(mouse, rect.insetBy(dx: -16, dy: -16), false)) || (model.pagePointerAt.map { now.timeIntervalSince($0) < 1.2 } ?? false)
         if !model.hover {
             if atTopCentre(mouse, screen) || (overNotch && model.pageOpen) {
                 if topSince == nil { topSince = now }
@@ -391,7 +400,7 @@ final class NotchPanel: NSObject {
             if let a = awaySince, now.timeIntervalSince(a) >= linger { setHover(false) }
         }
         // Clicks reach the notch (its buttons, tap to talk); everywhere else they go to whatever is underneath.
-        let through = NotchMetrics.size == .zero || !NSMouseInRect(mouse, rect.insetBy(dx: -4, dy: -4), false)
+        let through = rect.isEmpty || !NSMouseInRect(mouse, rect.insetBy(dx: -4, dy: -4), false)
         if p.ignoresMouseEvents != through { p.ignoresMouseEvents = through }
     }
 }
