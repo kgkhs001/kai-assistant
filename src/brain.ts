@@ -644,6 +644,20 @@ const WANTS_OPEN = /\b(?:open|reopen|show me|pull (?:it |that |this |them |the \
 /** What the conversation is doing right now (the notch shows it on hover), or null between requests. */
 let live_: { asked: string; doing: string; since: number } | null = null;
 export const liveWork = () => (live_ ? { ...live_ } : null);
+/** The last thing he asked in conversation and the first line of the answer: the notch's Now shows it between requests. */
+let last_: { asked: string; answer: string; at: number } | null = null;
+export const lastWork = () => (last_ ? { ...last_ } : null);
+
+async function putAwayOldCard(olderThanMs: number): Promise<void> {
+  try {
+    const { closeHud, getHud, hudNow } = await import("./hud.js");
+    const open = (await hudNow()).open;
+    const h = open ? getHud(open) : undefined;
+    if (h && Date.now() - Date.parse(h.at) > olderThanMs) closeHud();
+  } catch (e) {
+    log("couldn't put the old card away", String(e));
+  }
+}
 
 /**
  * Small things handled on the spot, without the model (reflex.ts), per conversation. The next real request carries
@@ -870,7 +884,12 @@ class LiveSession {
     const aside = PRESENCE_CHANNELS.has(this.key) ? handledNote(this.key) : "";
     // What he's having Kai do right now, for the notch's "Now" (liveWork): what he asked, and the step it's on.
     const tracked = PRESENCE_CHANNELS.has(this.key) && !chat;
-    if (tracked) live_ = { asked: whatHeSaid(prompt).replace(/\s+/g, " ").slice(0, 110), doing: "", since: Date.now() };
+    if (tracked) {
+      live_ = { asked: whatHeSaid(prompt).replace(/\s+/g, " ").slice(0, 110), doing: "", since: Date.now() };
+      // A new request puts away the card from an earlier one, so the notch is about what he's asking now (Dec 12: the
+      // card on top was "a couple tasks behind"). A card from the last two minutes stays: he may be asking about it.
+      void putAwayOldCard(2 * 60_000);
+    }
     const onEvent: RunOptions["onEvent"] = (ev) => {
       if (tracked && live_ && ev.type === "tool" && ev.summary) live_.doing = ev.summary.replace(/…$/, "");
       opts.onEvent?.(ev);
@@ -919,6 +938,10 @@ class LiveSession {
       if (giveUp) clearTimeout(giveUp);
       opts.abort?.signal.removeEventListener("abort", onAbort);
       this.turn = null;
+      if (tracked && live_) {
+        const answer = (acc.finalText || acc.streamed).replace(/\s+/g, " ").trim();
+        last_ = { asked: live_.asked, answer: (answer.match(/^.{1,160}?[.!?](?=\s|$)/)?.[0] ?? answer.slice(0, 160)).trim(), at: Date.now() };
+      }
       if (tracked) live_ = null;
       this.lastUsed = Date.now();
     }

@@ -17,7 +17,7 @@ import { island, type Island } from "./island.js";
 import { latestShow, type Show } from "./shows.js";
 import { walkState, type WalkState } from "./walk.js";
 import { boardRows, currentMode, modes, type BoardRow } from "./modes.js";
-import { liveWork } from "./brain.js";
+import { lastWork, liveWork } from "./brain.js";
 import { dashboard } from "./dashboard.js";
 
 export type NotchState = {
@@ -35,7 +35,7 @@ export type NotchState = {
    * What's happening right now, first thing when he hovers: what he has Kai doing in the conversation (what he asked
    * and the step it's on), then every task running, with its step, and how many are waiting their turn.
    */
-  now: { live: { asked: string; doing: string; seconds: number } | null; tasks: { id: number; text: string; doing: string; minutes: number; auto: boolean; waiting: boolean }[]; queued: number };
+  now: { live: { asked: string; doing: string; seconds: number } | null; last: { asked: string; answer: string; minutes: number } | null; tasks: { id: number; text: string; doing: string; minutes: number; auto: boolean; waiting: boolean }[]; queued: number };
   /** The mode Kai is in, the others (tap to switch), and that mode's board: where its work stands. */
   mode: { key: string; title: string; modes: { key: string; title: string }[]; rows: BoardRow[] };
   /** What comes down on its own right now. Each comes down once, then folds up and is there when he hovers. */
@@ -117,6 +117,11 @@ export async function notchState(): Promise<NotchState> {
   const d = dashboard();
   const happening = {
     live: lw ? { asked: lw.asked, doing: lw.doing, seconds: Math.round((Date.now() - lw.since) / 1000) } : null,
+    // Between requests, the last thing he asked and what came of it (for 20 minutes).
+    last: (() => {
+      const l = lw ? null : lastWork();
+      return l && Date.now() - l.at < 20 * 60_000 ? { asked: l.asked, answer: l.answer, minutes: Math.round((Date.now() - l.at) / 60_000) } : null;
+    })(),
     // His work first, then Kai's own (scouts, checks).
     tasks: [...d.now].sort((a, b) => Number(a.auto) - Number(b.auto) || a.minutes - b.minutes).slice(0, 8).map((r) => ({ id: r.taskId, text: r.text, doing: r.sub ?? "", minutes: r.minutes, auto: r.auto, waiting: r.sub === "Waiting for your okay" })),
     queued: d.queued.length,
@@ -125,7 +130,7 @@ export async function notchState(): Promise<NotchState> {
   const mode = { key: cur.key, title: cur.title, modes: modes().map((m) => ({ key: m.key, title: m.title })), rows: cur.key === "auto" ? [] : boardRows(cur.key) };
   const sig = crypto
     .createHash("sha1")
-    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), happening.live?.asked, happening.live?.doing, happening.tasks.map((t) => [t.id, t.doing]), happening.queued, mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
+    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), happening.live?.asked, happening.live?.doing, happening.last?.asked, happening.tasks.map((t) => [t.id, t.doing]), happening.queued, mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
     .digest("hex")
     .slice(0, 12);
   return { sig, ask, hud, walk, picture, island: isl, now: happening, mode, down, open: down.ask || down.hud || down.picture };

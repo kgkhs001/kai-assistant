@@ -235,6 +235,7 @@
     if (!n) return "";
     const rows = [];
     if (n.live) rows.push(`<div class="row"><span class="dot pulse" style="background:var(--blue)"></span><div class="grow"><div class="t">${esc(n.live.asked || "Working on what you asked")}</div><div class="s">${esc(n.live.doing || "Thinking")}</div></div></div>`);
+    else if (n.last) rows.push(`<div class="row"><span class="dot" style="background:var(--green)"></span><div class="grow"><div class="t">${esc(n.last.asked)}</div><div class="s">${esc(n.last.answer || "Done")}${n.last.minutes ? ` · ${n.last.minutes} min ago` : " · just now"}</div></div></div>`);
     for (const t of n.tasks) rows.push(`<div class="row"><span class="dot${t.waiting ? "" : " pulse"}" style="background:${t.waiting ? TONE.red : t.auto ? TONE.amber : TONE.violet}"></span><div class="grow"><div class="t">${esc(t.text)}</div><div class="s">${esc(t.waiting ? "Waiting for your okay" : t.doing || "Working")}${t.minutes ? ` · ${t.minutes} min` : ""}${t.auto ? " · on its own" : ""}</div></div></div>`);
     if (n.queued) rows.push(`<div class="row"><span class="dot" style="background:var(--faint)"></span><div class="grow"><div class="s">${n.queued} more waiting their turn</div></div></div>`);
     if (!rows.length) return `<section><div class="group"><h2>Now</h2><div class="clear" style="padding:4px 0"><span class="dot" style="background:var(--green);margin:0"></span>Nothing running</div></div></section>`;
