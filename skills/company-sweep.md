@@ -4,6 +4,7 @@ description: Morning pass over both companies: triage what's red, prepare the fi
 when: "check the companies", "anything on fire", or on its schedule when a company check is red
 schedule: weekdays 08:00
 only_if: company.
+say: company sweep, check the companies
 ---
 For Kanha and Gopala Labs:
 

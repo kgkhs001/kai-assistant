@@ -2,6 +2,8 @@
 name: focus
 description: Decide what Krishna should do right now and hold everything else.
 when: "what should I do", "where am I", "what's next", "I'm overwhelmed", "plan my day"
+say: plan my day
+inline: yes
 ---
 1. status_board, worklist, today's calendar.
 2. Rank by: money or a deadline at risk today, then the job search, then Kanha and TruckDay shipping. Anything Kai can do itself comes off the list and gets started.

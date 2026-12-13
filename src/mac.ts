@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { paths } from "./config.js";
+import { config, paths } from "./config.js";
 import { applescript } from "./control.js";
 
 const run = promisify(execFile);
@@ -83,6 +83,8 @@ export async function withAppRunning<T>(app: string, fn: () => Promise<T>, launc
 export type CalEvent = { title: string; start: string; end: string; allDay: boolean; calendar: string; location: string };
 
 export async function calendarEvents(days = 1): Promise<CalEvent[]> {
+  // Disconnected (config.calendar): nothing is read, and the Calendar app is never started.
+  if (!config.calendar) return [];
   const rows = await helper(["events", String(days)]);
   if (rows) return rows as unknown as CalEvent[];
   // AppleScript fallback (note: recurring events only appear on their first occurrence)

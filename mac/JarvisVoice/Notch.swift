@@ -47,6 +47,9 @@ final class NotchModel: ObservableObject {
     /// The camera cutout on this screen, if it has one: the notch is drawn around it.
     @Published var topInset: CGFloat = 0
     @Published var minWidth: CGFloat = 200
+    /// When the page last felt the pointer move on it (a heartbeat from ui/notch.html): the notch stays open while
+    /// it's recent, whatever the size measurement says (Dec 12: it folded up under his mouse).
+    var pagePointerAt: Date?
 }
 
 /// The notch's size right now (measured by SwiftUI), so clicks land on it and pass through everywhere else.
@@ -127,6 +130,7 @@ private final class NotchWebView: WKWebView {
 final class NotchBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     var base = ""
     var onSize: ((CGSize) -> Void)?
+    var onPointer: ((Bool) -> Void)?
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
@@ -134,6 +138,8 @@ final class NotchBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate,
             let w = (body["w"] as? NSNumber)?.doubleValue ?? 0
             let h = (body["h"] as? NSNumber)?.doubleValue ?? 0
             onSize?(CGSize(width: w, height: h))
+        } else if action == "pointer" {
+            onPointer?((body["in"] as? Bool) ?? false)
         } else if action == "open", let s = body["url"] as? String, let url = URL(string: s) {
             NSWorkspace.shared.open(url)
         }
@@ -194,7 +200,7 @@ final class NotchPanel: NSObject {
     private var lastSig = ""
 
     private let dwell: TimeInterval = 0.18
-    private let linger: TimeInterval = 0.5
+    private let linger: TimeInterval = 1.0
 
     /// Say the notch is in charge before anything else is drawn (the old pill panel checks this when it's made).
     func claim() { active = true }
@@ -204,6 +210,9 @@ final class NotchPanel: NSObject {
         active = true
         self.controller = controller
         bridge.base = base
+        bridge.onPointer = { [weak self] inside in
+            MainActor.assumeIsolated { self?.model.pagePointerAt = inside ? Date() : nil }
+        }
         bridge.onSize = { [weak self] size in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -335,7 +344,13 @@ final class NotchPanel: NSObject {
     private func notchRect() -> NSRect {
         guard let p = panel else { return .zero }
         let f = p.frame
-        let s = NotchMetrics.size
+        var s = NotchMetrics.size
+        // While the page is up, at least as big as the page says it is (plus the strip, the camera cutout and the
+        // padding): the measurement can lag a frame behind the page growing, and the notch must not fold under him.
+        if s != .zero, model.pageSize.height > 0, model.hover || model.pageOpen {
+            s.width = max(s.width, model.pageSize.width + 28, model.minWidth)
+            s.height = max(s.height, model.pageSize.height + model.topInset + 40)
+        }
         return NSRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height)
     }
 
@@ -350,7 +365,7 @@ final class NotchPanel: NSObject {
         let mouse = NSEvent.mouseLocation
         let now = Date()
         let rect = notchRect()
-        let overNotch = NotchMetrics.size != .zero && NSMouseInRect(mouse, rect.insetBy(dx: -10, dy: -10), false)
+        let overNotch = (NotchMetrics.size != .zero && NSMouseInRect(mouse, rect.insetBy(dx: -16, dy: -16), false)) || (model.pagePointerAt.map { now.timeIntervalSince($0) < 1.2 } ?? false)
         if !model.hover {
             if atTopCentre(mouse, screen) || (overNotch && model.pageOpen) {
                 if topSince == nil { topSince = now }
@@ -370,7 +385,7 @@ final class NotchPanel: NSObject {
             if let a = awaySince, now.timeIntervalSince(a) >= linger { setHover(false) }
         }
         // Clicks reach the notch (its buttons, tap to talk); everywhere else they go to whatever is underneath.
-        let through = NotchMetrics.size == .zero || !NSMouseInRect(mouse, rect, false)
+        let through = NotchMetrics.size == .zero || !NSMouseInRect(mouse, rect.insetBy(dx: -4, dy: -4), false)
         if p.ignoresMouseEvents != through { p.ignoresMouseEvents = through }
     }
 }

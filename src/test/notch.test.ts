@@ -102,3 +102,23 @@ test("a mode's scout queued while he's in another mode is dropped", async () => 
   assert.equal(offModeScout({ title: "the scout market run", origin: "auto" }), false);
   setMode("auto");
 });
+
+test("nothing opens on his screen unless he asked: open, editors and activating AppleScripts are caught", async () => {
+  const { opensSomething, opensFromScript } = await import("../permissions.js");
+  for (const c of ["open -a TextEdit report.rtf", "open -g https://docs.google.com/x", "cd x && open .", "code .", `osascript -e 'tell application "Safari" to activate'`, `osascript -e 'open location "https://x.com"'`]) assert.ok(opensSomething(c), c);
+  for (const c of ["git status", "openssl rand -hex 8", "npm run build", "cat open.txt", `osascript -e 'tell application "Music" to pause'`]) assert.ok(!opensSomething(c), c);
+  assert.ok(opensFromScript('tell application "Calendar" to make new window'));
+});
+
+test("the notch's Now: what Kai is doing in the conversation and every task running", async () => {
+  const s = await notchState();
+  assert.ok(s.now);
+  assert.equal(s.now.live, null, "nothing asked right now");
+  assert.ok(Array.isArray(s.now.tasks));
+  assert.equal(typeof s.now.queued, "number");
+});
+
+test("the calendar is disconnected: nothing reads it and the app isn't started", async () => {
+  const { calendarEvents } = await import("../mac.js");
+  assert.deepEqual(await calendarEvents(3), []);
+});

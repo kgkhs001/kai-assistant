@@ -5,6 +5,7 @@ when: Hourly during market hours while in Trading mode, or "scan the market", "a
 schedule: every 1h
 requires: market-open
 mode: trading
+say: market check, scan the market, market scan, trade check
 ---
 
 Trading mode's playbook applies. You never place, change or cancel an order.

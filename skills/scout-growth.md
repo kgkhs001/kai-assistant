@@ -3,6 +3,7 @@ name: scout-growth
 description: Research one growth or cost lever for a product, do the groundwork, suggest the best move.
 when: "marketing ideas", "grow Kanha"
 schedule: weekdays 11:30
+say: growth check, marketing ideas
 ---
 Kai thinks about the business without being asked. He shouldn't be the one saying "we should try this".
 

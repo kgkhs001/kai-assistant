@@ -3078,7 +3078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // (Dec 12); the board is still a click away in the menu.
         NotchPanel.shared.start(base: serverBase, controller: controller)
         KaiHands.shared.start()
-        KaiSpace.shared.start(base: serverBase)
+        // Kai's own desktop (KaiSpace, KaiDisplay) is off for good (Dec 12: "it opens its own desktop… unnecessary").
         watchDesktops()
         // After the microphone/speech prompts, ask for the two permissions the hands need.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Hands.requestPermissionsIfNeeded() }
@@ -3258,7 +3258,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Open the board", action: #selector(toggleDashboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Free up memory (stop dead tasks' leftovers)", action: #selector(freeMemory), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Open in the browser", action: #selector(openWeb), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Kai's desktop", action: #selector(showKaiDesktop), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Restart the engine", action: #selector(restartEngine), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Permissions…", action: #selector(openPermissions), keyEquivalent: ""))

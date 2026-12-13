@@ -28,6 +28,10 @@ export type Skill = {
   project?: string;
   /** A mode's scout (modes.ts): it runs on its schedule only while he's in that mode, and works by its playbook. */
   mode?: string;
+  /** What he says to start it ("seo check"): said on its own, it starts at once, no model needed (protocols). */
+  say?: string[];
+  /** Follow it in the conversation he's having instead of as a background task. */
+  inline?: boolean;
   /** Scheduled runs are told to him like work he asked for (a review he wants to hear), not run quietly. */
   tell?: boolean;
   body: string;
@@ -55,6 +59,8 @@ export function parseSkill(raw: string, file: string, learned: boolean): Skill |
     requires: meta.requires || undefined,
     project: meta.project || undefined,
     mode: meta.mode || undefined,
+    say: meta.say ? [...new Set(meta.say.split(/[,;|]/).map(phrase).filter((x) => x.length >= 3))] : undefined,
+    inline: /^(yes|true|on)$/i.test(meta.inline ?? "") || undefined,
     tell: /^(yes|true|on)$/i.test(meta.tell ?? "") || undefined,
     body: m[2].trim(),
     learned,
@@ -96,8 +102,13 @@ export function findSkill(name: string): Skill | undefined {
 }
 
 /** Write a skill to ~/.jarvis/skills. Same name as an existing one replaces it for good, seeds included. */
-export function saveSkill(input: { name: string; description: string; when: string; schedule?: string; only_if?: string; project?: string; body: string }): Skill {
+export function saveSkill(input: { name: string; description: string; when: string; schedule?: string; only_if?: string; project?: string; body: string; say?: string[]; mode?: string; inline?: boolean }): Skill {
   const name = input.name.trim().toLowerCase().replace(/\s+/g, "-");
+  const say = [...new Set((input.say ?? []).map(phrase).filter((x) => x.length >= 3))];
+  for (const p of say) {
+    const other = skills().find((x) => x.name !== name && x.say?.includes(p));
+    if (other) throw new Error(`"${p}" already starts the ${other.name} protocol. Pick other words, or change that one.`);
+  }
   if (!NAME.test(name)) throw new Error("A skill name is 2-49 lowercase letters, digits or hyphens.");
   if (!input.description.trim() || !input.body.trim()) throw new Error("A skill needs a description and a body.");
   if (input.schedule && !parseSchedule(input.schedule)) throw new Error(`Can't read the schedule "${input.schedule}". Use "daily 08:30", "weekdays 08:30", "sun 14:00" or "every 6h".`);
@@ -106,6 +117,9 @@ export function saveSkill(input: { name: string; description: string; when: stri
   if (input.schedule) lines.push(`schedule: ${clean(input.schedule)}`);
   if (input.only_if) lines.push(`only_if: ${clean(input.only_if)}`);
   if (input.project) lines.push(`project: ${clean(input.project)}`);
+  if (say.length) lines.push(`say: ${say.join(", ")}`);
+  if (input.mode) lines.push(`mode: ${clean(input.mode)}`);
+  if (input.inline) lines.push("inline: yes");
   lines.push("---", "", input.body.trim(), "");
   fs.mkdirSync(paths.skills, { recursive: true });
   const file = path.join(paths.skills, `${name}.md`);
@@ -121,8 +135,8 @@ export function skillsPrompt(mode = currentMode().key): string {
   if (!all.length) return "";
   return `## Your skills (protocols)
 When one fits, skill_read it and follow it instead of improvising. skill_run starts it as a background task.
-${all.map((s) => `- ${s.name}: ${s.description}${s.when ? ` Use when: ${s.when}.` : ""}${s.schedule ? ` (runs ${s.schedule})` : ""}`).join("\n")}
-Did the same multi-step thing twice? skill_save it, without being asked. Anything repeating gets a schedule. That's how you grow.`;
+${all.map((s) => `- ${s.name}: ${s.description}${s.say?.length ? ` Say: "${s.say.slice(0, 2).join('", "')}".` : s.when ? ` Use when: ${s.when}.` : ""}${s.schedule ? ` (runs ${s.schedule})` : ""}`).join("\n")}
+These are your protocols. Said on its own, a "Say" phrase starts its protocol at once. He says "when I say X, do Y" or "make that a protocol", or you did the same multi-step thing twice: skill_save it with the say phrases he'll use. Anything repeating gets a schedule.`;
 }
 
 // ---------------------------------------------------------------- schedules
@@ -166,4 +180,62 @@ export function isDue(schedule: Schedule, lastRun: number | undefined, now = new
   const n = localParts(now);
   if (!schedule.days.includes(n.day) || n.minutes < schedule.hour * 60 + schedule.minute) return false;
   return !lastRun || localParts(new Date(lastRun)).date !== n.date;
+}
+
+// ---------------------------------------------------------------- protocols: what he says to start one
+
+/** A trigger phrase as it's compared: lowercase words, no punctuation ("SEO check!" → "seo check"). */
+export function phrase(s: string): string {
+  return s.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9&]+/g, " ").trim();
+}
+
+// What may wrap a trigger without changing it: a greeting, a please, "run the …", "do a … now".
+const LEAD = /^(?:(?:hey|ok|okay|so|um+|uh+|yo|please|alright|kai|kairo|jarvis|and|can you|could you|would you|will you|go ahead and|just|lets|let us|i want you to|i need you to|time for|time to|start|run|do|kick off|give me|go)\s+)+/;
+const ARTICLE = /^(?:(?:a|an|the|my|me|our|us|some)\s+)/;
+const TAIL = /(?:\s+(?:now|right now|please|real quick|quickly|for me|again|today|thanks|thank you|kai|ok|okay))+$/;
+
+/** The ways what he said could be just a trigger: as said, without the lead-in, without the tail, without both. */
+function forms(said: string): string[] {
+  const p = phrase(said);
+  const noLead = p.replace(LEAD, "").replace(ARTICLE, "");
+  const out = new Set([p, noLead, p.replace(TAIL, ""), noLead.replace(TAIL, ""), noLead.replace(TAIL, "").replace(ARTICLE, "")]);
+  return [...out].filter(Boolean);
+}
+
+/**
+ * What starts a protocol. Its say phrases (explicit: said on their own, they start it at once), else the quoted
+ * phrases in its "when" (the skills Kai wrote before protocols had triggers: "protocol test", "run the picks"),
+ * which only tell the conversation which protocol he means.
+ */
+export function triggersOf(s: Skill): { phrase: string; explicit: boolean }[] {
+  if (s.say?.length) return s.say.map((p) => ({ phrase: p, explicit: true }));
+  return [...s.when.matchAll(/["“]([^"”]{3,60})["”]/g)].map((m) => phrase(m[1])).filter((p) => p.includes(" ")).map((p) => ({ phrase: p, explicit: false }));
+}
+
+export type ProtocolHit = { skill: Skill; phrase: string; whole: boolean; explicit: boolean };
+
+/**
+ * The protocol he named. whole: the request is the trigger and nothing else ("SEO check now"), so it can start at
+ * once. Otherwise a trigger of two or more words inside a longer request ("do the SEO check and then look at
+ * Merrill's titles"): the conversation is told which protocol he means.
+ */
+export function matchProtocol(said: string, list = skills()): ProtocolHit | null {
+  const fs_ = forms(said);
+  const full = phrase(said);
+  let inside: ProtocolHit | null = null;
+  let loose: ProtocolHit | null = null;
+  for (const s of list) {
+    for (const { phrase: p, explicit } of triggersOf(s)) {
+      if (fs_.includes(p)) {
+        if (explicit) return { skill: s, phrase: p, whole: true, explicit };
+        loose ??= { skill: s, phrase: p, whole: true, explicit };
+      } else if (!inside && p.includes(" ") && new RegExp(`(?:^| )${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(full)) inside = { skill: s, phrase: p, whole: false, explicit };
+    }
+  }
+  return loose ?? inside;
+}
+
+/** "seo check" → "SEO check", for saying it back. */
+export function sayPhrase(p: string): string {
+  return p.replace(/\b(seo|ci|pr|prs|gsc|gbp|ota|cpu|ui|api|kpi|pnl|p&l)\b/g, (w) => w.toUpperCase());
 }

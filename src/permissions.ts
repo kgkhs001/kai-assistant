@@ -226,6 +226,25 @@ export function stealsFocus(command: string): boolean {
   return false;
 }
 
+/**
+ * A shell command that opens something on his screen: open (with or without -g: a window behind his is still a
+ * window), an editor's CLI, or an AppleScript that activates, opens or makes a window.
+ */
+export function opensSomething(command: string): boolean {
+  for (const part of command.split(/&&|\|\||;|\||\n/)) {
+    const p = part.trim().replace(/^(sudo|nohup|exec|command)\s+/, "");
+    if (/^open(\s|$)/.test(p) && !/^open\s+--help/.test(p)) return true;
+    if (/^(code|cursor|subl|zed|xed|qlmanage\s+-p)\s/.test(p)) return true;
+    if (/^osascript\b/.test(p) && opensFromScript(p)) return true;
+  }
+  return false;
+}
+
+/** An AppleScript that brings an app or a window up: activate, open, reopen, open location, make new window. */
+export function opensFromScript(script: string): boolean {
+  return /\bactivate\b|\breopen\b|\bopen location\b|\bto open\b|^\s*open\b|\bmake new (?:document|window|tab)\b|set frontmost\b/im.test(script);
+}
+
 /** An AppleScript that brings an app forward or drives the keyboard and mouse. */
 export function grabsScreen(script: string): boolean {
   return /\bactivate\b|\bkeystroke\b|\bkey code\b|\bclick\b|set frontmost\b/i.test(script);

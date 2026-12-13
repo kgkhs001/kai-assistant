@@ -145,9 +145,9 @@ export function opsTools() {
     ),
     tool(
       "skills_list",
-      "Every skill Kai has: name, what it's for, its schedule.",
+      "Every protocol (skill) Kai has: name, what it's for, what he says to start it, its schedule.",
       {},
-      async () => guard(() => skills().map((s) => `${s.name}${s.learned ? " (learned)" : ""}: ${s.description}${s.schedule ? ` [${s.schedule}${s.only_if ? `, only if ${s.only_if} is red` : ""}]` : ""}`).join("\n") || "None."),
+      async () => guard(() => skills().map((s) => `${s.name}${s.learned ? " (learned)" : ""}: ${s.description}${s.say?.length ? ` Say: "${s.say.join('", "')}".` : ""}${s.schedule ? ` [${s.schedule}${s.only_if ? `, only if ${s.only_if} is red` : ""}]` : ""}`).join("\n") || "None."),
     ),
     tool(
       "skill_read",
@@ -162,7 +162,7 @@ export function opsTools() {
     ),
     tool(
       "skill_save",
-      "Write a skill so Kai does this right from now on, or improve one. Give it a schedule if it should run on its own. Use this without being asked when the same multi-step thing has happened twice.",
+      "Write a protocol (a skill) so Kai does this exactly right from now on, or improve one. say: the phrases he'll use to start it (\"seo check\", \"check seo\"): said on their own they start it at once, as a background task, or in the conversation with inline. Give it a schedule if it should also run on its own. Use it when he says \"when I say X, do Y\" or \"make that a protocol\", and without being asked when the same multi-step thing has happened twice. Write the body so a fresh run needs nothing else: the exact tools and order, what done looks like, what to report, what never to do.",
       {
         name: z.string().min(2).describe("lowercase-hyphenated"),
         description: z.string().min(1).describe("One line: what it does"),
@@ -171,6 +171,9 @@ export function opsTools() {
         schedule: z.string().optional().describe('"daily 08:30", "weekdays 08:30", "sun 14:00", "every 6h"'),
         only_if: z.string().optional().describe("Only run while a check whose id starts with this is red: money., company.kanha, system."),
         project: z.string().optional().describe("Run in a copy of this project"),
+        say: z.array(z.string().min(3).max(60)).max(8).optional().describe("What he'll say to start it: short phrases, 2 to 4 words (\"seo check\", \"check the rankings\")"),
+        mode: z.string().optional().describe("The mode whose playbook it works by (build, seo, trading, ops); a scheduled one then runs only in that mode"),
+        inline: z.boolean().optional().describe("Follow it in the conversation instead of a background task (quick ones he waits for)"),
       },
       async (input) =>
         guard(() => {
@@ -180,7 +183,7 @@ export function opsTools() {
             log("skill scheduled", s.name, s.schedule);
             void alert("warn", `New routine: ${s.name} runs ${s.schedule}. ${s.description}`).catch(() => {});
           }
-          return `Saved ${s.name}${s.schedule ? `, runs ${s.schedule}` : ""}.`;
+          return `Saved ${s.name}${s.say?.length ? `; saying "${s.say[0]}" starts it` : ""}${s.schedule ? `, runs ${s.schedule}` : ""}. Tell him in a line.`;
         }),
     ),
     tool(

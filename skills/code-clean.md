@@ -3,6 +3,7 @@ name: code-clean
 description: Weekly code hygiene across the company repos: dead branches, stale copies, dependency risk, uncommitted piles.
 when: "clean up the code", "code cleanliness", "tidy the repos", or on its schedule
 schedule: sun 14:00
+say: clean up the code, code cleanup
 ---
 Scope: Kanha and TruckDay, then client sites. Skip school repos entirely: nothing automated goes near graded work.
 

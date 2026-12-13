@@ -16,8 +16,6 @@ import { z } from "zod";
 import { canvas } from "./canvas.js";
 import { codeTools } from "./codemode.js";
 import { config } from "./config.js";
-import { deskTools } from "./deskTools.js";
-import { desktopTools } from "./desktopTools.js";
 import { pwTools } from "./pwTools.js";
 import { tidy, tidyText } from "./housekeeping.js";
 import { initiativeTools } from "./initiative.js";
@@ -465,7 +463,9 @@ end tell`);
     async ({ dry_run }) => guard(async () => tidyText(await tidy({ dryRun: dry_run }))),
   );
 
-  return hot([...tools, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...ideaTools(), ...modeTools(), ...seoTools(), ...marketTools(), ...threadTools(ctx), ...initiativeTools(), ...deskTools({ background: ctx.background }), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...desktopTools({ background: ctx.background }), ...planTools({ background: ctx.background, taskId: ctx.taskId })]);
+  // His Calendar is disconnected unless he turns it back on (config.calendar): no tool reads it.
+  const mine = config.calendar ? tools : tools.filter((t) => t.name !== "calendar_events");
+  return hot([...mine, tidyRun, ...lifeTools(), ...mailTools(), ...opsTools(), ...ideaTools(), ...modeTools(), ...seoTools(), ...marketTools(), ...threadTools(ctx), ...initiativeTools(), ...pwTools({ background: ctx.background, taskId: ctx.taskId }), ...planTools({ background: ctx.background, taskId: ctx.taskId })]);
 }
 
 /**

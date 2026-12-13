@@ -2,6 +2,8 @@
 name: bug-session
 description: Work through open bugs with Krishna one at a time until the list is clear.
 when: "let's do bugs", "go through the tickets", "what's broken", "work through the issues"
+say: bug session, lets do bugs
+inline: yes
 ---
 Live, with Krishna, in the conversation.
 

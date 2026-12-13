@@ -4,6 +4,7 @@ description: Build mode's scout: CI, deploys, production errors, security adviso
 when: Every 3 hours while in Build mode, or "check on the apps", "anything broken in the code".
 schedule: every 3h
 mode: build
+say: build check, check the apps, app check, code check
 ---
 
 You're the lead engineer doing rounds on Kanha, TruckDay and the other company apps (Build mode's playbook applies).

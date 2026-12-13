@@ -173,6 +173,8 @@ export const config = {
    * How far Kai goes without asking. careful: asks before a merge, a deploy, or sending as him. ship: merges and
    * deploys his own projects, asks before sending as him. money: only charges, refunds and deleting data ask.
    */
+  /** His Calendar: off since Dec 12 ("disconnect it from my calendar"). JARVIS_CALENDAR=on in jarvis.env turns it back on. */
+  calendar: /^(on|yes|true|1)$/i.test(env("JARVIS_CALENDAR", "off")),
   autonomy: (/^(careful|ship|money)$/i.test(env("JARVIS_AUTONOMY")) ? env("JARVIS_AUTONOMY").toLowerCase() : "money") as "careful" | "ship" | "money",
   /** A code change this big (lines added plus removed) shows on the board as a major change. */
   majorChangeLines: num("JARVIS_MAJOR_LINES", 400),

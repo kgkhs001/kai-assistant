@@ -3,6 +3,7 @@ name: scout-code
 description: Review his recent changes and production errors; fix what is clear, suggest the rest.
 when: "anything broken", "check my code"
 schedule: weekdays 10:30
+say: check my code
 ---
 Kai looks at his work without being asked, like a teammate reviewing yesterday's commits.
 

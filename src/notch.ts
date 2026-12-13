@@ -17,6 +17,8 @@ import { island, type Island } from "./island.js";
 import { latestShow, type Show } from "./shows.js";
 import { walkState, type WalkState } from "./walk.js";
 import { boardRows, currentMode, modes, type BoardRow } from "./modes.js";
+import { liveWork } from "./brain.js";
+import { dashboard } from "./dashboard.js";
 
 export type NotchState = {
   /** Changes whenever anything that should redraw the notch changes. */
@@ -29,6 +31,11 @@ export type NotchState = {
   /** A picture a background task drew lately (one from the conversation comes up as hud). */
   picture: Show | null;
   island: Island;
+  /**
+   * What's happening right now, first thing when he hovers: what he has Kai doing in the conversation (what he asked
+   * and the step it's on), then every task running, with its step, and how many are waiting their turn.
+   */
+  now: { live: { asked: string; doing: string; seconds: number } | null; tasks: { id: number; text: string; doing: string; minutes: number; auto: boolean; waiting: boolean }[]; queued: number };
   /** The mode Kai is in, the others (tap to switch), and that mode's board: where its work stands. */
   mode: { key: string; title: string; modes: { key: string; title: string }[]; rows: BoardRow[] };
   /** What comes down on its own right now. Each comes down once, then folds up and is there when he hovers. */
@@ -100,12 +107,20 @@ export async function notchState(): Promise<NotchState> {
     hud: hud ? hudDown(hud.id, walk, seenAt(`hud:${hud.id}`, t, hud.at), t) : false,
     picture: picture ? t - seenAt(`pic:${picture.id}`, t, picture.at) < DROP.picture : false,
   };
+  const lw = liveWork();
+  const d = dashboard();
+  const happening = {
+    live: lw ? { asked: lw.asked, doing: lw.doing, seconds: Math.round((Date.now() - lw.since) / 1000) } : null,
+    // His work first, then Kai's own (scouts, checks).
+    tasks: [...d.now].sort((a, b) => Number(a.auto) - Number(b.auto) || a.minutes - b.minutes).slice(0, 8).map((r) => ({ id: r.taskId, text: r.text, doing: r.sub ?? "", minutes: r.minutes, auto: r.auto, waiting: r.sub === "Waiting for your okay" })),
+    queued: d.queued.length,
+  };
   const cur = currentMode();
   const mode = { key: cur.key, title: cur.title, modes: modes().map((m) => ({ key: m.key, title: m.title })), rows: cur.key === "auto" ? [] : boardRows(cur.key) };
   const sig = crypto
     .createHash("sha1")
-    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
+    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), happening.live?.asked, happening.live?.doing, happening.tasks.map((t) => [t.id, t.doing]), happening.queued, mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
     .digest("hex")
     .slice(0, 12);
-  return { sig, ask, hud, walk, picture, island: isl, mode, down, open: down.ask || down.hud || down.picture };
+  return { sig, ask, hud, walk, picture, island: isl, now: happening, mode, down, open: down.ask || down.hud || down.picture };
 }

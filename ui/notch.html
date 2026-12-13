@@ -42,6 +42,8 @@
 
   /* the lists */
   .counts { display: flex; gap: 14px; padding: 6px 0 2px; font: 600 12px -apple-system, sans-serif; }
+  .dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
   .modes { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
   button.mode { padding: 4px 11px; border-radius: 999px; font: 600 11.5px -apple-system, sans-serif; color: var(--dim); background: rgba(255,255,255,.06); }
   button.mode.on { color: #000; background: var(--text); }
@@ -210,7 +212,7 @@
     return `<section><div class="bar"><div class="grow"><h1>${esc(s.title)}</h1>${s.note ? `<p class="note">${esc(s.note)}</p>` : ""}</div><button class="x" data-dismiss="${esc(s.id)}" title="Put it away">✕</button></div><div class="pic">${picture(s.spec, 640)}</div></section>`;
   }
 
-  const GROUPS = [["need", "Needs you"], ["run", "Running"], ["done", "Done"], ["idea", "Worth doing"]];
+  const GROUPS = [["need", "Needs you"], ["done", "Done"], ["idea", "Worth doing"]]; // what's running is in Now, above
 
   function rowActions(r) {
     const off = busy.has(r.id) ? " disabled" : "";
@@ -219,6 +221,17 @@
     if (r.act === "open") return `<button data-yes-row="${esc(r.id)}" data-ref="${esc(r.ref || "")}"${off}>Open</button>`;
     if (r.group === "run") return "";
     return `<button class="x" data-clear="${esc(r.id)}"${off} title="Clear">✕</button>`;
+  }
+
+  // Now: what he has Kai doing in the conversation, then every task running, each with the step it's on.
+  function nowPart(n) {
+    if (!n) return "";
+    const rows = [];
+    if (n.live) rows.push(`<div class="row"><span class="dot pulse" style="background:var(--blue)"></span><div class="grow"><div class="t">${esc(n.live.asked || "Working on what you asked")}</div><div class="s">${esc(n.live.doing || "Thinking")}</div></div></div>`);
+    for (const t of n.tasks) rows.push(`<div class="row"><span class="dot${t.waiting ? "" : " pulse"}" style="background:${t.waiting ? TONE.red : t.auto ? TONE.amber : TONE.violet}"></span><div class="grow"><div class="t">${esc(t.text)}</div><div class="s">${esc(t.waiting ? "Waiting for your okay" : t.doing || "Working")}${t.minutes ? ` · ${t.minutes} min` : ""}${t.auto ? " · on its own" : ""}</div></div></div>`);
+    if (n.queued) rows.push(`<div class="row"><span class="dot" style="background:var(--faint)"></span><div class="grow"><div class="s">${n.queued} more waiting their turn</div></div></div>`);
+    if (!rows.length) return `<section><div class="group"><h2>Now</h2><div class="clear" style="padding:4px 0"><span class="dot" style="background:var(--green);margin:0"></span>Nothing running</div></div></section>`;
+    return `<section><div class="group"><h2>Now</h2>${rows.join("")}</div></section>`;
   }
 
   // The modes, tap to switch, and the mode's own board (modes.ts): where that work stands.
@@ -254,7 +267,7 @@
     if (state.hud && (hover || d.hud)) parts.push(hudPart(state.hud, state.walk));
     if (state.picture && (hover || d.picture)) parts.push(picturePart(state.picture));
     const open = Boolean(state.open), sticky = open;
-    if (hover) { parts.push(modePart(state.mode)); parts.push(listsPart(state.island)); }
+    if (hover) { parts.push(nowPart(state.now)); parts.push(listsPart(state.island)); parts.push(modePart(state.mode)); }
     root.innerHTML = parts.join("");
     if (state.walk && state.walk.step && state.walk.step.item != null) {
       const el = root.querySelector(`.block[data-b="${state.walk.step.block}"] [data-i="${state.walk.step.item}"]`);
@@ -314,6 +327,14 @@
     if (d.full) { e.preventDefault(); post({ action: "open", url: `${location.origin}/hud?id=${d.full}` }); return; }
     if (t.tagName === "A" && t.href && !t.href.endsWith("#")) { e.preventDefault(); post({ action: "open", url: t.href }); }
   });
+
+  // The pointer moving on the page holds the notch open (Notch.swift), whatever the size measurement says. A
+  // heartbeat, not a flag: the app forgets it a moment after the last one, so it can't get stuck open.
+  let lastBeat = 0;
+  const beat = () => { const t = Date.now(); if (t - lastBeat > 300) { lastBeat = t; post({ action: "pointer", in: true }); } };
+  document.addEventListener("mousemove", beat, { passive: true });
+  document.addEventListener("wheel", beat, { passive: true });
+  document.documentElement.addEventListener("mouseleave", () => { lastBeat = 0; post({ action: "pointer", in: false }); });
 
   poll();
   setInterval(poll, 1200);

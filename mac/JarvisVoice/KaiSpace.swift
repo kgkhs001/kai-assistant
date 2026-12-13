@@ -17,10 +17,8 @@ final class KaiSpace: NSObject, NSWindowDelegate {
     static let shared = KaiSpace()
 
     /// Menu bar → Kai's desktop. On by default.
-    static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: "kaiDesktop") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "kaiDesktop") }
-    }
+    /// Off for good since Dec 12: he wants nothing of Kai's on a screen of its own (no desktop, no HUD there).
+    static var enabled: Bool { false }
 
     private var base = ""
     private var window: NSWindow?

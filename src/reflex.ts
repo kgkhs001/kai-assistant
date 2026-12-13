@@ -22,6 +22,8 @@ type Deps = {
   addTimer: (what: string, due: Date) => void;
   now: () => Date;
   installed: (app: string) => boolean;
+  /** Start a protocol (a skill) as work he asked for; its task number back. */
+  startSkill?: (name: string) => Promise<number>;
 };
 type Reflex = { name: string; re: RegExp; run: (m: RegExpExecArray, d: Deps) => Promise<ReflexReply> | ReflexReply };
 
@@ -230,6 +232,12 @@ async function liveDeps(): Promise<Deps> {
     addTimer: (what, due) => void addAgenda({ what, due, act: "remind", from: "him" }),
     now: () => new Date(),
     installed: (app) => fs.existsSync(`/Applications/${app}.app`),
+    startSkill: async (name) => {
+      const [{ findSkill }, { runSkill }] = await Promise.all([import("./skills.js"), import("./scheduler.js")]);
+      const sk = findSkill(name);
+      if (!sk) throw new Error(`no protocol ${name}`);
+      return runSkill(sk, null);
+    },
   };
 }
 
@@ -242,10 +250,33 @@ export const reflexesOn = () => !/^(off|false|0|no)$/i.test(process.env.JARVIS_R
 export async function reflex(prompt: string, deps?: Deps): Promise<(ReflexReply & { name: string }) | null> {
   if (!reflexesOn()) return null;
   const hit = matchReflex(prompt);
-  if (!hit) return null;
+  if (!hit) return protocol(prompt, deps);
   try {
     const r = await hit.reflex.run(hit.m, deps ?? (await liveDeps()));
     return { ...r, name: hit.reflex.name };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One of his protocols, by its trigger ("SEO check now", "run the market check"): started at once as work he asked
+ * for, and told to him when it's done. Only when the whole request is the trigger; a longer request that names one
+ * goes to the model with a note saying which protocol (brain.ts). Protocols meant to be followed in the
+ * conversation (inline) always go to the model.
+ */
+async function protocol(prompt: string, deps?: Deps): Promise<(ReflexReply & { name: string }) | null> {
+  const said = spokenWords(prompt);
+  if (!said || said.length > 80) return null;
+  try {
+    const { matchProtocol, sayPhrase } = await import("./skills.js");
+    const hit = matchProtocol(said);
+    if (!hit?.whole || !hit.explicit || hit.skill.inline) return null;
+    const start = (deps ?? (await liveDeps())).startSkill;
+    if (!start) return null;
+    const id = await start(hit.skill.name);
+    const name = sayPhrase(hit.phrase);
+    return { text: `Running the ${name}.`, did: `started the ${hit.skill.name} protocol ("${name}"), task ${id}`, name: "protocol" };
   } catch {
     return null;
   }

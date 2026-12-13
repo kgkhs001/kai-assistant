@@ -4,6 +4,7 @@ description: SEO mode's scout: Search Console movements, striking-distance queri
 when: Weekdays 9:40 while in SEO mode, or "check the rankings", "how's SEO doing".
 schedule: weekdays 09:40
 mode: seo
+say: seo check, check seo, check the rankings, rankings check, seo audit
 ---
 
 SEO mode's playbook applies. Real numbers first, fixes shipped in code, every change logged.

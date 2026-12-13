@@ -33,7 +33,7 @@ export function routinePrompt(r: Routine, now = new Date()): string {
   switch (r) {
     case "morning":
       return `Compose my morning brief for ${today}. Gather:
-1. Today's calendar (calendar_events, 1 day) and tomorrow's first event (calendar_events, 2 days); open reminders (reminders_list).
+1. ${config.calendar ? "Today's calendar (calendar_events, 1 day) and tomorrow's first event (calendar_events, 2 days); open" : "Open"} reminders (reminders_list).
 ${canvas.enabled ? "2. Canvas: anything due in the next 7 days (canvas_upcoming), flagging what's due within 48 hours.\n" : ""}3. WORK.md (worklist): anything with a due date in the next 7 days, and the single most valuable open item.
 ${isWeekday ? `4. Business: anything the spend review or a business decision left for my yes, and the biggest saving found this week (~/.jarvis/business/vendors.md). (No job scouting: I'm not looking for work.)\n` : ""}5. status_board: anything red or late across the companies and money, and what finished overnight.
 6. fitness_today: today's session in my split and my protein target.
@@ -46,7 +46,7 @@ Then write the brief in under 120 words. ${STYLE} Open with "Good morning, ${con
 1. project_status (no project, fetch true): what moved today in each project (including work pushed from cloud sessions) and anything left uncommitted or unpushed on this Mac.
 2. WORK.md (worklist): what's still open in the projects I touched today.
 3. fitness_today: protein so far and whether I trained.
-4. Tomorrow's calendar (calendar_events, 2 days) and open reminders.
+4. ${config.calendar ? "Tomorrow's calendar (calendar_events, 2 days) and open reminders" : "Open reminders"}.
 5. status_board: anything red or late.
 
 Then write it in under 80 words. ${STYLE} Start with what got done. Flag uncommitted work by project. If protein is short, say how many grams to go. Finish with the one thing to start tomorrow with.`;
@@ -56,8 +56,7 @@ Then write it in under 80 words. ${STYLE} Start with what got done. Flag uncommi
 2. jobs_list: the pipeline, applications this week, follow-ups due.
 3. fitness_today with week true: sessions, protein and the weight trend for the week.
 4. WORK.md (worklist): items finished this week and deadlines in the next 14 days.
-5. Next week's calendar (calendar_events, 7 days).
-6. status_board and money_status: the week's money and what's still open.
+${config.calendar ? "5. Next week's calendar (calendar_events, 7 days).\n" : ""}6. status_board and money_status: the week's money and what's still open.
 
 Then write it in under 150 words. ${STYLE} Be candid about what slipped. End with my top three priorities for next week, in order.`;
   }

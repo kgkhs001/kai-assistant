@@ -4,6 +4,7 @@ description: Weekly look at what Krishna's businesses pay for: keep the vendor l
 when: on its schedule, or "what are we paying for", "where can we save", "review our vendors", "are we overpaying", "check our subscriptions"
 schedule: sat 15:00
 tell: yes
+say: spend review, review our vendors, check our subscriptions
 ---
 Goal: no vendor stays just because it was the first one that worked. Krishna wants every recurring cost checked against the market, with the money in mind and the product quality too.
 

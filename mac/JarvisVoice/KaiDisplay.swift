@@ -67,8 +67,8 @@ final class KaiDisplay: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func make() -> Bool {
         if isReady { return true }
-        guard UserDefaults.standard.object(forKey: "kaiDesktop") as? Bool ?? true else {
-            problem = "Kai's desktop is turned off (menu bar → Kai's desktop)."
+        guard KaiSpace.enabled else {
+            problem = "Kai's own desktop is switched off."
             return false
         }
         guard let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
@@ -284,6 +284,8 @@ final class KaiHands {
         default:
             return nil
         }
+        // Kai's own desktop is off (KaiSpace.enabled): no virtual screen is made, and nothing opens there.
+        guard KaiSpace.enabled else { return ["error": "Kai's own desktop is switched off. Work without a screen: the command line, scripts, the headless browser."] }
         guard KaiDisplay.shared.ensure() else { return ["error": KaiDisplay.shared.problem ?? "Kai's desktop isn't available."] }
         // Kai's desktop exists the moment Kai starts working there, so he can swipe over and watch. "kaiShow" takes him.
         let bring = action == "kaiShow"

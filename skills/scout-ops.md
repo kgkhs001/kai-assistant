@@ -4,6 +4,7 @@ description: Ops mode's scout: each morning, bookings, occupancy and rates for t
 when: Daily 8:20 while in Ops mode, or "how are the properties doing", "morning numbers".
 schedule: daily 08:20
 mode: ops
+say: ops check, check the properties, property check, morning numbers
 ---
 
 Ops mode's playbook applies.

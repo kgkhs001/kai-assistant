@@ -235,6 +235,7 @@ export const MONITORS: Monitor[] = [
     id: "calendar",
     everyMin: 60,
     run: async () => {
+      if (!config.calendar) return [];
       try {
         const ev = await calendarEvents(1);
         return [{ id: "system.calendar", group: "system", title: "Calendar", level: "ok", summary: `${ev.length} event${ev.length === 1 ? "" : "s"} today` }];
