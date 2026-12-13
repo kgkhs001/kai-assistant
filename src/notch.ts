@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { asksNow, type Ask } from "./board.js";
 import { paths } from "./config.js";
-import { getHud, hudNow, type Hud } from "./hud.js";
+import { closeHud, getHud, hudNow, type Hud } from "./hud.js";
 import { island, type Island } from "./island.js";
 import { latestShow, type Show } from "./shows.js";
 import { walkState, type WalkState } from "./walk.js";
@@ -49,7 +49,7 @@ export type NotchState = {
  * I hover over the notch"). A report stays down while Kai walks him through it and a moment after; without a
  * walkthrough, a little while. A question, long enough to see. A picture, 15 s.
  */
-export const DROP = { ask: 45_000, picture: 15_000, hud: 12_000, afterWalk: 3_000, hudMax: 4 * 60_000 };
+export const DROP = { ask: 45_000, picture: 15_000, hud: 12_000, afterWalk: 3_000, hudMax: 4 * 60_000, hudStale: 45 * 60_000 };
 
 /** When each thing was first seen (in memory: after a restart, what's up comes down once more). */
 const firstSeen = new Map<string, number>();
@@ -95,7 +95,13 @@ export function dismissPicture(id: string): boolean {
 export async function notchState(): Promise<NotchState> {
   const ask = asksNow()[0] ?? null;
   const now = await hudNow().catch(() => ({ seq: 0, open: null as string | null }));
-  const h = now.open ? getHud(now.open) : undefined;
+  let h = now.open ? getHud(now.open) : undefined;
+  // A report that's been up for 45 minutes and isn't being walked through is put away (Dec 12: an hour-old draft
+  // card still sat on top of the notch). It's still on the board and hud_open brings it back.
+  if (h && Date.now() - seenAt(`hud:${h.id}`, Date.now(), h.at) > DROP.hudStale && walkState().id !== h.id) {
+    closeHud();
+    h = undefined;
+  }
   const hud = h ? { id: h.id, title: h.title, note: h.note, blocks: h.blocks, at: h.at, sources: h.sources.length } : null;
   const shown = latestShow(30 * 60_000);
   const picture = !hud && shown && !readDismissed().includes(shown.id) ? shown : null;

@@ -52,7 +52,11 @@ export function dashboard(): Dashboard {
 
   const needsYou: Dashboard["needsYou"] = [];
   for (const a of pendingApprovals()) needsYou.push({ id: a.id, kind: "approval", approvalId: a.id, text: a.summary, sub: a.detail === a.summary ? undefined : a.detail.slice(0, 160), level: "warn" });
-  for (const r of repairs().filter((x) => x.status === "needs-okay")) needsYou.push({ id: r.id, kind: "decision", text: `Apply self-repair: ${r.title}`, sub: r.note, level: "warn" });
+  // Repairs held for his okay (they reach for credentials or a new address) can only be applied by him at a keyboard
+  // (kai heal apply), never from a page Kai could call itself. One row for all of them, saying how.
+  const held = repairs().filter((x) => x.status === "needs-okay");
+  if (held.length === 1) needsYou.push({ id: held[0].id, kind: "decision", text: `Apply self-repair: ${held[0].title}`, sub: `In Terminal: kai heal apply ${held[0].id.slice(0, 8)}`, level: "warn" });
+  else if (held.length > 1) needsYou.push({ id: `repairs:${held.map((r) => r.id.slice(0, 6)).join(",")}`, kind: "decision", text: `${held.length} self-repairs wait for your okay`, sub: "In Terminal: kai heal (lists them), then kai heal apply <id>", level: "warn" });
   for (const t of tasks.filter((x) => x.status === "failed" && !x.origin && minutes(x.endedAt) < 1440 && !/interrupted/.test(x.error ?? ""))) needsYou.push({ id: `task-${t.id}`, kind: "failed", text: `${t.title.replace(/^the /, "")} didn't finish`, sub: t.error?.slice(0, 140), level: "warn" });
   for (const c of checks.filter((x) => x.needs && x.level !== "ok" && x.group !== "connect")) needsYou.push({ id: c.id, kind: "decision", text: c.needs as string, sub: c.title, level: c.level });
   for (const c of checks.filter((x) => x.needs && x.group === "connect" && x.level !== "ok")) needsYou.push({ id: c.id, kind: "connect", text: `Connect ${c.title}`, sub: c.needs, level: "info" });

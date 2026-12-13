@@ -122,3 +122,15 @@ test("the calendar is disconnected: nothing reads it and the app isn't started",
   const { calendarEvents } = await import("../mac.js");
   assert.deepEqual(await calendarEvents(3), []);
 });
+
+test("an old report is put away after 45 minutes instead of sitting on top of the notch", async () => {
+  const { addHud, presentHud, hudNow } = await import("../hud.js");
+  const h = addHud({ title: "Old draft card", blocks: [{ title: "x", body: { kind: "text", text: "x" } }] } as never);
+  const { getHud } = await import("../hud.js");
+  (getHud(h.id) as { at: string }).at = new Date(Date.now() - 50 * 60_000).toISOString();
+  await presentHud(h.id, { now: true, walk: false });
+  assert.equal((await hudNow()).open, h.id);
+  const s = await notchState();
+  assert.equal(s.hud, null);
+  assert.equal((await hudNow()).open, null);
+});
