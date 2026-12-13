@@ -32,6 +32,7 @@ import { routeTask } from "./router.js";
 import { noteFollowUp, noteTaskEnd } from "./routelearn.js";
 import { recentShows } from "./shows.js";
 import { taskPresented } from "./hud.js";
+import { findMode, modeFor } from "./modes.js";
 import { sendApproval, sendTelegram } from "./telegram.js";
 import { allThreads, backfillThreads, digest, fileTask, getThread, notePrs, record, threadOfTask, updateTask, workOverlap } from "./threads.js";
 import { carryPlan, planOf, planText } from "./plans.js";
@@ -89,6 +90,8 @@ export type Task = {
   major?: string;
   /** How many times an engine restart has cut this line of work off. */
   restarts?: number;
+  /** The mode the work belongs to (modes.ts): its playbook goes in with it. */
+  mode?: string;
 };
 
 /** Something the voice app should say (or ask) when he isn't busy; removed once it has. */
@@ -319,6 +322,8 @@ export type StartInput = {
   title?: string;
   instructions: string;
   project?: string;
+  /** The mode the work belongs to (modes.ts); worked out from its words when not given. */
+  mode?: string;
   origin?: "auto";
   repair?: string;
   /** The thread it belongs to, when he or Kai named one (a number, or words from its name). */
@@ -360,6 +365,9 @@ export async function startTask(input: StartInput): Promise<Task> {
     } else if (!prev.cwd && prev.sessionId) task.resume = prev.sessionId;
   }
   const projectName = input.project ?? (prev && !task.cwd && prev.repo ? prev.project : undefined);
+  // Which mode's playbook it works by: what it says it is (SEO, trading, building…), else the mode he's in.
+  const mode = input.mode ? findMode(input.mode)?.key : prev?.mode ?? modeFor(`${title}. ${instructions}`, projectName).key;
+  if (mode && mode !== "auto") task.mode = mode;
   if (projectName && !task.cwd) {
     const p = findProject(projectName);
     if (!p?.path) throw new Error(`No project matches "${projectName}".`);
@@ -502,7 +510,7 @@ async function execute(task: Task): Promise<void> {
   // before anything is touched, at high effort (plans.ts). Quick lookups just go.
   const large = isLarge(task, routed.lane);
   const r = large ? { ...routed, effort: "high" as const, why: `${routed.why}; plans first` } : routed;
-  log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})`);
+  log("task route", `#${task.id}`, r.model, r.effort, `(${r.why})${task.mode ? ` ${task.mode} mode` : ""}`);
   // What Kai already knows that bears on the task (his rules for that project, where things live) goes in with it,
   // the same way it does in conversation. Not for its own scheduled runs: those say what to read.
   const remembered = task.origin ? "" : await recallFor(`${task.title}. ${task.instructions}`.slice(0, 900), { waitMs: 3000 }).then((m) => recallText(m.notes), () => "");
@@ -514,6 +522,7 @@ async function execute(task: Task): Promise<void> {
       cwd: task.cwd,
       abort,
       taskId: task.id,
+      mode: task.mode,
       // Big work he asked for looks around and plans before it changes anything (plans.ts). Its own routines follow their skill.
       planFirst: large,
       sessionId: resume,

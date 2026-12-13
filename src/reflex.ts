@@ -182,6 +182,17 @@ export const REFLEXES: Reflex[] = [
     re: /^(?:never ?mind|forget it|nothing|no that'?s (?:it|all)|that'?s (?:it|all)|all good|i'?m good)[\s.!]*$/i,
     run: () => ({ text: pickOne(["Okay.", "No problem.", "Got it."]), did: "stood down when he said never mind" }),
   },
+  {
+    // "SEO mode", "switch to trading mode", "go into build mode", "back to normal": at once, no model (modes.ts).
+    // A name that isn't a mode throws, and the request goes to the model as usual.
+    name: "mode",
+    re: whole(String.raw`(?:(?:let'?s |let us )?(?:switch|change|go|get|flip|put (?:it|yourself)|turn on)\s+)?(?:back\s+)?(?:to|into|in)?\s*(?:the\s+)?([a-z][a-z &-]{1,24}?)\s+mode|(?:go |switch )?back to normal`),
+    run: async (m) => {
+      const { setMode } = await import("./modes.js");
+      const r = setMode(m[1] ?? "normal");
+      return { text: r.changed ? `${r.mode.title} mode.` : `Already in ${r.mode.title} mode.`, did: `switched to ${r.mode.title} mode` };
+    },
+  },
 ];
 
 function cap(s: string): string {

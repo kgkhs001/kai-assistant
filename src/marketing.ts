@@ -34,32 +34,35 @@ function readKey(file: string): ServiceKey {
 const b64url = (v: string | Buffer) => Buffer.from(v).toString("base64url");
 
 /** The signed assertion Google trades for an access token (RFC 7523), good for an hour. */
-export function signAssertion(key: ServiceKey, nowSec = Math.floor(Date.now() / 1000)): string {
+export function signAssertion(key: ServiceKey, nowSec = Math.floor(Date.now() / 1000), scope = SCOPE): string {
   const head = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = b64url(JSON.stringify({ iss: key.client_email, scope: SCOPE, aud: key.token_uri || TOKEN_URI, iat: nowSec, exp: nowSec + 3600 }));
+  const claims = b64url(JSON.stringify({ iss: key.client_email, scope, aud: key.token_uri || TOKEN_URI, iat: nowSec, exp: nowSec + 3600 }));
   const sig = crypto.createSign("RSA-SHA256").update(`${head}.${claims}`).sign(key.private_key);
   return `${head}.${claims}.${b64url(sig)}`;
 }
 
 const tokens = new Map<string, { token: string; until: number }>();
 
-async function accessToken(s: Ga4Setup, fetchImpl: typeof fetch): Promise<string> {
+async function accessToken(s: Ga4Setup, fetchImpl: typeof fetch, scope = SCOPE): Promise<string> {
   if (!ga4Connected(s)) throw new Error(NOT_CONNECTED);
   const key = readKey(s.keyFile);
-  const cached = tokens.get(key.client_email);
+  const cached = tokens.get(`${key.client_email} ${scope}`);
   if (cached && cached.until > Date.now()) return cached.token;
   const res = await fetchImpl(key.token_uri || TOKEN_URI, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signAssertion(key) }).toString(),
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signAssertion(key, undefined, scope) }).toString(),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Google refused the GA4 key (${res.status}).`);
   const t = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!t.access_token) throw new Error("Google sent no access token for the GA4 key.");
-  tokens.set(key.client_email, { token: t.access_token, until: Date.now() + Math.max(60, (t.expires_in ?? 3600) - 60) * 1000 });
+  tokens.set(`${key.client_email} ${scope}`, { token: t.access_token, until: Date.now() + Math.max(60, (t.expires_in ?? 3600) - 60) * 1000 });
   return t.access_token;
 }
+
+/** A token for another read-only Google API with the same service-account key (Search Console: seo.ts). */
+export const googleToken = (scope: string, fetchImpl: typeof fetch = fetch, s: Ga4Setup = ga4Setup()) => accessToken(s, fetchImpl, scope);
 
 /** Forget cached tokens (tests, or after the key changes). */
 export const forgetGa4Tokens = () => tokens.clear();

@@ -425,6 +425,21 @@ export function startServer(port = config.port): http.Server {
         changed();
         return json(res, 200, { ok: true, text });
       }
+      if (req.method === "GET" && p === "/api/mode") {
+        const { currentMode, modeSince, modes } = await import("./modes.js");
+        const cur = currentMode();
+        return json(res, 200, { mode: cur.key, title: cur.title, since: modeSince(), modes: modes().map((m) => ({ key: m.key, title: m.title, short: m.short })) });
+      }
+      if (req.method === "POST" && p === "/api/mode") {
+        const body = await readBody(req);
+        const { setMode } = await import("./modes.js");
+        try {
+          const r = setMode(String(body.mode ?? ""));
+          return json(res, 200, { ok: true, mode: r.mode.key, title: r.mode.title, changed: r.changed });
+        } catch (e) {
+          return json(res, 400, { error: String((e as Error).message) });
+        }
+      }
       if (req.method === "GET" && p === "/api/apps") return json(res, 200, appList().map((a) => ({ name: a.name, title: a.spec.title, does: a.spec.does, ready: a.ready, enabled: a.enabled, missing: a.missing ?? null, page: a.spec.token?.page ?? null, how: a.spec.token?.how ?? a.spec.signIn?.how ?? null })));
       if (req.method === "POST" && p === "/api/apps/connect") {
         const body = await readBody(req);

@@ -4,6 +4,21 @@ Krishna's chief of staff (formerly Jarvis, then Kairo). It runs on the Mac, cove
 
 The name is also the wake word. `kai rename <Name>` changes both. Folders and commands keep the old names (`~/.jarvis`, `jarvis …`, `kai …`).
 
+### What changed on Dec 12, 2026: modes, and the notch
+
+**Modes.** Kai works in one of five: **Build** (his SaaS apps, as lead engineer and product owner), **SEO** (rankings that turn into bookings and signups), **Trading** (market data and sized day-trading ideas; he places every order), **Ops** (the properties and the stores), or **Everything**. Switch by saying "SEO mode", from the menu bar's Mode menu, by tapping a mode in the notch, or with `kai mode seo`. A mode brings:
+- its playbook (`modes/<key>.md`), written the way an expert in that field works, in the instructions of the conversation and every task in that mode. Work that's plainly another mode's gets that mode's playbook anyway (`modeFor`), so an SEO fix asked for in Build mode still follows the SEO playbook;
+- live context worked out each time: the projects with their stacks, docs and code graphs (Build); the sites and Search Console access (SEO); the market clock, his risk settings and the watchlist (Trading);
+- a notebook (`~/.jarvis/modes/<key>/NOTES.md`, `mode_note`) of what Kai learned doing that work, read back every time;
+- its scouts, which run only while he's in that mode: `scout-build` (every 3 h), `scout-seo` (weekdays 9:40), `scout-market` (hourly from 8:00 premarket to the close), `scout-ops` (daily 8:20);
+- a board in the notch (`mode_board`): each app's CI and PRs, each site's score and clicks, the watchlist.
+
+**New instruments.** `seo_audit` (a page or a crawl of the site: robots, noindex, canonical, sitemap, titles, descriptions, headings, structured data, images, duplicates, broken links; each problem with its fix and a score), `seo_speed` (Core Web Vitals from PageSpeed Insights; `PAGESPEED_API_KEY` for more quota), `seo_search_console` (queries and pages, position changes, striking-distance queries; signs in with the GA4 service-account key, read-only: add its email as a Restricted user in Search Console). `market_snapshot`, `market_scan`, `market_news` (yfinance through `mac/market.py`, the options engine's Python), `trade_plan` (sizes an idea to his risk per trade, shares or option contracts, logs it for the review) and `market_watchlist`. Kai still never places, changes or cancels an order.
+
+**Repo rules.** A task working in one of his repos now loads that repo's `.claude` (its CLAUDE.md, skills and deny list for secrets), as long as those settings can't loosen Kai's gate (no allow rules, hooks or permission mode).
+
+**The notch, fixed.** Things come down once (a plan while it's walked through, a picture for 15 s, a question for 45 s), then fold up and are there when he hovers. The voice strip shows only while he's talking to Kai. The old pill can't come back at launch. The walkthrough waits for Kai's real voice (the audio being made, then its exact length) and yields to it, so they don't talk over each other. The same report again updates in place instead of a second walkthrough, a task that put its report up just says it's done, and "the CS 509 report" no longer starts a study session.
+
 ### What changed on Dec 11, 2026: proactive, cheaper, harder to fool, and the island
 
 From a review of Kai's own logs (Sep 29 to Dec 11) and Stanford's OpenJarvis.

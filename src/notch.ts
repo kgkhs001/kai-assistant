@@ -16,6 +16,7 @@ import { getHud, hudNow, type Hud } from "./hud.js";
 import { island, type Island } from "./island.js";
 import { latestShow, type Show } from "./shows.js";
 import { walkState, type WalkState } from "./walk.js";
+import { boardRows, currentMode, modes, type BoardRow } from "./modes.js";
 
 export type NotchState = {
   /** Changes whenever anything that should redraw the notch changes. */
@@ -28,6 +29,8 @@ export type NotchState = {
   /** A picture a background task drew lately (one from the conversation comes up as hud). */
   picture: Show | null;
   island: Island;
+  /** The mode Kai is in, the others (tap to switch), and that mode's board: where its work stands. */
+  mode: { key: string; title: string; modes: { key: string; title: string }[]; rows: BoardRow[] };
   /** What comes down on its own right now. Each comes down once, then folds up and is there when he hovers. */
   down: { ask: boolean; hud: boolean; picture: boolean };
   /** Any of them: the notch opens without him asking. */
@@ -97,10 +100,12 @@ export async function notchState(): Promise<NotchState> {
     hud: hud ? hudDown(hud.id, walk, seenAt(`hud:${hud.id}`, t, hud.at), t) : false,
     picture: picture ? t - seenAt(`pic:${picture.id}`, t, picture.at) < DROP.picture : false,
   };
+  const cur = currentMode();
+  const mode = { key: cur.key, title: cur.title, modes: modes().map((m) => ({ key: m.key, title: m.title })), rows: cur.key === "auto" ? [] : boardRows(cur.key) };
   const sig = crypto
     .createHash("sha1")
-    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub])]))
+    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
     .digest("hex")
     .slice(0, 12);
-  return { sig, ask, hud, walk, picture, island: isl, down, open: down.ask || down.hud || down.picture };
+  return { sig, ask, hud, walk, picture, island: isl, mode, down, open: down.ask || down.hud || down.picture };
 }

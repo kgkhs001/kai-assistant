@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, paths } from "./config.js";
+import { currentMode } from "./modes.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const SEED_DIR = path.join(here, "..", "skills");
@@ -25,6 +26,8 @@ export type Skill = {
   requires?: string;
   /** Run in this project's copy of the code. */
   project?: string;
+  /** A mode's scout (modes.ts): it runs on its schedule only while he's in that mode, and works by its playbook. */
+  mode?: string;
   /** Scheduled runs are told to him like work he asked for (a review he wants to hear), not run quietly. */
   tell?: boolean;
   body: string;
@@ -51,6 +54,7 @@ export function parseSkill(raw: string, file: string, learned: boolean): Skill |
     only_if: meta.only_if || undefined,
     requires: meta.requires || undefined,
     project: meta.project || undefined,
+    mode: meta.mode || undefined,
     tell: /^(yes|true|on)$/i.test(meta.tell ?? "") || undefined,
     body: m[2].trim(),
     learned,
@@ -111,8 +115,9 @@ export function saveSkill(input: { name: string; description: string; when: stri
   return saved;
 }
 
-export function skillsPrompt(): string {
-  const all = skills();
+export function skillsPrompt(mode = currentMode().key): string {
+  // A mode's scouts are only listed while he's in that mode (they only run then).
+  const all = skills().filter((s) => !s.mode || s.mode === mode);
   if (!all.length) return "";
   return `## Your skills (protocols)
 When one fits, skill_read it and follow it instead of improvising. skill_run starts it as a background task.

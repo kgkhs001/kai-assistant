@@ -16,6 +16,7 @@ import { Fails, nextRoutes } from "./fallback.js";
 import { afterRead, EXTERNAL_TOOL, heldReason, isConsequential, Taint, Verify, verifyStop } from "./taint.js";
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import crypto from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { config, envFileKeys, log, paths, readPersona, type Effort } from "./config.js";
 import { deviceServers, devicesPrompt, needsConfirmation, safeDeviceTools } from "./devices.js";
 import { companiesPrompt } from "./companies.js";
@@ -23,6 +24,7 @@ import { personalPrompt, profilePrompt } from "./personal.js";
 import { presenceNote } from "./presence.js";
 import { route as routeRequest, type Route } from "./router.js";
 import { skillsPrompt } from "./skills.js";
+import { currentMode, modePrompt } from "./modes.js";
 import { ownToolsPrompt } from "./forge.js";
 import { reflex, spokenWords } from "./reflex.js";
 import { noteAsk, recentAsksNote } from "./sessions.js";
@@ -74,6 +76,8 @@ export type RunOptions = {
   fresh?: boolean;
   /** Background tasks: which task this is (its pictures and history go to its thread). */
   taskId?: number;
+  /** Background tasks: the mode the work belongs to (modes.ts). */
+  mode?: string;
   /** Background tasks he asked for: nothing gets changed until the task has looked around and written a plan (plans.ts). */
   planFirst?: boolean;
   /** Told when the safety check refuses a step, so it can be logged where he can see it. */
@@ -400,7 +404,7 @@ export function shapeStatus(text: string): string {
   return lines.length ? lines.join("\n") : text;
 }
 
-export function systemPrompt(): string {
+export function systemPrompt(mode?: string): string {
   const a = config.address;
   const me = config.user;
   return `You are ${config.name}, ${me}'s chief of staff. You live on ${me}'s Mac with full use of it and you cover for ${me} across two companies, client work, school, the job hunt and daily life. (You were Jarvis, then Kairo. You're ${config.name} now.)
@@ -573,13 +577,15 @@ You're expected to get better without being told. Settings: ~/.jarvis/jarvis.env
 - Never say you've changed yourself unless the change is live.
 - You tidy up after yourself once a day (old transcripts, scratch folders, repeated memories); tidy_run does it now, or says what it would clear.
 
-${skillsPrompt()}
+${skillsPrompt(mode ?? currentMode().key)}
 
 ${ownToolsPrompt()}
 
 ${personalPrompt()}
 ${devicesPrompt()}
-${appsPrompt()}`;
+${appsPrompt()}
+
+${modePrompt(mode)}`;
 }
 
 /** What still waits for his yes, by level (policy.ts). */
@@ -710,6 +716,8 @@ class LiveSession {
   sessionId: string;
   lastUsed = Date.now();
   closed = false;
+  /** The mode he was in when it started: its playbook is in this session's instructions (modes.ts). */
+  readonly kaiMode = currentMode().key;
   /** The permission mode the engine actually runs in ("auto" unless auto mode is unavailable for this account/model). */
   mode = "";
   readonly effort: Effort;
@@ -946,7 +954,12 @@ function effectiveEffort(effort?: Effort): Effort {
 /** Would this live session serve a request for (channel, sessionId, effort) as is? */
 function fits(s: LiveSession, key: string, wanted: string | undefined, effort: Effort | undefined): boolean {
   const sameEffort = config.brain === "claude" || s.effort === effectiveEffort(effort); // the Claude engine changes effort live
-  return !s.closed && s.key === key && !(wanted && s.sessionId && wanted !== s.sessionId) && sameEffort;
+  return !s.closed && s.key === key && !(wanted && s.sessionId && wanted !== s.sessionId) && sameEffort && s.kaiMode === currentMode().key;
+}
+
+/** He changed mode: the conversation carries on (same session), started again with the new mode's playbook. */
+function carryOver(s: LiveSession | null, key: string): string | undefined {
+  return s && !s.closed && s.key === key && s.kaiMode !== currentMode().key && s.sessionId ? s.sessionId : undefined;
 }
 
 /**
@@ -962,8 +975,9 @@ export function warmUp(opts: { channel: string; sessionId?: string; effort?: Eff
     live.lastUsed = Date.now();
     return "warm";
   }
+  const carry = stale ? undefined : carryOver(live, opts.channel);
   live?.close();
-  live = new LiveSession(opts.channel, opts.sessionId, opts.effort, "Voice");
+  live = new LiveSession(opts.channel, opts.sessionId ?? carry, opts.effort, "Voice");
   log("warming up", opts.channel);
   return "starting";
 }
@@ -1061,6 +1075,29 @@ function finishGuard(verify?: Verify) {
   };
 }
 
+/**
+ * Can this repo's .claude settings be loaded without loosening Kai's own gate? They're his repos, but an allow rule
+ * would skip the gate's checks for those tools, and a hook would run a command on every step: those stay off.
+ */
+export function repoRulesSafe(cwd: string): boolean {
+  let dir = cwd;
+  for (let i = 0; i < 6; i++) {
+    const f = `${dir}/.claude/settings.json`;
+    try {
+      const st = JSON.parse(readFileSync(f, "utf8")) as { permissions?: { allow?: unknown[]; defaultMode?: unknown; additionalDirectories?: unknown[] }; hooks?: unknown; env?: unknown; apiKeyHelper?: unknown };
+      const p = st.permissions ?? {};
+      return !(p.allow?.length || p.defaultMode || p.additionalDirectories?.length || (st.hooks && Object.keys(st.hooks).length) || st.env || st.apiKeyHelper);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false; // there but unreadable: leave it out
+    }
+    if (existsSync(`${dir}/.git`)) return existsSync(`${dir}/.claude`) || existsSync(`${dir}/CLAUDE.md`);
+    const up = dir.replace(/\/[^/]+$/, "");
+    if (!up || up === dir) break;
+    dir = up;
+  }
+  return false;
+}
+
 function buildOptions(o: {
   resume?: string;
   effort?: RunOptions["effort"];
@@ -1075,6 +1112,8 @@ function buildOptions(o: {
   cwd?: string;
   /** Background tasks: the task's number, so its pictures and history land in its thread. */
   taskId?: number;
+  /** The mode this work is in (modes.ts): its playbook goes in the instructions. Default: the mode he's in. */
+  mode?: string;
   /** Changes wait for the task's plan (plans.ts): it starts in Claude's plan mode until it has one. */
   planFirst?: boolean;
   /** Its plan was approved: the session is back in this mode. */
@@ -1106,7 +1145,7 @@ function buildOptions(o: {
       }
     : o.canUseTool;
   const options: Options = {
-    systemPrompt: local ? localSystemPrompt() : systemPrompt(),
+    systemPrompt: local ? localSystemPrompt() : systemPrompt(o.mode),
     model: local ? config.localBrainModel : server ? config.server.model || undefined : o.model ?? config.model,
     effort: effectiveEffort(o.effort),
     maxTurns: 400,
@@ -1115,7 +1154,10 @@ function buildOptions(o: {
     permissionMode: planning ? "plan" : workMode,
     ...(planning ? { planModeInstructions: PLAN_MODE_INSTRUCTIONS } : {}),
     allowedTools: [...ALWAYS_ALLOW, ...levelAllowed(), ...safeDeviceTools(), ...rememberedRules().filter((r) => r !== "AskUserQuestion")],
-    settingSources: [],
+    // Work inside one of his repos follows that repo's own rules: its CLAUDE.md, its skills, and its deny list for
+    // secrets (Kanha's .claude keeps .env and the backup keys unreadable). Only when its settings can't loosen Kai's
+    // gate (no allow rules, no hooks, no permission mode).
+    settingSources: o.cwd && repoRulesSafe(o.cwd) ? ["project"] : [],
     // What the safety classifier is told about his systems, and the standing approvals for his level (policy.ts).
     ...(auto ? { settings: engineSettingsFile() } : {}),
     strictMcpConfig: true,
@@ -1650,11 +1692,13 @@ export async function runJarvis(prompt: string, opts: RunOptions): Promise<RunRe
       const key = opts.channel ?? "default";
       const wanted = opts.sessionId || undefined;
       const stale = opts.fresh && live && live.key === key && Boolean(live.sessionId);
+      let carry: string | undefined;
       if (live && (stale || !fits(live, key, wanted, opts.effort))) {
+        if (!stale) carry = carryOver(live, key);
         live.close();
         live = null;
       }
-      if (!live) live = new LiveSession(key, wanted, opts.effort, opts.title ?? prompt.slice(0, 60), routeFor(prompt, opts));
+      if (!live) live = new LiveSession(key, wanted ?? carry, opts.effort, opts.title ?? prompt.slice(0, 60), routeFor(prompt, opts));
       const result = await live.run(prompt, opts);
       if (live.closed) live = null;
       return result;
@@ -1773,6 +1817,7 @@ export async function runBackground(prompt: string, opts: RunOptions): Promise<R
       background: true,
       cwd: opts.cwd,
       taskId: opts.taskId,
+      mode: opts.mode,
       planFirst: opts.planFirst,
       onPlan: (m) => {
         // Out of plan mode: the working mode's rules apply again, here and in the session.

@@ -12,6 +12,7 @@ import { presence } from "./presence.js";
 import { readChecks, runMonitors } from "./monitors.js";
 import { applyReadyRepairs, startSelfHeal } from "./selfheal.js";
 import { isDue, parseSchedule, skills, type Skill } from "./skills.js";
+import { currentMode } from "./modes.js";
 import { allTasks, onTaskEnd, startTask, type Task } from "./tasks.js";
 
 const TICK_MS = 60_000;
@@ -43,13 +44,15 @@ export async function runSkill(s: Skill, origin: "auto" | null = "auto"): Promis
     instructions = `${s.body}\n\nToday's digest: ${d.file} (${d.exchanges} replies, ${d.refusals} refusals, ${d.corrections} corrections, ${d.longReplies} long replies). Write your note to ${paths.learned}/${new Date().toISOString().slice(0, 10)}.md.`;
     fs.mkdirSync(paths.learned, { recursive: true });
   }
-  const task = await startTask({ title: `the ${s.name.replace(/-/g, " ")} run`, instructions, project: s.project, origin: origin ?? undefined });
+  const task = await startTask({ title: `the ${s.name.replace(/-/g, " ")} run`, instructions, project: s.project, mode: s.mode, origin: origin ?? undefined });
   log("skill started", s.name, `#${task.id}`);
   return task.id;
 }
 
 /** Is what a skill needs connected? "mail": one of his mailboxes, or the Gmail app. */
 export async function hasConnected(what: string): Promise<boolean> {
+  // "market-open": the market scout only spends usage from 8:00 premarket to the close, on trading days.
+  if (what === "market-open") return import("./market.js").then((m) => m.marketAwake(), () => false);
   if (what !== "mail") return true;
   const { MAIL_ACCOUNTS, isConnected } = await import("./mail.js");
   for (const a of MAIL_ACCOUNTS) if (await isConnected(a).catch(() => false)) return true;
@@ -64,6 +67,9 @@ async function runDueSkills(now = new Date()): Promise<void> {
   for (const s of skills()) {
     const schedule = s.schedule ? parseSchedule(s.schedule) : null;
     if (!schedule || !isDue(schedule, state[s.name], now)) continue;
+    // A mode's scout runs only while he's in that mode. Not marked as run, so switching to the mode later the same
+    // day still gets today's run.
+    if (s.mode && s.mode !== currentMode().key) continue;
     state[s.name] = now.getTime();
     changed = true;
     if (!conditionMet(s, checks)) continue;
@@ -99,7 +105,7 @@ const sameFix = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]+/g,
 
 function startSweepFixes(t: Task): void {
   // The morning sweep and the scouts (scout-inbox, scout-code, scout-growth) end their reports with FIX lines.
-  if (t.status !== "done" || !t.summary || !/^the (?:company sweep|scout (?:inbox|code|growth)) run$/.test(t.title)) return;
+  if (t.status !== "done" || !t.summary || !/^the (?:company sweep|scout (?:inbox|code|growth|build|seo|ops)) run$/.test(t.title)) return;
   const fixes = sweepFixes(t.summary);
   if (!fixes.length) return;
   const recent = allTasks().filter((x) => Date.now() - Date.parse(x.createdAt) < 3 * 24 * 3600_000);

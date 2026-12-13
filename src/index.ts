@@ -310,6 +310,21 @@ async function main(): Promise<void> {
       if (results.some((r) => !r.ok)) process.exitCode = 1;
       return;
     }
+    case "mode":
+    case "modes": {
+      // kai mode            which mode Kai is in, and the others
+      // kai mode seo        switch (also: "SEO mode" out loud, or the menu bar)
+      const { currentMode, modes, setMode } = await import("./modes.js");
+      if (rest[0]) {
+        const r = setMode(rest.join(" "));
+        console.log(r.changed ? `Now in ${r.mode.title} mode: ${r.mode.short}` : `Already in ${r.mode.title} mode.`);
+        return;
+      }
+      const cur = currentMode();
+      console.log(modes().map((m) => `${m.key === cur.key ? "▸" : " "} ${m.key.padEnd(8)} ${m.title}: ${m.short}`).join("\n"));
+      console.log("\nkai mode <name> switches. So does saying \"<name> mode\".");
+      return;
+    }
     case "routes": {
       // Which model does which kind of job well, from how his tasks went (routelearn.ts).
       const { routesText } = await import("./routelearn.js");

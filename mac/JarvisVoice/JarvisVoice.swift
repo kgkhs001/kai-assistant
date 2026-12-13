@@ -3034,6 +3034,7 @@ final class FloatingPanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = Controller()
     let control = ControlServer()
+    let modeMenu = ModeMenu()
     var panel: FloatingPanel!
     var statusItem: NSStatusItem!
     var hotKeyRef: EventHotKeyRef?
@@ -3224,6 +3225,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let talk = NSMenuItem(title: "Talk to \(controller.name)  ⌥Space", action: #selector(talkNow), keyEquivalent: "")
         talkItem = talk
         menu.addItem(talk)
+        // Build, SEO, Trading, Ops or Everything (ModeMenu.swift).
+        let modeItem = NSMenuItem(title: "Mode", action: nil, keyEquivalent: "")
+        modeItem.submenu = modeMenu.menu
+        modeMenu.onSwitched = { [weak self] title in
+            self?.controller.caption = "\(title) mode."
+            self?.controller.flash(2)
+        }
+        menu.addItem(modeItem)
         menu.addItem(.separator())
         let wake = NSMenuItem(title: "Listen for “\(controller.name)” (wake word)", action: #selector(useWake), keyEquivalent: "")
         let push = NSMenuItem(title: "Push to talk only (⌥Space)", action: #selector(usePush), keyEquivalent: "")
@@ -3255,7 +3264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Permissions…", action: #selector(openPermissions), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
+        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) && item.submenu == nil { item.target = self }
         statusItem.menu = menu
         refreshChecks()
     }
