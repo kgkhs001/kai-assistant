@@ -124,6 +124,8 @@ private final class NotchWindow: NSPanel {
 
 private final class NotchWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// A click in the notch (the question box on a thread) takes the keyboard, without bringing Kai's app forward.
+    override var needsPanelToBecomeKey: Bool { true }
 }
 
 /// Talks to the page: its size and wishes come in; links go to his browser.
@@ -357,6 +359,10 @@ final class NotchPanel: NSObject {
     private func setHover(_ on: Bool) {
         guard model.hover != on else { return }
         model.hover = on
+        // Folding up: if he typed in the notch, the keyboard goes back to the app he was in.
+        if !on, panel?.isKeyWindow == true, let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            _ = app.activate(options: [])
+        }
         web?.evaluateJavaScript("window.notchHover && window.notchHover(\(on ? "true" : "false"))", completionHandler: nil)
     }
 

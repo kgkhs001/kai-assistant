@@ -134,3 +134,11 @@ test("an old report is put away after 45 minutes instead of sitting on top of th
   assert.equal(s.hud, null);
   assert.equal((await hudNow()).open, null);
 });
+
+test("the notch lists recent work by thread, each one opening in full", async () => {
+  const { recentThreads } = await import("../notch.js");
+  const s = await notchState();
+  assert.ok(Array.isArray(s.threads));
+  assert.deepEqual(recentThreads(), s.threads);
+  for (const r of s.island.rows.filter((x) => x.group === "done")) assert.equal(typeof (r.thread ?? 0), "number");
+});

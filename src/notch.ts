@@ -19,6 +19,8 @@ import { walkState, type WalkState } from "./walk.js";
 import { boardRows, currentMode, modes, type BoardRow } from "./modes.js";
 import { lastWork, liveWork } from "./brain.js";
 import { dashboard } from "./dashboard.js";
+import { allThreads, threadOfTask, threadState } from "./threads.js";
+import { allTasks, finishedForBoard } from "./tasks.js";
 
 export type NotchState = {
   /** Changes whenever anything that should redraw the notch changes. */
@@ -35,7 +37,12 @@ export type NotchState = {
    * What's happening right now, first thing when he hovers: what he has Kai doing in the conversation (what he asked
    * and the step it's on), then every task running, with its step, and how many are waiting their turn.
    */
-  now: { live: { asked: string; doing: string; seconds: number } | null; last: { asked: string; answer: string; minutes: number } | null; tasks: { id: number; text: string; doing: string; minutes: number; auto: boolean; waiting: boolean }[]; queued: number };
+  now: { live: { asked: string; doing: string; seconds: number } | null; last: { asked: string; answer: string; minutes: number } | null; tasks: { id: number; text: string; doing: string; minutes: number; auto: boolean; waiting: boolean; thread?: number }[]; queued: number };
+  /**
+   * The work of the last three days, by thread, newest first: tap one to read it in full in the notch (what he asked,
+   * each step, the report, the pictures). new: it finished since he last looked, so he may not have heard it.
+   */
+  threads: { id: number; name: string; state: string; at: string; outcome: string; auto: boolean; fresh: boolean }[];
   /** The mode Kai is in, the others (tap to switch), and that mode's board: where its work stands. */
   mode: { key: string; title: string; modes: { key: string; title: string }[]; rows: BoardRow[] };
   /** What comes down on its own right now. Each comes down once, then folds up and is there when he hovers. */
@@ -123,15 +130,39 @@ export async function notchState(): Promise<NotchState> {
       return l && Date.now() - l.at < 20 * 60_000 ? { asked: l.asked, answer: l.answer, minutes: Math.round((Date.now() - l.at) / 60_000) } : null;
     })(),
     // His work first, then Kai's own (scouts, checks).
-    tasks: [...d.now].sort((a, b) => Number(a.auto) - Number(b.auto) || a.minutes - b.minutes).slice(0, 8).map((r) => ({ id: r.taskId, text: r.text, doing: r.sub ?? "", minutes: r.minutes, auto: r.auto, waiting: r.sub === "Waiting for your okay" })),
+    tasks: [...d.now].sort((a, b) => Number(a.auto) - Number(b.auto) || a.minutes - b.minutes).slice(0, 8).map((r) => ({ id: r.taskId, text: r.text, doing: r.sub ?? "", minutes: r.minutes, auto: r.auto, waiting: r.sub === "Waiting for your okay", thread: threadOfTask(r.taskId)?.id })),
     queued: d.queued.length,
   };
+  const threads = recentThreads();
   const cur = currentMode();
   const mode = { key: cur.key, title: cur.title, modes: modes().map((m) => ({ key: m.key, title: m.title })), rows: cur.key === "auto" ? [] : boardRows(cur.key) };
   const sig = crypto
     .createHash("sha1")
-    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), happening.live?.asked, happening.live?.doing, happening.last?.asked, happening.tasks.map((t) => [t.id, t.doing]), happening.queued, mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
+    .update(JSON.stringify([ask?.id, hud?.id, walk?.index, walk?.done, picture?.id, down, isl.rows.map((r) => [r.id, r.text, r.sub]), happening.live?.asked, happening.live?.doing, happening.last?.asked, happening.tasks.map((t) => [t.id, t.doing]), happening.queued, threads.map((t) => [t.id, t.state, t.fresh]), mode.key, mode.rows.map((r) => [r.key, r.text, r.sub])]))
     .digest("hex")
     .slice(0, 12);
-  return { sig, ask, hud, walk, picture, island: isl, now: happening, mode, down, open: down.ask || down.hud || down.picture };
+  return { sig, ask, hud, walk, picture, island: isl, now: happening, threads, mode, down, open: down.ask || down.hud || down.picture };
+}
+
+/** The last three days of work, by thread: his first, then Kai's own; what finished unheard is marked. */
+export function recentThreads(limit = 10, now = Date.now()): NotchState["threads"] {
+  const live = new Map(allTasks().map((t) => [t.id, t]));
+  const unheard = new Set(finishedForBoard().map((f) => f.taskId));
+  return allThreads()
+    .filter((t) => now - Date.parse(t.updatedAt) < 3 * 86_400_000 && t.tasks.length)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .filter((t, i) => !t.auto || i < limit) // his work always; Kai's own only while it's recent enough to fit
+    .slice(0, limit)
+    .map((t) => {
+      const last = t.tasks[t.tasks.length - 1];
+      return {
+        id: t.id,
+        name: t.name,
+        state: threadState(t, (id) => live.get(id)?.status === "waiting"),
+        at: t.updatedAt,
+        outcome: (last?.outcome ?? "").slice(0, 140),
+        auto: Boolean(t.auto),
+        fresh: t.tasks.some((x) => unheard.has(x.id)),
+      };
+    });
 }

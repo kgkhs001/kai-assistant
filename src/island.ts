@@ -11,6 +11,7 @@ import path from "node:path";
 import { asksNow } from "./board.js";
 import { paths } from "./config.js";
 import { dashboard } from "./dashboard.js";
+import { threadOfTask } from "./threads.js";
 import { listIdeas, setIdea } from "./ideas.js";
 import { markFinishedSeen } from "./tasks.js";
 
@@ -27,6 +28,8 @@ export type IslandRow = {
   /** red, violet, green, amber, blue */
   tone: "red" | "violet" | "green" | "amber" | "blue";
   minutes?: number;
+  /** The thread the work belongs to: the row opens it in the notch, in full. */
+  thread?: number;
 };
 
 export type Island = { at: string; counts: { need: number; run: number; done: number; idea: number }; rows: IslandRow[] };
@@ -65,9 +68,10 @@ export function islandRows(): IslandRow[] {
     if (n.kind === "approval") continue; // already above, as an ask
     rows.push({ id: `need:${n.id}`, group: "need", text: short(n.text), sub: short(n.sub, 70), act: "clear", tone: n.kind === "connect" ? "blue" : n.level === "bad" ? "red" : "amber" });
   }
-  for (const r of d.now) rows.push({ id: `run:${r.id}`, group: "run", text: short(r.text), sub: short(r.sub, 70), act: "clear", tone: "violet", minutes: r.minutes });
-  for (const r of d.queued) rows.push({ id: `run:${r.id}`, group: "run", text: short(r.text), sub: "Waiting its turn", act: "clear", tone: "violet" });
-  for (const r of d.done) rows.push({ id: `done:${r.id}`, group: "done", text: short(r.text), sub: short(r.sub, 70), act: "clear", tone: "green" });
+  const th = (id: string | number) => threadOfTask(Number(id))?.id;
+  for (const r of d.now) rows.push({ id: `run:${r.id}`, group: "run", text: short(r.text), sub: short(r.sub, 70), act: "clear", tone: "violet", minutes: r.minutes, thread: th(r.taskId) });
+  for (const r of d.queued) rows.push({ id: `run:${r.id}`, group: "run", text: short(r.text), sub: "Waiting its turn", act: "clear", tone: "violet", thread: th(r.id) });
+  for (const r of d.done) rows.push({ id: `done:${r.id}`, group: "done", text: short(r.text), sub: short(r.sub, 70), act: "clear", tone: "green", thread: th(r.id) });
   // What the scouts did on their own (a reply drafted, a fix started, groundwork laid) counts as done.
   for (const i of listIdeas().filter((x) => x.status === "done" && Date.now() - Date.parse(x.at) < 2 * 86_400_000)) rows.push({ id: `did:${i.id}`, group: "done", text: short(i.title), sub: short(i.why, 70), act: "clear", tone: "green" });
   for (const i of listIdeas().filter((x) => x.status === "suggested")) rows.push({ id: `idea:${i.id}`, group: "idea", text: short(i.title), sub: short(i.why, 70), act: "idea", tone: "amber" });

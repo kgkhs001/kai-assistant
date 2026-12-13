@@ -18,7 +18,7 @@
   body { overflow: hidden; width: 680px; }
   #root { display: inline-block; min-width: 340px; max-width: 680px; padding: 4px 16px 14px; }
   #root:empty { display: none; }
-  .scroll { max-height: 520px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+  .scroll { max-height: 600px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
   .scroll::-webkit-scrollbar { display: none; }
   section { padding: 8px 0 4px; }
   section + section { border-top: 1px solid var(--rule); margin-top: 6px; }
@@ -58,6 +58,18 @@
   .row .t { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .row .s { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row button { padding: 4px 10px; font-size: 11.5px; }
+  .row[data-thread] { cursor: pointer; }
+  .row .new { font: 700 9.5px -apple-system, sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #000; background: var(--blue); border-radius: 4px; padding: 1px 4px; margin-left: 6px; vertical-align: 1px; }
+  /* one thread, in full */
+  .thread .out { margin: 8px 0 2px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+  .ev { display: flex; gap: 9px; padding: 4px 0; }
+  .ev .when { color: var(--faint); font-size: 11px; width: 62px; flex: none; padding-top: 1px; }
+  .ev .k { font: 600 10px -apple-system, sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+  .ev details summary { cursor: pointer; color: var(--blue); font-size: 11.5px; margin-top: 2px; }
+  .ev pre { white-space: pre-wrap; font: 12px/1.4 -apple-system, sans-serif; color: var(--text); margin: 6px 0 2px; max-height: 300px; overflow-y: auto; }
+  .askrow { display: flex; gap: 6px; margin-top: 10px; }
+  .askrow input { flex: 1; min-width: 0; font: 13px -apple-system, sans-serif; color: var(--text); background: rgba(255,255,255,.07); border: 1px solid var(--rule); border-radius: 999px; padding: 6px 12px; outline: none; }
+  .answer { margin-top: 8px; white-space: pre-wrap; color: var(--text); }
   .row button.x { opacity: .35; }
   .row:hover button.x { opacity: 1; }
   .clear { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-weight: 500; }
@@ -125,6 +137,8 @@
 
   let state = null, hover = false, sig = "", busy = new Set();
   const expanded = new Set();
+  // The thread open in the notch (he tapped a row), and what the engine said about it.
+  let detailId = null, detail = null, detailAt = 0, answer = "", asking = false;
 
   // ---------------------------------------------------------------- pictures
 
@@ -236,10 +250,64 @@
     const rows = [];
     if (n.live) rows.push(`<div class="row"><span class="dot pulse" style="background:var(--blue)"></span><div class="grow"><div class="t">${esc(n.live.asked || "Working on what you asked")}</div><div class="s">${esc(n.live.doing || "Thinking")}</div></div></div>`);
     else if (n.last) rows.push(`<div class="row"><span class="dot" style="background:var(--green)"></span><div class="grow"><div class="t">${esc(n.last.asked)}</div><div class="s">${esc(n.last.answer || "Done")}${n.last.minutes ? ` · ${n.last.minutes} min ago` : " · just now"}</div></div></div>`);
-    for (const t of n.tasks) rows.push(`<div class="row"><span class="dot${t.waiting ? "" : " pulse"}" style="background:${t.waiting ? TONE.red : t.auto ? TONE.amber : TONE.violet}"></span><div class="grow"><div class="t">${esc(t.text)}</div><div class="s">${esc(t.waiting ? "Waiting for your okay" : t.doing || "Working")}${t.minutes ? ` · ${t.minutes} min` : ""}${t.auto ? " · on its own" : ""}</div></div></div>`);
+    for (const t of n.tasks) rows.push(`<div class="row"${t.thread ? ` data-thread="${t.thread}"` : ""}><span class="dot${t.waiting ? "" : " pulse"}" style="background:${t.waiting ? TONE.red : t.auto ? TONE.amber : TONE.violet}"></span><div class="grow"><div class="t">${esc(t.text)}</div><div class="s">${esc(t.waiting ? "Waiting for your okay" : t.doing || "Working")}${t.minutes ? ` · ${t.minutes} min` : ""}${t.auto ? " · on its own" : ""}</div></div></div>`);
     if (n.queued) rows.push(`<div class="row"><span class="dot" style="background:var(--faint)"></span><div class="grow"><div class="s">${n.queued} more waiting their turn</div></div></div>`);
     if (!rows.length) return `<section><div class="group"><h2>Now</h2><div class="clear" style="padding:4px 0"><span class="dot" style="background:var(--green);margin:0"></span>Nothing running</div></div></section>`;
     return `<section><div class="group"><h2>Now</h2>${rows.join("")}</div></section>`;
+  }
+
+  const STATE = { running: ["Running", "var(--violet)", true], needs: ["Needs you", "var(--red)", false], failed: ["Didn't finish", "var(--red)", false], queued: ["Waiting its turn", "var(--faint)", false], stopped: ["Stopped", "var(--faint)", false], done: ["Done", "var(--green)", false] };
+  const ago = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+  const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+  // The last three days of work, by thread: tap one to read it in full.
+  function workPart(list) {
+    if (!list || !list.length) return "";
+    const rows = list.map((t) => { const [word, color, pulse] = STATE[t.state] || STATE.done; return `<div class="row" data-thread="${t.id}"><span class="dot${pulse ? " pulse" : ""}" style="background:${color}"></span><div class="grow"><div class="t">${esc(t.name)}${t.fresh ? `<span class="new">New</span>` : ""}</div><div class="s">${word} · ${ago(t.at)}${t.outcome ? ` · ${esc(t.outcome)}` : ""}${t.auto ? " · on its own" : ""}</div></div></div>`; }).join("");
+    return `<section><div class="group"><h2>Recent work</h2>${rows}</div></section>`;
+  }
+
+  const KIND = { asked: "You asked", started: "Started", step: "Step", blocked: "Held back", parked: "Waiting on you", approved: "You said yes", declined: "You said no", done: "Done", failed: "Didn't finish", stopped: "Stopped", question: "You asked", answer: "Answer", show: "Picture", note: "Note" };
+
+  // One thread, in full: what he asked, what happened step by step, the report, the pictures, and a question box.
+  function threadPart(d) {
+    if (!d) return `<section><div class="bar"><button data-back>‹ Back</button></div><p class="note" style="margin-top:10px">Loading…</p></section>`;
+    const t = d.thread;
+    const [word, color] = STATE[t.state] || STATE.done;
+    const lastDone = [...d.events].reverse().find((e) => e.kind === "done" && e.detail);
+    const live = (t.live || []).map((l) => `<div class="row"><span class="dot pulse" style="background:var(--violet)"></span><div class="grow"><div class="t">${esc(l.asking ? "Asking you something" : l.activity || "Working")}</div>${l.plan ? `<div class="s">Step ${Math.min(l.plan.now + 1, l.plan.steps.length)} of ${l.plan.steps.length}: ${esc((l.plan.steps[l.plan.now] || {}).text || "")}</div>` : `<div class="s">${l.minutes} min in</div>`}</div></div>`).join("");
+    const events = d.events.filter((e) => e.kind !== "step" || d.events.length < 40).slice(-60).map((e) => {
+      const open = e === lastDone ? " open" : "";
+      const more = e.detail && e.detail.trim() !== e.text.trim() ? `<details${open}><summary>${e.kind === "done" ? "The full report" : e.kind === "asked" ? "Everything you said" : "More"}</summary><pre>${esc(e.detail)}</pre></details>` : "";
+      return `<div class="ev"><div class="when">${clock(e.at)}</div><div class="grow"><div class="k">${KIND[e.kind] || e.kind}${e.task ? ` · task ${e.task}` : ""}</div><div>${esc(e.text)}</div>${more}</div></div>`;
+    }).join("");
+    const shows = (d.shows || []).slice(0, 3).map((x) => `<div class="pic"><div class="k" style="font:600 10px -apple-system;text-transform:uppercase;color:var(--dim)">${esc(x.title)}</div>${picture(x.spec, 640)}</div>`).join("");
+    const parked = (d.parked || []).filter((p) => p.status === "open" || !p.status).map((p) => `<div class="row"><span class="dot" style="background:var(--red)"></span><div class="grow"><div class="t">${esc(p.summary)}</div></div></div>`).join("");
+    // The step-by-step list says what happened; a picture of it only when there were several tasks.
+    const picture_ = d.flow && d.flow.nodes && d.flow.nodes.length >= 5 ? `<div class="pic">${flow(d.flow, 640)}</div>` : "";
+    return `<section class="thread">
+      <div class="bar"><button data-back>‹ Back</button><div class="grow"><h1>${esc(t.name)}</h1><p class="note"><span class="dot" style="background:${color};margin:0 5px 0 0;vertical-align:1px"></span>${word} · ${ago(t.updatedAt)}${t.project ? ` · ${esc(t.project)}` : ""}${t.prs && t.prs.length ? ` · PR ${t.prs.map((n) => "#" + n).join(", ")}` : ""}</p></div></div>
+      ${t.outcome ? `<div class="out">${esc(t.outcome)}</div>` : ""}
+      ${live ? `<div class="group"><h2>Now</h2>${live}</div>` : ""}
+      ${parked ? `<div class="group"><h2>Waiting on you</h2>${parked}</div>` : ""}
+      ${picture_}${shows}
+      <div class="group"><h2>What happened</h2>${events || `<p class="note">Nothing recorded yet.</p>`}</div>
+      ${d.related ? `<p class="note" style="margin-top:8px">Related: ${esc(d.related)}</p>` : ""}
+      <div class="askrow"><input id="ask" placeholder="Ask about this work…" ${asking ? "disabled" : ""}><button data-ask${asking ? " disabled" : ""}>${asking ? "Asking…" : "Ask"}</button></div>
+      ${answer ? `<div class="answer">${esc(answer)}</div>` : ""}
+    </section>`;
+  }
+
+  async function openThread(id) {
+    if (detailId !== id) { detail = null; answer = ""; }
+    detailId = id;
+    draw();
+    try {
+      const r = await fetch(`/api/threads/${id}`, { cache: "no-store" });
+      if (r.ok && detailId === id) { detail = await r.json(); detailAt = Date.now(); draw(); }
+      // He's read it: it isn't "new" any more.
+      if (detail && detail.thread) api("/api/finished/seen", { ids: detail.thread.tasks.map((x) => x.id) }).catch(() => {});
+    } catch { /* the engine is restarting */ }
   }
 
   // The modes, tap to switch, and the mode's own board (modes.ts): where that work stands.
@@ -255,10 +323,11 @@
     const count = (n, word, tone) => `<span class="${n ? "on" : ""}"><i style="${n ? `background:${TONE[tone]}` : ""}"></i>${n} ${word}</span>`;
     const head = `<div class="counts">${count(c.need, "need you", "red")}${count(c.run, "running", "violet")}${count(c.done, "done", "green")}${c.idea ? count(c.idea, "worth doing", "amber") : ""}</div>`;
     if (!isl.rows.length) return `<section>${head}<div class="clear"><span class="dot" style="background:var(--green);margin:0"></span>All clear</div></section>`;
-    const groups = GROUPS.map(([g, title]) => {
+    // Finished work is under Recent work, by thread (tap to read it): not listed twice.
+    const groups = GROUPS.filter(([g]) => !(g === "done" && state && state.threads && state.threads.length)).map(([g, title]) => {
       const rows = isl.rows.filter((r) => r.group === g);
       if (!rows.length) return "";
-      return `<div class="group"><h2>${title}</h2>${rows.map((r) => `<div class="row"><span class="dot" style="background:${TONE[r.tone] || TONE.amber}"></span><div class="grow"><div class="t">${esc(r.text)}</div>${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>${rowActions(r)}</div>`).join("")}</div>`;
+      return `<div class="group"><h2>${title}</h2>${rows.map((r) => `<div class="row"${r.thread ? ` data-thread="${r.thread}"` : ""}><span class="dot" style="background:${TONE[r.tone] || TONE.amber}"></span><div class="grow"><div class="t">${esc(r.text)}</div>${r.sub ? `<div class="s">${esc(r.sub)}</div>` : ""}</div>${rowActions(r)}</div>`).join("")}</div>`;
     }).join("");
     return `<section>${head}${groups}</section>`;
   }
@@ -271,7 +340,9 @@
     // Each thing comes down on its own once (the engine says for how long: state.down), then folds up and is there
     // when he rests the mouse on the notch.
     const d = state.down || {};
-    if (hover) {
+    if (hover && detailId) {
+      parts.push(threadPart(detail));
+    } else if (hover) {
       // He looked: what's happening first, then what needs him, then what's up in the notch (an older report or
       // picture is one line until he opens it), then the lists and the modes.
       parts.push(nowPart(state.now));
@@ -279,6 +350,7 @@
       if (state.hud) parts.push(d.hud || expanded.has(state.hud.id) ? hudPart(state.hud, state.walk) : shelfRow(state.hud.id, state.hud.title, state.hud.note, "hud"));
       if (state.picture) parts.push(d.picture || expanded.has(state.picture.id) ? picturePart(state.picture) : shelfRow(state.picture.id, state.picture.title, state.picture.note, "pic"));
       parts.push(listsPart(state.island));
+      parts.push(workPart(state.threads));
       parts.push(modePart(state.mode));
     } else {
       // Not looking: only what's coming down on its own right now.
@@ -287,7 +359,13 @@
       if (state.picture && d.picture) parts.push(picturePart(state.picture));
     }
     const open = Boolean(state.open), sticky = open;
+    // A redraw mustn't wipe a question he's typing.
+    const box = document.getElementById("ask");
+    const typed = box ? box.value : "", typing = box && document.activeElement === box;
     root.innerHTML = parts.join("");
+    const again = document.getElementById("ask");
+    if (again && typed) again.value = typed;
+    if (again && typing) again.focus();
     if (state.walk && state.walk.step && state.walk.step.item != null) {
       const el = root.querySelector(`.block[data-b="${state.walk.step.block}"] [data-i="${state.walk.step.item}"]`);
       if (el) { el.setAttribute("data-lit-item", ""); el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
@@ -304,12 +382,24 @@
     lastSticky = sticky;
     const empty = !root.innerHTML.trim();
     const w = empty ? 0 : Math.ceil(Math.min(680, Math.max(340, root.getBoundingClientRect().width)));
-    const h = empty ? 0 : Math.ceil(Math.min(560, root.scrollHeight + 2));
+    const h = empty ? 0 : Math.ceil(Math.min(620, root.scrollHeight + 2));
     post({ action: "size", w, h, open, sticky, counts: state ? state.island.counts : null });
   }
 
   // Pictures finish loading after the first measure.
   root.addEventListener("load", () => size(), true);
+
+  async function refreshThread() {
+    if (!detailId || !hover || !detail || Date.now() - detailAt < 4000) return;
+    const busyThread = ["running", "queued", "needs"].includes(detail.thread.state);
+    if (!busyThread) return;
+    const typing = document.activeElement && document.activeElement.id === "ask";
+    if (typing) return;
+    try {
+      const r = await fetch(`/api/threads/${detailId}`, { cache: "no-store" });
+      if (r.ok) { detail = await r.json(); detailAt = Date.now(); draw(); }
+    } catch { /* later */ }
+  }
 
   async function poll() {
     try {
@@ -331,7 +421,26 @@
 
   root.addEventListener("click", async (e) => {
     const t = e.target.closest("button,a");
-    if (!t) return;
+    if (!t) {
+      // A row of work (not its buttons): open its thread, in full.
+      const row = e.target.closest(".row[data-thread]");
+      if (row && !e.target.closest("details,summary,input")) openThread(Number(row.dataset.thread));
+      return;
+    }
+    if (t.dataset.back !== undefined) { detailId = null; detail = null; answer = ""; draw(); return; }
+    if (t.dataset.ask !== undefined) {
+      const box = document.getElementById("ask");
+      const q = box ? box.value.trim() : "";
+      if (!q || asking || !detailId) return;
+      asking = true; answer = ""; draw();
+      try {
+        const r = await fetch(`/api/threads/${detailId}/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+        const j = await r.json();
+        answer = j.answer || j.error || "No answer.";
+      } catch { answer = "Couldn't reach Kai."; }
+      asking = false; draw();
+      return;
+    }
     const d = t.dataset;
     const act = async (id, fn) => { busy.add(id); draw(); await fn(); busy.delete(id); sig = ""; poll(); };
     if (d.approve) return act(d.approve, () => api("/api/approve", { id: d.approve, approve: true }));
@@ -348,6 +457,11 @@
     if (t.tagName === "A" && t.href && !t.href.endsWith("#")) { e.preventDefault(); post({ action: "open", url: t.href }); }
   });
 
+  root.addEventListener("keydown", (e) => {
+    beat(); // typing holds the notch open too
+    if (e.target.id === "ask" && e.key === "Enter") { e.preventDefault(); const b = root.querySelector("[data-ask]"); if (b) b.click(); }
+  });
+
   // The pointer moving on the page holds the notch open (Notch.swift), whatever the size measurement says. A
   // heartbeat, not a flag: the app forgets it a moment after the last one, so it can't get stuck open.
   let lastBeat = 0;
@@ -358,6 +472,7 @@
 
   poll();
   setInterval(poll, 1200);
+  setInterval(refreshThread, 2000);
 })();
 </script>
 </body>
