@@ -1,6 +1,8 @@
 // Local web server: the chat app, a streaming API, the approval endpoint,
 // and a simple /api/ask for Quick Actions, Shortcuts and Siri. Binds to localhost only.
 
+import { dismissPicture, notchState } from "./notch.js";
+import { readImage } from "./shows.js";
 import { clearRow, island } from "./island.js";
 import { doIdea } from "./ideas.js";
 import { appList, connectApp } from "./apps.js";
@@ -268,6 +270,7 @@ export function startServer(port = config.port): http.Server {
       if (req.method === "GET" && p === "/api/shows") return json(res, 200, recentShows(20));
       // The big screen (hud.ts): the page, what's on it now (the voice app asks every second or so), and the reports.
       if (req.method === "GET" && (p === "/hud" || p === "/hud.html")) return await sendFile(req, res, "hud.html", html);
+      if (req.method === "GET" && (p === "/notch" || p === "/notch.html")) return await sendFile(req, res, "notch.html", html);
       // Kai's desktop: the HUD that's always up on its own Space, around its live screen (KaiSpace.swift).
       if (req.method === "GET" && (p === "/space" || p === "/space.html")) return await sendFile(req, res, "space.html", html);
       // Freeing memory from finished and crashed tasks' leftovers (reaper.ts). GET ?dry=1 says what it would stop.
@@ -395,6 +398,18 @@ export function startServer(port = config.port): http.Server {
         const n = markFinishedSeen(ids);
         changed();
         return json(res, 200, { ok: true, cleared: n });
+      }
+      if (req.method === "GET" && p === "/api/notch") return json(res, 200, await notchState());
+      if (req.method === "POST" && p === "/api/notch/dismiss") {
+        const body = await readBody(req);
+        return json(res, 200, { ok: dismissPicture(String(body.id ?? "")) });
+      }
+      if (req.method === "GET" && p.startsWith("/api/shows/img/")) {
+        const img = readImage(p.slice("/api/shows/img/".length));
+        if (!img) return json(res, 404, { error: "no such image" });
+        res.writeHead(200, { "Content-Type": img.type, "Cache-Control": "max-age=86400" });
+        res.end(img.bytes);
+        return;
       }
       if (req.method === "GET" && p === "/api/island") return json(res, 200, island());
       if (req.method === "POST" && p === "/api/island/clear") {

@@ -7,7 +7,7 @@ import { takeGrant } from "./approvals.js";
 import { askToLook, awayState, findParked, openParked } from "./away.js";
 import { config } from "./config.js";
 import { addHud, closeHud, findHud, pendingHud, presentHud, recentHuds, type HudBlock, type HudBody } from "./hud.js";
-import { addShow, type ShowSpec } from "./shows.js";
+import { addShow, keepImage, type ShowSpec } from "./shows.js";
 import { digest, findThread, recordOnThread, renameThread, threadOfTask, threadsText } from "./threads.js";
 
 /** Who's calling: the conversation he's in, or a background task (its number). */
@@ -137,11 +137,14 @@ export function threadTools(ctx: ToolContext = {}) {
     ),
     tool(
       "show",
-      `Draw something on the board for ${config.user} instead of saying it. He's a visual person: use this whenever the answer has a shape. Kinds: steps (what happened or will happen, in order), timeline (when things happened), flow (how things connect: nodes and arrows), compare (before/after or option A/B, as columns of short lines), numbers (a few big figures), table (rows of facts). Keep labels short; the picture is the detail, and you say one line out loud.`,
+      `Put something up in the notch at the top of ${config.user}'s screen instead of saying it. He's a visual person: use this whenever the answer has a shape or a look. Kinds: steps (what happened or will happen, in order), timeline (when things happened), flow (how things connect: nodes and arrows), compare (before/after or option A/B, as columns of short lines), numbers (a few big figures), table (rows of facts), image (a picture: a screenshot, a product photo, a chart image, a page you captured), sketch (your own SVG drawing: a mock-up, a layout, anything the other kinds can't draw). Keep labels short; the picture is the detail, and you say one line out loud.`,
       {
         title: z.string().min(2).max(80).describe("What this picture is, in a few words"),
         note: z.string().max(200).optional().describe("The takeaway, one line"),
-        kind: z.enum(["steps", "timeline", "flow", "compare", "numbers", "table"]),
+        kind: z.enum(["steps", "timeline", "flow", "compare", "numbers", "table", "image", "sketch"]),
+        image: z.string().max(2_000_000).optional().describe("image: a web image URL, a file path on this Mac (a screenshot, a downloaded picture) or a data: URL"),
+        svg: z.string().max(80_000).optional().describe("sketch: your own drawing as one <svg> element (a mock-up, a layout, a diagram flow can't do). Dark background, light strokes, readable at 600 px wide"),
+        caption: z.string().max(140).optional().describe("image or sketch: one line under it"),
         items: z
           .array(z.object({ label: z.string().max(90), sub: z.string().max(160).optional(), when: z.string().max(24).optional(), value: z.string().max(18).optional(), state: tone }))
           .max(20)
@@ -185,6 +188,14 @@ export function threadTools(ctx: ToolContext = {}) {
               if (!a.headers?.length || !a.rows?.length) throw new Error("table needs headers and rows.");
               spec = { kind: "table", columns: a.headers, rows: a.rows };
               break;
+            case "image":
+              if (!a.image) throw new Error("image needs image (a URL, a file path or a data: URL).");
+              spec = { kind: "image", src: keepImage(a.image), caption: a.caption };
+              break;
+            case "sketch":
+              if (!a.svg || !/<svg[\s>]/i.test(a.svg)) throw new Error("sketch needs svg: one <svg> element.");
+              spec = { kind: "sketch", svg: a.svg, caption: a.caption };
+              break;
           }
           const th = (a.thread ? findThread(a.thread) : undefined) ?? (ctx.taskId !== undefined ? threadOfTask(ctx.taskId) : undefined);
           const s = addShow({ title: a.title, note: a.note, spec, thread: th?.id, task: ctx.taskId });
@@ -203,7 +214,7 @@ export function threadTools(ctx: ToolContext = {}) {
     ),
     tool(
       "hud_present",
-      `Put a finished piece of research up on ${config.user}'s whole screen: the big-screen report. It covers his desktop with blocks of figures, bars, comparisons, timelines and notes, with the sources stacked behind, so he can see it all at once and walk through it. Use it at the end of research, comparisons, market or competitor looks, "what's the state of X", anything with several findings. 6 to 13 blocks: lead with the headline numbers (size l or xl), then the comparisons and trends, then what it means for him. Every figure is from a source you actually read: list the sources, and give each block its cites. Short labels; the screen is the detail. For one simple picture use show instead.`,
+      `Put a finished piece of research up in the notch at the top of ${config.user}'s screen: blocks of figures, bars, comparisons, timelines, pictures and notes, with the sources behind a Full report button, walked through item by item. Use it at the end of research, comparisons, market or competitor looks, "what's the state of X", anything with several findings. 6 to 13 blocks: lead with the headline numbers (size l or xl), then the comparisons and trends, then what it means for him. Every figure is from a source you actually read: list the sources, and give each block its cites. Short labels; the screen is the detail. For one simple picture use show instead.`,
       {
         title: z.string().min(2).max(80).describe("What the report is, e.g. \"State of VR, late 2026\""),
         note: z.string().max(240).optional().describe("The whole report in one sentence"),

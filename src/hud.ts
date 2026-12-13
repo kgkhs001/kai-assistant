@@ -189,6 +189,10 @@ function hasContent(b: HudBody): boolean {
       return b.columns.length > 0;
     case "table":
       return b.columns.length > 0 && b.rows.length > 0;
+    case "image":
+      return Boolean(b.src);
+    case "sketch":
+      return /<svg[\s>]/i.test(b.svg);
   }
 }
 

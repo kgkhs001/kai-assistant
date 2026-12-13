@@ -112,7 +112,7 @@ export function ideaTools() {
   return [
     tool(
       "idea_add",
-      `Record something worth doing that you found while scouting. status "done" for what you did yourself (it shows on the island as done); "suggested" for what needs ${config.user}'s yes (money, a bet, speaking for him in a new way): it goes on the island with Do it and ✕. One line of why, with the number or fact that makes it worth it. Duplicates of recent ideas are refused.`,
+      `Record something worth doing that you found while scouting. status "done" for what you did yourself (it shows in the notch as done); "suggested" for what needs ${config.user}'s yes (money, a bet, speaking for him in a new way): it goes in the notch with Do it and ✕. One line of why, with the number or fact that makes it worth it. Duplicates of recent ideas are refused.`,
       {
         area: z.enum(["code", "email", "growth", "money", "ops", "school", "other"]),
         project: z.string().optional().describe("Project key, for code work"),

@@ -3069,15 +3069,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ControlServer.evictOtherInstances()
         control.start()
         controller.start()
-        DashboardPanel.shared.start(base: serverBase)
-        AskPanel.shared.start(base: serverBase)
-        IslandPanel.shared.start(base: serverBase) { [weak self] in self?.controller.visible ?? false }
+        // Everything Kai shows comes down from the notch (Notch.swift): the voice strip, questions for him, pictures and
+        // sketches, reports, and the lists. The side panel, the full-screen report and the corner card are retired
+        // (Dec 12); the board is still a click away in the menu.
+        NotchPanel.shared.start(base: serverBase, controller: controller)
         KaiHands.shared.start()
         KaiSpace.shared.start(base: serverBase)
-        TakeoverPanel.shared.start(base: serverBase) { [weak self] up in
-            // The pill stays above the big screen, so he can keep talking to Kai over it.
-            self?.panel?.level = up ? TakeoverPanel.pillLevel : .floating
-        }
         watchDesktops()
         // After the microphone/speech prompts, ask for the two permissions the hands need.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { Hands.requestPermissionsIfNeeded() }
@@ -3124,7 +3121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// and showing it, and setting the behaviour again all fail to bring it back (tested); a new window does. Checked
     /// again a moment later, because the answer can lag behind the desktop-switch animation.
     func keepPillOnThisDesktop(recheck: Bool = true) {
-        if controller.visible, !panel.isOnActiveSpace {
+        if !NotchPanel.shared.active, controller.visible, !panel.isOnActiveSpace {
             let old = panel
             makePanel()
             old?.orderOut(nil)
@@ -3149,6 +3146,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showFeather(_ up: Bool) {
         hideWork?.cancel()
         hideWork = nil
+        // The notch draws the voice strip now; the old pill panel stays off the screen.
+        if NotchPanel.shared.active {
+            panel?.orderOut(nil)
+            return
+        }
         if up {
             if !panel.isVisible {
                 positionPanel()
@@ -3241,7 +3243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(announce)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "New topic", action: #selector(newTopic), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Board (or push the mouse to the right edge)", action: #selector(toggleDashboard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Open the board", action: #selector(toggleDashboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Free up memory (stop dead tasks' leftovers)", action: #selector(freeMemory), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Open in the browser", action: #selector(openWeb), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Kai's desktop", action: #selector(showKaiDesktop), keyEquivalent: ""))
@@ -3256,7 +3258,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func talkNow() { controller.toggle() }
-    @objc func toggleDashboard() { DashboardPanel.shared.toggle() }
+    @objc func toggleDashboard() {
+        if let url = URL(string: serverBase + "/board") { NSWorkspace.shared.open(url) }
+    }
     @objc func showKaiDesktop() { KaiSpace.shared.show() }
     @objc func toggleEcho() {
         controller.echoCancellation.toggle()

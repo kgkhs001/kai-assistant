@@ -16,7 +16,11 @@ export type ShowSpec =
   | { kind: "timeline"; items: { when: string; label: string; sub?: string; state?: Tone }[] }
   | { kind: "compare"; columns: { title: string; items: string[]; tone?: "before" | "after" | "good" | "bad" }[] }
   | { kind: "table"; columns: string[]; rows: string[][] }
-  | { kind: "numbers"; items: { label: string; value: string; sub?: string; tone?: "good" | "bad" | "warn" }[] };
+  | { kind: "numbers"; items: { label: string; value: string; sub?: string; tone?: "good" | "bad" | "warn" }[] }
+  /** A picture: a web image, or a file on this Mac kept under ~/.jarvis/shows/img and served at /api/shows/img/<name>. */
+  | { kind: "image"; src: string; caption?: string }
+  /** A sketch Kai draws itself, as SVG. Shown as an image, so nothing in it can run. */
+  | { kind: "sketch"; svg: string; caption?: string };
 
 export type Show = {
   id: string;
@@ -72,6 +76,50 @@ export function tidySpec(spec: ShowSpec): ShowSpec {
     }
     case "numbers":
       return { kind: "numbers", items: spec.items.slice(0, 8).map((i) => ({ label: clean(i.label, 40), value: clean(i.value, 18), ...(i.sub ? { sub: clean(i.sub, 80) } : {}), ...(i.tone ? { tone: i.tone } : {}) })) };
+    case "image":
+      return { kind: "image", src: String(spec.src).slice(0, 2000), ...(spec.caption ? { caption: clean(spec.caption, 140) } : {}) };
+    case "sketch":
+      return { kind: "sketch", svg: String(spec.svg).slice(0, 80_000), ...(spec.caption ? { caption: clean(spec.caption, 140) } : {}) };
+  }
+}
+
+const IMG_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", heic: "image/heic", svg: "image/svg+xml" };
+
+/**
+ * Turn what Kai has into something the page can show: a web image stays a link; a file on this Mac or a data URL is
+ * copied under ~/.jarvis/shows/img and served from there (the page can't read his disk). Returns the src to keep.
+ */
+export function keepImage(source: string): string {
+  const src = source.trim();
+  if (/^https?:\/\//i.test(src)) return src;
+  const dir = path.join(paths.shows, "img");
+  fs.mkdirSync(dir, { recursive: true });
+  const data = /^data:image\/([a-z+]+);base64,(.+)$/i.exec(src);
+  let bytes: Buffer;
+  let ext: string;
+  if (data) {
+    ext = data[1].toLowerCase().replace("svg+xml", "svg").replace("jpeg", "jpg");
+    bytes = Buffer.from(data[2], "base64");
+  } else {
+    const file = src.replace(/^file:\/\//, "").replace(/^~(?=\/)/, process.env.HOME ?? "~");
+    ext = path.extname(file).slice(1).toLowerCase();
+    if (!IMG_TYPES[ext]) throw new Error(`Not an image file Kai can show: ${path.basename(file)}`);
+    bytes = fs.readFileSync(file);
+  }
+  if (!IMG_TYPES[ext]) throw new Error("Not an image Kai can show.");
+  if (bytes.length > 8_000_000) throw new Error("That image is over 8 MB.");
+  const name = `${crypto.createHash("sha1").update(bytes).digest("hex").slice(0, 16)}.${ext}`;
+  fs.writeFileSync(path.join(dir, name), bytes, { mode: 0o600 });
+  return `/api/shows/img/${name}`;
+}
+
+/** A kept image, for GET /api/shows/img/<name>. */
+export function readImage(name: string): { type: string; bytes: Buffer } | null {
+  if (!/^[0-9a-f]{16}\.[a-z]{3,4}$/.test(name)) return null;
+  try {
+    return { type: IMG_TYPES[name.split(".")[1]] ?? "application/octet-stream", bytes: fs.readFileSync(path.join(paths.shows, "img", name)) };
+  } catch {
+    return null;
   }
 }
 
