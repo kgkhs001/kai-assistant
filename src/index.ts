@@ -48,7 +48,7 @@ import { runBrief } from "./brief.js";
 import { canvas } from "./canvas.js";
 import { cleanupCopies, cleanupText } from "./cleanup.js";
 import { companyEnv, ensureCompanies, findCompany } from "./companies.js";
-import { config, ensureHome, paths, setEnvValue, wakeWords } from "./config.js";
+import { config, ensureHome, log, paths, setEnvValue, wakeWords } from "./config.js";
 import { boardText } from "./dashboard.js";
 import { moneyReport, moneyText } from "./money.js";
 import { runMonitors } from "./monitors.js";
@@ -160,6 +160,29 @@ async function phoneCmd(token: string): Promise<void> {
   console.log(`Saved. Restart with: ${config.name.toLowerCase()} restart. Then send your bot this message: ${code}`);
 }
 
+/**
+ * launchd stops the engine with SIGTERM (an update, `kai restart`, a self-repair being applied). Background tasks stop
+ * with it and stay in flight, so the next engine picks them up from where they were (tasks.ts stopForRestart), instead
+ * of their processes running on as orphans and the tasks showing as failed.
+ */
+function stopCleanly(): void {
+  let once = false;
+  const stop = (sig: string) => {
+    if (once) return;
+    once = true;
+    setTimeout(() => process.exit(0), 6000).unref();
+    void import("./tasks.js")
+      .then((m) => m.stopForRestart())
+      .then(
+        (n) => log("engine stopping", sig, n ? `${n} task${n === 1 ? "" : "s"} paused, to be picked up again` : ""),
+        (e) => log("engine stopping", sig, `tasks not paused: ${String(e)}`),
+      )
+      .finally(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => stop("SIGTERM"));
+  process.on("SIGINT", () => stop("SIGINT"));
+}
+
 async function main(): Promise<void> {
   const { created } = ensureHome();
   created.push(...ensurePersonalFiles());
@@ -174,6 +197,7 @@ async function main(): Promise<void> {
       void startTelegram();
       startScheduler();
       void import("./mind.js").then((m) => m.mindStart());
+      stopCleanly();
       return;
     case "as":
       return asCmd(rest);

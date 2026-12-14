@@ -1864,6 +1864,10 @@ async function oneShot(prompt: string, opts: RunOptions): Promise<RunResult> {
  * A background task: its own Claude process, running alongside the conversation instead of waiting its
  * turn, with no screen, mouse, keyboard, clipboard or speakers. The caller limits how many run at once.
  */
+/** Why a background task is aborted when the engine is going down (tasks.ts stopForRestart): its process is ended
+ * outright, not asked to wrap up, so nothing of it outlives the engine. */
+export const ENGINE_STOP = "engine-stop";
+
 export async function runBackground(prompt: string, opts: RunOptions): Promise<RunResult> {
   if (config.brain === "mock") return mockRun(prompt, opts);
   const turn: Turn = { approver: opts.approver, onText: opts.onText, onEvent: opts.onEvent };
@@ -1893,7 +1897,7 @@ export async function runBackground(prompt: string, opts: RunOptions): Promise<R
       gateAsk: (n, i, signal) => decideWithHuman(n, i, { signal }, turn, mode, true, opts.cwd),
     }),
   });
-  const onAbort = () => void q.interrupt().catch(() => {});
+  const onAbort = () => (opts.abort?.signal.reason === ENGINE_STOP ? q.close() : void q.interrupt().catch(() => {}));
   opts.abort?.signal.addEventListener("abort", onAbort, { once: true });
   try {
     for await (const msg of q) {

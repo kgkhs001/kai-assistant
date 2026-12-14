@@ -429,6 +429,50 @@ test("an engine restart doesn't lose work in flight: a task with a session is pi
   for (const x of pendingNotices()) ackNotice(x.id);
 });
 
+test("Kai's own work cut off by a restart is picked up too, still its own (a scout run, a self-repair)", async () => {
+  const raw = JSON.parse(fs.readFileSync(paths.tasks, "utf8"));
+  const now = new Date().toISOString();
+  raw.tasks.unshift({ id: 7101, title: "the nightly check run", instructions: "Check the builds.", status: "running", createdAt: now, startedAt: now, sessionId: "mock-scout1", origin: "auto", repair: "r-abc" });
+  raw.next = 7102;
+  fs.writeFileSync(paths.tasks, JSON.stringify(raw));
+  initTasks();
+  await until("scout picked up again", () => Boolean(findTask("nightly check run", (x) => x.parent === 7101)));
+  const again = findTask("nightly check run", (x) => x.parent === 7101)!;
+  assert.equal(again.origin, "auto", "still Kai's own: it yields to his work and isn't announced");
+  assert.equal(again.repair, "r-abc", "a self-repair's result is still tested and applied");
+  assert.equal(again.resume, "mock-scout1");
+  await until("scout finishes", () => task(again.id).status === "done", 12_000);
+  for (const x of pendingNotices()) ackNotice(x.id);
+});
+
+test("when the engine stops, running tasks stop with it and stay in flight for the next engine to pick up", async () => {
+  const { stopForRestart } = await import("../tasks.js");
+  process.env.JARVIS_MOCK_SLOW_MS = "4000";
+  try {
+    const t = await startTask({ title: "the long import", instructions: "Import every booking." });
+    await until("running", () => task(t.id).status === "running" && Boolean(task(t.id).sessionId));
+    const stopped = await stopForRestart(3000);
+    assert.equal(stopped, 1);
+    const onDisk = JSON.parse(fs.readFileSync(paths.tasks, "utf8")).tasks.find((x: { id: number }) => x.id === t.id);
+    assert.equal(onDisk.status, "running", "not failed or cancelled: the next engine carries it on");
+    assert.ok(onDisk.paused, "marked as stopped on purpose, not a crash");
+    // A clean stop isn't a crash loop: even after a few restarts in a row it's picked up again.
+    onDisk.restarts = 3;
+    const raw = JSON.parse(fs.readFileSync(paths.tasks, "utf8"));
+    raw.tasks = raw.tasks.map((x: { id: number }) => (x.id === t.id ? onDisk : x));
+    fs.writeFileSync(paths.tasks, JSON.stringify(raw));
+    process.env.JARVIS_MOCK_SLOW_MS = "";
+    initTasks();
+    await until("picked up by the next engine", () => Boolean(findTask("long import", (x) => x.parent === t.id)));
+    const again = findTask("long import", (x) => x.parent === t.id)!;
+    assert.equal(again.restarts, 4);
+    await until("it finishes", () => task(again.id).status === "done", 12_000);
+  } finally {
+    process.env.JARVIS_MOCK_SLOW_MS = "";
+  }
+  for (const x of pendingNotices()) ackNotice(x.id);
+});
+
 test("a task the network cut off isn't a result: it's picked up again once online", async () => {
   const { isCutOff } = await import("../tasks.js");
   assert.ok(isCutOff(undefined, "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"));
