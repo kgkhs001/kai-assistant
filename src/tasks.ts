@@ -19,7 +19,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { allParked, awayNow, awayState, askToLook, findParked, noteBlocked, noteResumed, openParked, park, recentBlocked, setAway, settleParked, type Parked } from "./away.js";
 import { onParkedAnswer, resolveApproval, waitForApproval } from "./approvals.js";
-import { runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
+import { ENGINE_STOP, runBackground, type ApprovalAnswer, type ApprovalRequest, type RunResult } from "./brain.js";
 import { recallFor, recallText } from "./recall.js";
 import { companyEnv, companyOfProject, type Company } from "./companies.js";
 import { config, log, paths } from "./config.js";
@@ -91,6 +91,8 @@ export type Task = {
   major?: string;
   /** How many times an engine restart has cut this line of work off. */
   restarts?: number;
+  /** When the engine stopped it cleanly (an update, a restart) to pick it up again; unset if the engine just died. */
+  paused?: string;
   /** The mode the work belongs to (modes.ts): its playbook goes in with it. */
   mode?: string;
 };
@@ -115,6 +117,8 @@ export type FinishedItem = { taskId: number; at: string; seen?: boolean };
 type Store = { next: number; tasks: Task[]; notices: Notice[]; toTell: number[]; firstTellAt?: string; lastTellAt?: string; finished: FinishedItem[]; authWait: number[] };
 let store: Store | null = null;
 const running = new Map<number, AbortController>();
+/** Set once the engine is stopping: nothing new starts, and what it stops keeps its place for the next engine. */
+let stopping = false;
 
 const ACTIVE: TaskStatus[] = ["queued", "running", "waiting"];
 /** How many gated steps one up-front yes covers in a task. */
@@ -168,6 +172,7 @@ function saveSoon(): void {
  */
 export function initTasks(): void {
   store = null;
+  stopping = false;
   const s = load();
   unlinkSharedDeps();
   try {
@@ -188,7 +193,11 @@ export function initTasks(): void {
     t.endedAt ??= nowIso();
     t.approval = undefined;
     t.activity = undefined;
-    const resumable = !t.origin && Boolean(t.sessionId) && (t.restarts ?? 0) < 2 && (!t.cwd || fs.existsSync(t.cwd));
+    // Kai's own work (a scout run, a self-repair) is picked up too: dropped, a scout waited for its next slot and a
+    // repair sat "working" forever (Dec 13: the scout build run). A clean stop (an update, `kai restart`) isn't a crash
+    // loop, so it gets more goes than an engine that died mid-task, which the task itself may have caused.
+    const limit = t.paused ? 6 : 2;
+    const resumable = (Boolean(t.sessionId) || Boolean(t.paused)) && (t.restarts ?? 0) < limit && (!t.cwd || fs.existsSync(t.cwd));
     if (resumable) again.push(t);
     updateTask(t.id, { status: "failed", endedAt: t.endedAt, outcome: resumable ? "Cut off by a restart; picked up again." : "Cut off when the engine restarted." });
     record(t.id, "failed", resumable ? "Cut off by a restart; picking it up again." : "Cut off when the engine restarted.");
@@ -203,6 +212,8 @@ export function initTasks(): void {
       continueOf: t,
       restarts: (t.restarts ?? 0) + 1,
       cleared: t.cleared,
+      origin: t.origin,
+      repair: t.repair,
     }).catch((e) => log("task not resumed after restart", `#${t.id}`, String(e)));
   }
   if (s.tasks.some((t) => t.status === "queued")) setTimeout(pump, 1500).unref();
@@ -228,6 +239,38 @@ export function initTasks(): void {
 }
 
 let tellTimer: NodeJS.Timeout | null = null;
+
+/**
+ * The engine is stopping (launchd's SIGTERM: an update, `kai restart`, a self-repair being applied). Each running task's
+ * Claude process is ended with it, and the task stays in flight, marked paused, so the next engine picks it up from
+ * its session. Before this the engine just exited: the task processes ran on as orphans beside the copies the next
+ * engine started, until the reaper found them (Dec 13: two updates five minutes apart cut off three tasks, and the old
+ * processes were still running four minutes later). Resolves once they've stopped, or after waitMs.
+ */
+export async function stopForRestart(waitMs = 3000): Promise<number> {
+  stopping = true;
+  if (pumpTimer) {
+    clearTimeout(pumpTimer);
+    pumpTimer = null;
+  }
+  const s = load();
+  const ids = [...running.keys()];
+  const at = nowIso();
+  for (const id of ids) {
+    const t = s.tasks.find((x) => x.id === id);
+    if (t) t.paused = at;
+    running.get(id)?.abort(ENGINE_STOP);
+  }
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  save();
+  const until = Date.now() + waitMs;
+  while (running.size && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  save();
+  return ids.length;
+}
 
 async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const { stdout } = await run("git", ["-C", cwd, ...args], { timeout: 60_000, env: { ...env, GIT_TERMINAL_PROMPT: "0" } });
@@ -432,6 +475,7 @@ export function offModeScout(t: Pick<Task, "title" | "origin">): boolean {
 }
 
 function pump(): void {
+  if (stopping) return;
   const s = load();
   const live = () => s.tasks.filter((t) => t.status === "running" || t.status === "waiting");
   const busy = live();
@@ -575,6 +619,8 @@ async function execute(task: Task): Promise<void> {
   } finally {
     running.delete(task.id);
   }
+  // The engine is going down and stopped it on purpose: it stays in flight, and the next engine picks it up.
+  if (stopping) return;
   task.endedAt = nowIso();
   task.activity = undefined;
   endTrail(task.id);
@@ -877,7 +923,7 @@ async function askLater(t: Task, req: ApprovalRequest, signal: AbortSignal): Pro
       return answer;
     }
     if (timedOut && !signal.aborted && (t.status as TaskStatus) !== "cancelled") return parkIt(t, req);
-    record(t.id, "declined", req.summary, { detail: req.detail });
+    if (!stopping) record(t.id, "declined", req.summary, { detail: req.detail });
     return false;
   } finally {
     dropNotice(n.id);

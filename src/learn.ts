@@ -115,7 +115,11 @@ export function buildDigest(sinceMs = Date.now() - 24 * 3600_000, dir = transcri
     `\n## Replies over 70 words (${long.length})`,
     ...long.slice(-10).map((e) => `- ${e.replied.split(/\s+/).length} words, to: ${clip(e.said, 120)}`),
     `\n## Background tasks today (${tasks.length})`,
-    ...tasks.map((t) => `- #${t.id} ${t.status}: ${t.title}${t.error ? ` (${t.error})` : ""}`),
+    ...tasks.map((t) => {
+      // Cut off and carried on by another task (a restart, a dropped connection, a sign-in): not work that was lost.
+      const next = allTasks().find((x) => x.parent === t.id);
+      return `- #${t.id} ${t.status}: ${t.title}${t.error ? ` (${t.error})` : ""}${next && t.status === "failed" ? ` → picked up as #${next.id} (${next.status})` : ""}`;
+    }),
     `\n## Errors`,
     ...(sigs.length ? sigs.slice(0, 15).map((s) => `- ${s.count}× ${s.last.slice(0, 200)}`) : ["- none"]),
     `\n## What the voice app rejected as not its name (${heard.length})`,
