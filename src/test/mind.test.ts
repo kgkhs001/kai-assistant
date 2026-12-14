@@ -102,8 +102,8 @@ test("only lookups and bookkeeping are callable from a script, and every one of 
   const names = new Set(jarvisTools().map((t) => t.name));
   for (const n of CODE_CALLABLE) {
     assert.ok(ALWAYS_ALLOW.includes(`mcp__jarvis__${n}`), `${n} is callable from a script but isn't an always-allowed tool`);
-    // Canvas tools exist only when Canvas is set up.
-    if (!n.startsWith("canvas_")) assert.ok(names.has(n), `${n} is on the script list but isn't a tool`);
+    // Canvas tools exist only when Canvas is set up, and the calendar only while it's connected (off since Dec 12).
+    if (!n.startsWith("canvas_") && n !== "calendar_events") assert.ok(names.has(n), `${n} is on the script list but isn't a tool`);
   }
   // Nothing that sends, ships, drives the screen or needs his yes.
   for (const n of ["send_imessage", "applescript", "project_deploy", "self_apply", "parked_answer", "background_task", "click", "type_text", "open", "desk_click", "desk_type", "desk_open", "pw_run", "pw_flow_run", "pw_attach", "pw_show", "phone_send", "run_code"]) {
@@ -112,7 +112,7 @@ test("only lookups and bookkeeping are callable from a script, and every one of 
   const direct = jarvisTools();
   const run = codeTools(direct).find((t) => t.name === "run_code");
   assert.ok(run);
-  assert.match(run.description, /kai\.calendar_events\(a\?: \{ days\?: number \}\)/);
+  assert.match(run.description, /kai\.reminders_list\(\)/);
   assert.match(run.description, /kai\.memory_search\(a: \{ query: string/);
   assert.ok(!/kai\.send_imessage|kai\.applescript/.test(run.description));
   // A background task's scripts don't get what a background task doesn't get.
